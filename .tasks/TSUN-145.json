@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-145",
+  "aliases": [],
+  "title": "Notifications: Avoid Duplicate Torrent Toasts and Stack Extension Toasts in App Overlay",
+  "description": "## Steps to Reproduce\n\n## Expected\n\nOnly one notification, if we have two from the app and the extension, they should stack instead of appearing over each other.\n\n## Actual\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 39000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "c5eb0660-9359-447e-9024-dcc9f4b042d4",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Single Authoritative Notification for Browser-Added Torrents (Silence Extension Toast, Keep App Toast)**:\n   - When a torrent is added from the browser (`.torrent` download taken via `Take Browser Downloads`, intercepted `magnet:` click/redirect, or `Send Link`/`Send Page` resolving to `outcome === \"torrents\"`), **silence the browser extension's success confirmation toast** (`\"Taken by Tsundoku\"` / `\"Sent to Torrents\"`) — what matters is that the torrent is now in Tsundoku, not that the browser download was intercepted.\n   - Keep Tsundoku's desktop `Added to Torrents` notification (`Origin::Browser` in `tsundoku/core/src/torrents/mod.rs` `add_read` and `finish_reading`) as the single authoritative notification showing the torrent's actual name once it is in Torrents. Ensure `send_from_extension` (`tsundoku/src-tauri/src/background.rs`) also announces via Tsundoku's notification path when a sent link adds a torrent (and handle `already_here` cleanly without double-firing or going completely silent).\n   - Keep extension error/warning toasts (`\"Tsundoku isn't running\"`, `\"Left to the browser\"`, failed sends), popup history entries, and toolbar badge updates intact.\n2. **Route Remaining Extension Confirmation Toasts Into Tsundoku's Unified Stacking Overlay**:\n   - When Tsundoku is connected and **Custom Notifications** (`custom_notifications`) are enabled in Settings, push the browser extension's remaining confirmation toasts (regular `\"Taken by Tsundoku\"` direct downloads, `\"Adopted by Tsundoku\"`, `\"Sent to Pending\"`, `\"Already downloaded — sent to Pending\"`, etc.) over the native messaging bridge into Tsundoku's desktop `toast_overlay` (`tsundoku/src-tauri/src/toast_overlay.rs` / `tsundoku/core/src/toast_stack.rs`) instead of injecting a competing bottom-right DOM toast in `page.js`.\n   - Because app and extension notifications then share a single `ToastStack` and overlay window, simultaneous notifications stack cleanly instead of overlapping each other (and clicking an extension-sourced toast can focus the relevant Tsundoku view, e.g. Downloads or Pending).\n   - **Fallback**: When Custom Notifications are off or Tsundoku isn't running/reachable (`noApp`), fall back to the existing in-page toast stack (`page.js`) and toolbar badge.\n\n**Current state**:\n- `tsundoku/browser-extension/page.js` (line 180) renders an in-page toast stack at `position: fixed; right: 16px; bottom: 16px`, triggered by `handover.js` + `confirmations.js` (`takenToast`, `magnetToast`, `sendLinkToast`, `adoptedToast`).\n- `tsundoku/core/src/torrents/mod.rs` (`add_read` line 933 and `finish_reading` line 1618) triggers `self.announce(entry)` for `Origin::Browser` → `background::copied_magnet_read` → `toast_overlay::push` (`AddedToTorrents`), anchored at the bottom-right above the taskbar (`EDGE_MARGIN_LOGICAL = 12.0`), overlapping directly with the extension's bottom-right in-page toast.\n\n**Assumed, not discussed**:\n- Sync `custom_notifications` availability (or return a `shownInOverlay` flag on the bridge reply) so the extension knows cleanly whether Tsundoku displayed the toast or whether to fall back to `page.js`.\n- Keep the shipped browser extension bundle (`tsundoku/core/src/browser/extension.rs`) in sync and add/update Rust (`toast_stack`, `browser` bridge, `torrents`) and JS (`confirmations.js` / extension) tests.\n- Run `Scripts\\Check.cmd` and add a Koma check for live Firefox/Zen + Tsundoku verification with Custom Notifications both On and Off if live browser verification cannot be automated.\n\n**Effort (`m`)**: Spans native bridge messaging (`core::browser`, `src-tauri::browser`, `toast_overlay`, `background.rs`), extension `handover.js`/`confirmations.js`, and Rust + JS tests.",
+      "created_at": "2026-12-20T02:26:36Z",
+      "updated_at": "2026-12-20T02:26:36Z"
+    },
+    {
+      "id": "845a613f-2f7d-4f77-96c2-18659371d9ae",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.226 (extension 0.5.13). Added `BrowserTaken`, `BrowserAdopted`, and `ExtensionNotice` variants to `NotificationKind` with title-scoped coalescing for `ExtensionNotice`; added `Torrents::add_browser_magnets`/`add_browser_web_links` (`Origin::Browser`) and `browser_torrent_already_here` for single authoritative desktop torrent notifications; synced `customNotifications` over native messaging (`hello` + `config`), added non-launching `showToast` routing into `toast_overlay::push` (returning `shown` boolean), included `torrent` flag on `offer` and `adopted` messages, and added `deliverConfirmation` in `confirmations.js` (silencing torrent success toasts, skipping app-owned `AlreadyDownloaded` duplicates when overlay is active, and falling back to in-page toast then toolbar badge). Regenerated `tsundoku/src/bindings/NotificationKind.ts`. Verified via `Scripts\\Check.cmd` (19/19 lib, 1665/1666 core + standalone flaky pass in 0.52s, `core/bindings` absent) and `npm run check` (`tsc -b`, `eslint --max-warnings 0`, 82/82 Vitest / 751 tests). Created Koma check `adding-links-browser-torrent-and-extension-toast-stacking` with partial agent run and moved to `review`.",
+      "created_at": "2026-12-20T03:20:41Z",
+      "updated_at": "2026-12-20T03:20:41Z"
+    }
+  ],
+  "effort": "m",
+  "template": "bug",
+  "review_since": "2026-12-20T03:20:41Z",
+  "changelog_entry": "Silence duplicate browser extension torrent success toasts and route remaining extension confirmations into Tsundoku's unified stacking toast overlay when Custom Notifications is enabled.",
+  "created_at": "2026-12-20T02:10:24Z",
+  "updated_at": "2026-12-20T03:20:41Z",
+  "closed_at": null
+}

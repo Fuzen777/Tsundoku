@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-132",
+  "aliases": [],
+  "title": "Adding Links: Batch URL Pattern Expansion ([001-100], [a-z], {mp4,mkv})",
+  "description": "Add a Batch Pattern modal from AddBar that expands URL templates ([1-100], zero-padded [001-050], stepped [1-10:2], letter range [a-z]/[A-Z], and enumerations {mp4,mkv}) with live preview, link count, and optional Named Package assignment straight into Pending. Inspired by Ghost Downloader 3's BatchUrlDialog.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 45000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "related": [
+    "TSUN-068"
+  ],
+  "comments": [
+    {
+      "id": "2e3dc531-6cdd-4c89-87fe-71b4a5ccf0ba",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Entry point**: Add a **Batch Pattern…** trigger in `AddBar` (`tsundoku/src/components/AddBar.tsx`) opening a compact modal.\n2. **Pattern syntax**: Support numeric ranges (`[1-100]`), zero-padded ranges (`[001-050]`), stepped ranges (`[1-10:2]`), single-letter ranges (`[a-z]`, `[A-Z]`, optional `:step`), and comma enumerations (`{mp4,mkv,avi}`), producing the Cartesian product when multiple tokens appear. Include an inline syntax help tooltip/popover.\n3. **Preview, caps & Package assignment**: Live debounced preview showing the first 10 expanded URLs, `…`, the last URL, and total link count. Require confirmation above 300 links (matching dropped link-file behavior) and enforce a hard safety cap (e.g. 5,000 links) against accidental Cartesian explosions. Offer an optional **Package Name** field (`TSUN-068`) so all expanded links land grouped together in Pending.\n\n**Current state**: `AddBar.tsx` handles `Paste Link` and `Type a Link`; Pending already supports batch link ingestion (>300 confirmation, tracking-param stripping, deduplication) and Named Packages (`TSUN-068`).\n\n**Assumed, not discussed**: Route expanded links through the existing multi-link Pending pipeline so Rules, dedupe, and tracking-parameter cleanup apply automatically; pure expansion helper covered by unit tests; all UI text in `tsundoku/src/strings.ts`.\n\n**Effort (`s`)**: Pure template parser/expander + unit tests, modal + `AddBar` trigger + optional Package assignment.",
+      "created_at": "2026-12-19T17:10:41Z",
+      "updated_at": "2026-12-19T17:10:41Z"
+    },
+    {
+      "id": "739de72f-01a8-402e-95d1-44cc9374feab",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.215. Added optional package_id support to PendingLinks::add_with_package and add_pending_links (+ Rust test), pure O(1)-preview pattern parser/expander (batchPattern.ts + batchPattern.test.ts), BatchPatternDialog.tsx with syntax help toggle, live debounced preview, >300 confirmation, 5,000-link safety cap, and optional Package Name datalist/creation/resurrection, wired into AddBar & App.tsx (tightening AddBar gap and widening sidebar w-52→w-56 so Paste Link stays on one line). Verified with full Scripts\\Check.cmd (all checks passed, 1,644 core + 19 app + 76 Vitest suites / 709 tests, core/bindings absent), re-ran npm --prefix tsundoku run check after AddBar polish (76/76 passed), and live Chromium verification (30-link preview, 9,990-link cap error, and 10-link submission grouped under Batch Test Pack in Pending; 0 console/page errors).",
+      "created_at": "2026-12-19T17:58:27Z",
+      "updated_at": "2026-12-19T17:58:27Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-19T17:58:27Z",
+  "changelog_entry": "Add a Batch Pattern dialog from AddBar that expands URL templates ([1-100], [001-050], [1-10:2], [a-z]/[A-Z], {mp4,mkv}) with live preview, confirmation over 300 links, a 5,000-link safety cap, and optional package assignment straight into Pending.",
+  "created_at": "2026-12-19T17:10:18Z",
+  "updated_at": "2026-12-19T17:58:27Z",
+  "closed_at": null
+}

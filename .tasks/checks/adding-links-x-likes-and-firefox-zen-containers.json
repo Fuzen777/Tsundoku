@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-x-likes-and-firefox-zen-containers",
+  "title": "Adding Links: X Likes and Firefox/Zen Containers",
+  "steps": "0.2.154.\n\n1. Open **Settings → Accounts → Cookies** with Zen/Firefox installed and confirm your containers appear under **Per-Site Containers**; add `x.com` mapped to your X container.\n2. Paste `https://x.com/i/history/likes` (and optionally `https://x.com/<handle>/likes`) → Tsundoku lists the liked posts from that container instead of rejecting `/i/history/likes` or failing with `AbortExtraction`.\n3. Install/reload the updated browser extension (`0.5.4`), open `https://x.com/i/history/likes` inside your X container tab, and click **Send This Page** → the Pending entry shows that container's badge, opening its picker pre-selects that container, and starting a download uses that container's cookies.\n4. Switch the picker's **Container** selector to another container or **No Container** → Tsundoku re-reads the listing under the chosen container (or prompts sign-in if that container isn't signed in to X).\n5. Watch `https://x.com/i/history/likes` under two different containers → both Watched sources coexist independently with their respective container badges and check cleanly.",
+  "expected": "X /i/history/likes and /<handle>/likes list and download using the resolved Firefox/Zen container (per-item/extension > Per-Site Containers > Automatic), and multiple Watched sources can track the same URL in separate containers.",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "f97174a2-a96c-44ff-a304-cde0c3f03a12",
+      "result": "partial",
+      "evidence": "Verified via full Scripts\\Check.cmd (Rust core/app/libtorrent tests + Clippy + tsc/ESLint/Vitest incl. ipcContract) and Vite stand-in browser UI check (0 console/page errors across Settings Per-Site Containers, Pending, Listing Picker, Watched Edit, and Preview Card). Live Zen/Firefox profile cookies and real X account session require manual verification on Fuzen's PC.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T10:22:34Z"
+    }
+  ],
+  "created_at": "2026-12-14T10:22:34Z",
+  "updated_at": "2026-12-14T10:22:34Z"
+}

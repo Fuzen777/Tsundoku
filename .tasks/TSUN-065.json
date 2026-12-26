@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-065",
+  "aliases": [],
+  "title": "Torrents: Compact Unstarted Rows & Single-Row Action Buttons",
+  "description": "## Current\n\n- In Slots and Rings mode, size sits alone in its own row. So we have Title + Info in the first row, size in the second (size and how many files in Slots view) and rule in the third ; we should compress it to two rows.\n- Generally speaking, buttons should only occupy one row. In compact and Rings mode, they sometimes occupy two. (First screenshot : finished torrent, second screenshot : pending, with a picker)\n\n## Proposed\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 9,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 44000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-058"
+  ],
+  "comments": [
+    {
+      "id": "d0a72f8d-7ceb-4e10-afa7-1de8dbd83d1c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Unstarted torrent rows in Slots & Rings (3 rows → 2 rows)**: Merge `contents` (size, plus file count in Slots — e.g., `\"3 files · 1.2 GB\"`, `\"2 of 3 files · 800 MB\"`, or `\"420 MB\"`) into **Row 1 (`TorrentNameLine`)** beside the Title and Tracker (Rings: `Kind · N files · Size · Tracker`; Slots: `N files · Size · Tracker`). Remove the standalone `lead` row for read-but-unstarted torrents so Row 2 is strictly `DestinationLine` (folder + rule).\n2. **Single-row action buttons across Slots, Rings, and Compact**:\n   - Switch the row button strip (`TorrentsView.tsx:920`) to `flex-nowrap` so action buttons never wrap onto two rows.\n   - Move **`Copy`** (rendered inside `⋯` under a `\"Copy\"` group header via `MenuItem.group` — `Menu.tsx:17` already supports group headers without needing nested hover submenus, while right-click `ContextMenu` keeps its `Copy` submenu) and **`Show Details`** *(clicking the row already toggles Details)* into the **`⋯` (`More Actions`)** menu.\n   - Keep **`Resume Seeding`** inline on finished rows (max 6 inline buttons: `Resume Seeding`, `Preview`, `Open File`, `Show in Folder`, `Remove`, `⋯`; pending with picker drops to 4–5: `Pick Files`, `Start`, `Remove`, `⋯`).\n   - Widen Compact's action column in `TORRENT_COLUMNS` (`TorrentRowParts.tsx:456`) from `176px` to `~212px` (sized to fit 6 inline icon buttons + gaps on one line with zero wrapping).\n\n**Current state**: Unstarted torrents in Slots/Rings render `TorrentNameLine`, standalone `lead` (`torrentContents`), and `DestinationLine` across 3 rows (`TorrentsView.tsx:1019-1031`). The button strip uses `flex-wrap` inside Compact's `176px` column, wrapping 6–8 icons onto 2 rows (as shown in the attached screenshots).\n\n**Assumed, not discussed**: Magnet rows currently reading their file list (`\"Looking for peers…\"`) have no `DestinationLine` and remain 2 rows; all actions moved into `⋯` stay available in the right-click context menu; adjust `TORRENT_ROW_ESTIMATES` (`TorrentsView.tsx:159`) if card heights change measurably.\n\n**Effort (`s`)**: Self-contained UI layout refinement in `TorrentsView.tsx` and `TorrentRowParts.tsx` plus unit/render test updates.",
+      "created_at": "2026-12-13T16:21:27Z",
+      "updated_at": "2026-12-13T16:21:27Z"
+    },
+    {
+      "id": "bbb9bc34-9368-49bd-a639-1f0004572055",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented and verified compact unstarted torrent rows & single-row action buttons (`v0.2.140`, tag `v0.2.140`):\n- Added `torrents.pickedFileCount` (`strings.ts`) and `torrentNameContents` (`torrents.ts` + unit tests) so unstarted Slots & Rings cards render file count + size inline in `TorrentNameLine` and drop the extra standalone contents row (remaining 2 rows: `TorrentNameLine` + `DestinationLine`).\n- Widened Compact's trailing button column (`176px` -> `212px`), switched the button strip to `flex-nowrap`, moved `Show Details` / `Hide Details` and `Copy` (grouped under `\"Copy\"` inside `More Actions` `⋯`, with a trailing `role=\"separator\"` divider in `ContextMenu.tsx` above destructive actions) while keeping `Resume Seeding` inline and keeping the `Copy` submenu on right-click.\n- Updated `DESIGN.md`, `FEATURES.md`, and `CHANGELOG.md`; verified with `Scripts\\Check.cmd` (`13` `tsundoku` + `1410` `tsundoku-core` + `28` `tsundoku-libtorrent` tests, `tsc -b`, `eslint --max-warnings 0`, `54` Vitest files / `544` tests) and Playwright (`verify_tsun065.py`).",
+      "created_at": "2026-12-13T16:43:01Z",
+      "updated_at": "2026-12-13T16:43:01Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "review_since": "2026-12-13T16:43:01Z",
+  "changelog_entry": "Compacted read-but-unstarted torrent cards to two rows in Slots and Rings (folding file count and size onto Row 1) and kept row action buttons strictly on one line across Slots, Rings, and Compact by moving Show Details and Copy into More Actions (⋯).",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-065/Screenshot 2026-12-13 164514.png"
+    },
+    {
+      "path": ".tasks/files/TSUN-065/Screenshot 2026-12-13 164530.png"
+    }
+  ],
+  "created_at": "2026-12-13T15:46:34Z",
+  "updated_at": "2026-12-13T16:43:01Z",
+  "closed_at": null
+}

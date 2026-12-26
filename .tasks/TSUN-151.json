@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-151",
+  "aliases": [],
+  "title": "Browser Extension: Live Instant Link and Image Marking Across Tabs",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 45000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "d4491ff5-5807-40c2-aa8c-8052dd9b50a6",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Full Live Two-Way Sync Across All Open Tabs (Add, Upgrade, and Unmark)**:\n   - **Optimistic instant stamp on extension actions**: Keep immediate stamping on the initiating tab when sending/taking links, media, images, streams (`sendStream` should also trigger restyle updates), or magnets, and broadcast updates across **all** tabs with active restyling instead of only a single `resolveToastTab`.\n   - **Debounced desktop-to-extension push (`urlStatusesChanged`)**: Push a lightweight debounced change signal (~200–350 ms trailing debounce to coalesce batch operations) over the native bridge (`tsundoku/core/src/browser/bridge.rs` + `tsundoku/src-tauri/src/browser.rs`) whenever `PendingLinks`, `DownloadQueue`, `Torrents`, or `History` changes (covering clipboard adds, in-app adds, `queued` → `downloaded` completions, and removals).\n   - **Canonical re-verification and live unmarking**: On push (or after redirects/aliases/media sends), have `page.js` re-check its tracked page URLs against Tsundoku's canonical `checkUrls` matcher (`resolve_url_statuses`, which handles `extract_site_id`, domain aliases like `x.com`/`twitter.com` and `youtu.be`/`youtube.com`, canonical query stripping, and magnet info-hashes) and diff against currently stamped elements:\n     - Newly matched links/images stamp immediately (`queued` or `downloaded`).\n     - Finished items upgrade immediately from `queued` to `downloaded`.\n     - Items removed from Tsundoku cleanly **unmark** (clearing `data-tsundoku-status`, `data-tsundoku-kind`, `overlayManager.removeOwner(element)`, and updating `statusCache`) instead of sticking monotonically via `mergeRestyleStatus`.\n2. **Visibility-Aware Tab Updates**:\n   - Re-check **visible tabs immediately** across browser windows (`document.visibilityState === \"visible\"` and restyling active).\n   - Mark **hidden background tabs dirty** and trigger their `checkUrls` refresh the instant the user switches back to them (`visibilitychange` / `browser.tabs.onActivated`), avoiding wasted IPC bursts across dozens of idle background tabs while keeping every tab instantly current when viewed.\n\n**Current state**:\n- `tsundoku/browser-extension/handover.js` (`broadcastUrlStatuses`, lines 511–521) messages only one tab (`resolveToastTab`), and `sendStream` (lines 682–740) omits restyle notifications.\n- `tsundoku/browser-extension/page.js` (lines 968–983) matches incoming `tsundokuUrlStatus` updates only by exact `url.split('#')[0]` equality and merges monotonically via `mergeRestyleStatus` (never clearing stamps on deletion).\n- `tsundoku/core/src/browser/bridge.rs` and `tsundoku/src-tauri/src/browser.rs` only answer pull-based `checkUrls` requests and never push live invalidations when Tsundoku's lists change.\n\n**Assumed, not discussed**:\n- Preserve non-launching behavior: `urlStatusesChanged` only broadcasts to already-connected native ports, and `checkUrls` never starts Tsundoku when closed.\n- Skip re-checks on tabs where restyling is disabled or the host is in `restylePausedSites`.\n- Keep the shipped extension bundle (`tsundoku/core/src/browser/extension.rs`) in sync, add Rust unit tests (debounced bridge push notifications) and JS unit tests (canonical re-check diffing, unmarking, visibility-aware dirty-tab refresh, multi-tab fan-out), pass `Scripts\\Check.cmd`, and add a Koma check for live Firefox/Zen testing if needed.\n\n**Effort (`m`)**: Spans Rust native bridge push + debouncing (`core::browser`, `src-tauri::browser` + Pending/Downloads/Torrents/History hooks), extension `handover.js` + `page.js` visibility-aware re-check/unmark logic, and Rust + JS tests.",
+      "created_at": "2026-12-20T03:50:23Z",
+      "updated_at": "2026-12-20T03:50:23Z"
+    },
+    {
+      "id": "eb7918f9-899c-45b0-a400-8a02702d86e0",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.232 (Extension 0.5.14):\n- Rust core (`core/src/browser/bridge.rs`): added trailing-debounced (`250 ms`) `Bridge::notify_url_statuses_changed` emitting `{ type: \"urlStatusesChanged\", revision }` to all connected extensions (no-op with 0 connections) plus unit test `notify_url_statuses_changed_coalesces_bursts_and_broadcasts_to_all_connected_extensions`.\n- Tauri hooks (`src-tauri/src/`): wired `browser::notify_url_statuses_changed` into `downloads.rs`, `pending.rs`, `torrents.rs`, `history.rs` (`forget_video`, `forget_videos`), and `backup.rs` (`restore_backup`).\n- Extension (`0.5.14`): added `isRestyleTargetTab` & `partitionRestyleTabs` (`restyle.js`), `diffCanonicalStatuses` & `createVisibilityRefreshController` (`restyleOverlay.js`), multi-tab `broadcastUrlStatuses` fan-out + `sendStream` restyle trigger + `urlStatusesChanged` / `greet()` refresh + `tabs.onActivated`/`onRemoved` dirty tab tracking (`handover.js`), and authoritative canonical re-check with live unmarking (safe no-op when offline) + `visibilitychange` controller (`page.js`).\n- Docs & bundle: bumped app to `0.2.232`, extension to `0.5.14` (`manifest.json` + `extension.rs`), updated `CHANGELOG.md` and `FEATURES.md`.\n- Verification: `Scripts\\Check.cmd` passed (Clippy 0 warnings, `tsundoku_lib` 19/19, `tsundoku_core` 1690/1690 including standalone flaky `pending` burst rerun in 0.43s and `packs_the_extension_for_its_own_helper` after fixing 2 ESLint `no-useless-assignment` errors in `handover.js`), `npm run check` passed (`tsc -b`, ESLint 0 warnings, Vitest 84/84 files / 766 tests). Created linked manual check for live multi-tab Firefox/Zen verification and moved task to `review`.",
+      "created_at": "2026-12-20T05:18:19Z",
+      "updated_at": "2026-12-20T05:18:19Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "subproject": "browser-extension",
+  "review_since": "2026-12-20T05:18:19Z",
+  "changelog_entry": "Added debounced live urlStatusesChanged pushes, multi-tab optimistic restyle fan-out (including stream sends), visibility-aware background tab refreshes, and live unmarking on removal in Tsundoku v0.2.232 / Extension 0.5.14.",
+  "created_at": "2026-12-20T02:50:24Z",
+  "updated_at": "2026-12-20T05:18:19Z",
+  "closed_at": null
+}

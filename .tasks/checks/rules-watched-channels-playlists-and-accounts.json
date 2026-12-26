@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-watched-channels-playlists-and-accounts",
+  "title": "Rules: Watched Channels, Playlists and Accounts",
+  "steps": "Was TESTING.md item 54 · 0.1.79.\n\n1. Paste `https://www.youtube.com/@jawed` → the list has Watch on the left. Watch → What Counts as New Now (Nothing yet, Its latest [30] videos, Everything listed here), Save In with Choose Folder…, Videos Start As → Watch → the card closes and Watched opens, with jawed's card and its new items (the latest ones you asked for, minus what you downloaded before). The sidebar counts them.\n2. Untick one, Download Selected → the ticked ones are in the queue, saved in the source's Save In folder if it has one (whatever the rules say), and the unticked one is under Skipped Before, where Download queues it.\n3. Check Now → \"Checking…\", then \"Checked just now · Nothing new\". On an account you're signed out of, the card shows the sign-in message with its fixes.\n4. Edit changes Save In and Videos Start As; ⋯ → Stop Watching asks, then removes the card. Restart → the sources, their new and skipped items are still there.\n5. Ctrl+3 opens Watched, Ctrl+7 Settings.\n\nSeen in the browser preview with stand-in data.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:52Z",
+  "updated_at": "2026-12-10T04:56:52Z"
+}

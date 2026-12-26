@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-059",
+  "aliases": [],
+  "title": "Rules: Built-In Skip Clipboard & Leave to Browser Rules",
+  "description": "## Goal\n\n- Have a way to never grab from clipboard links following given rules (e.g. site contains Steam…)\n- Have a way to not take downloads from given sites (e.g. never take over downloads from site that contain NexusMods)\n\nOne section for each with an undeletable built-in empty rule would probably make the most sense.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 42000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "6138132e-58eb-4744-b3d7-127629421e9b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Two separate sections in `RulesView`**: Add two new dedicated sections (each with its own sidebar chapter in `rulesChapters`), alongside Automatic Rules and Manual Rules:\n   - **`Skip from Clipboard`** — holds an undeletable, unmovable built-in rule that starts empty (inactive) and exposes only its conditions and an On/Off toggle (no folder/preset/unpack/seed/right-away fields).\n   - **`Leave to Browser`** — holds an undeletable, unmovable built-in rule with the same conditions-only UI, starting empty (inactive), editable and toggleable On/Off.\n2. **Precedence (`Leave to Browser`)**: **Hard override** — when enabled, non-empty, and matching a browser download offer, Tsundoku **never** takes the download even if global `Take Browser Downloads` is on or a regular Automatic rule sets `Take Browser Downloads = Take into Tsundoku`. Record the skip as `LeftReason::Rule` in `Seen in the Browser` and debug log.\n3. **Clipboard scope (`Skip from Clipboard`)**: Applies to **automatic `Watch Clipboard` only** (`core/src/pending/watcher.rs`) — never blocks manual Paste (`Ctrl+V`), the explicit global `Clipboard Shortcut`, or browser extension `Send Page` / `Send Link` / `Send Media`.\n4. **Browser hand-over scope (`Leave to Browser`)**: Applies to **direct browser file downloads only** — leaves `.torrent` file and `magnet:` interception unaffected (and manual extension `Send Link`/`Send Page`/`Send Media` context menus remain unaffected).\n\n**Current state**: `core/src/pending/watcher.rs` only skips non-URL text and hardcoded `FILE_ENDINGS` with no user-configurable skip list; `core/src/browser/bridge.rs:496-528` evaluates `take_browser_rule` from `FolderRule.take_browser` on regular Automatic rules' Advanced tab; `RulesView.tsx` already implements the undeletable built-in rule pattern via `CATCH_ALL_RULE_ID`.\n\n**Assumed, not discussed**:\n- Unlike `catch-all`, empty `conditions: []` on either built-in skip rule means **matches nothing (inactive)**, and toggling On/Off preserves existing conditions without clearing them.\n- `Skip from Clipboard` restricts the condition field picker to URL-available fields only (**`Site`**, **`Link`**, **`Tracker`** for magnets) since clipboard watching runs before network probing; `Leave to Browser` exposes browser-offer fields (**`Site`**, **`Link`**, **`Page`**, **`Title`**, **`Kind`**, **`Source`**, **`Size`** — with `Page` matching referring web pages like `nexusmods.com` even when files serve from a CDN).\n- Clicking `+ Add Condition` in either skip rule defaults its join to **`OR`** (still switchable to `AND` for compound skips); multi-line `Contains`/`Is` values keep working as OR lists.\n- Skipped clipboard links log to debug log (`Area::Adding`, matching `log_left_out`); `RuleTester` (`Test a Link`) also reports when a tested link matches `Skip from Clipboard` or `Leave to Browser`.\n\n**Effort (`l`)**: Core persisted built-in skip rules + clipboard watcher & direct-offer hard-override hooks + `RuleTester` updates, regenerated TS bindings, two new `RulesView` sections/chapters + conditions-only editor mode + strings, and core + UI tests.",
+      "created_at": "2026-12-13T16:21:27Z",
+      "updated_at": "2026-12-13T16:21:27Z"
+    },
+    {
+      "id": "3a24b90d-958e-42c1-a8aa-cac10a9d73cc",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-059 in v0.2.150 (commit 102ba0a, tag v0.2.150):\n\n- Core & Storage (`rules.rs`, `settings.rs`, `browser/look.rs`): Added `SkipRule` / `SkipRules` (`skip_clipboard`, `leave_browser`) in `settings.json` with `ts_rs::TS` bindings (`SkipRule.ts`, `SkipRules.ts`), shared condition validation returning `rule: 0`, `RuleManager::{skip_rules, save_skip_rules}`, `should_skip_clipboard` (zero-probe URL/magnet evaluation), `leaves_to_browser`, `take_browser_depends_on_size_with_skip`, and clean `Leave to Browser` reason wording (`rule: 0`).\n- Clipboard Watcher & Tauri IPC (`pending/{mod.rs, watcher.rs}`, `src-tauri/src/{browser.rs, downloads.rs, lib.rs}`): Filtered matching URLs and magnet links out of automatic `Watch Clipboard` polling only (`Area::Adding` log), enforced `Leave to Browser` as a hard override ahead of Take rules in `QueueTakeSink::take_browser_rule` (excluding `.torrent` and `magnet:`), and added `skip_rules`, `save_skip_rules`, `rule_skip_clipboard` commands + updated `rule_take_browser`.\n- UI & Tests (`SkipRuleEditor.tsx`, `RulesView.tsx`, `RuleEditor.tsx`, `RuleTester.tsx`, `ruleLabels.ts`, `ruleFilters.ts`, `strings.ts`, `api.ts`, `queries.ts`, `standIns.ts`): Added built-in **Skip from Clipboard** and **Leave to Browser** sections below Manual Rules (Built-In badge, inactive empty state, On/Off preserving conditions, restricted fields, OR-default for 2nd+ conditions, autosave/Undo/Close, sidebar chapters & Quick Filters) and **Test a Link** reporting.\n- Verified with `Scripts\\Check.cmd` (1447 core tests, 13 lib tests, 8 libtorrent reads, `tsc`, `eslint --max-warnings 0`, 556 Vitest tests — exit 0) and `verify_tsun059.py` Playwright UI verification (0 console/page errors). Created manual check with `partial` agent run.",
+      "created_at": "2026-12-13T21:17:03Z",
+      "updated_at": "2026-12-13T21:17:03Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-13T21:17:03Z",
+  "changelog_entry": "Built-in Skip from Clipboard and Leave to Browser condition-only rules for automatic Watch Clipboard opt-outs and hard browser download overrides.",
+  "created_at": "2026-12-13T15:16:37Z",
+  "updated_at": "2026-12-13T21:17:03Z",
+  "closed_at": null
+}

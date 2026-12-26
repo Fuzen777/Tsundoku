@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "history-items-not-videos",
+  "title": "History: Items, Not Videos",
+  "steps": "Was TESTING.md item 56 · 0.1.82.\n\n1. History's count reads \"1 item\" or \"15 items\"; Forget on a row asks \"Forget This Item?\", Forget Selected \"Forget 3 Items?\", and Move Selected… \"Move the Files of 3 Items To\".\n2. A link already in the queue says \"This is already in the queue.\" on the preview card. Labels that really mean videos (Videos Start As, the Videos kind) are unchanged.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:54Z",
+  "updated_at": "2026-12-10T04:56:54Z"
+}

@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-persist-collapsed-group-headers-across-restart",
+  "title": "Look and Feel: Persist Collapsed Group Headers Across Restarts",
+  "sections": {
+    "main": [
+      {
+        "header": "Restart Persistence",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.166 or newer, open Pending (grouped by Status + Site) and collapse Needs an Account (and/or Can't Read) plus a package or subgroup header; then collapse one group or bundle header each in Downloads, Torrents, and History.",
+            "expected": "Those group, subgroup, and bundle headers collapse in place across all four views."
+          },
+          {
+            "id": "m-2",
+            "text": "Quit Tsundoku completely and launch it again.",
+            "expected": "Every collapsed header starts collapsed before first paint with zero flicker, persisted in settings.json."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Empty Groups & Feeds",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Clear the items inside one of those collapsed groups so it disappears temporarily, restart Tsundoku, then add a new item that lands back in that group (for example, a link requiring an account).",
+            "expected": "The collapsed state is not cleared when the group temporarily empties, and the group stays collapsed when it reappears until manually expanded."
+          },
+          {
+            "id": "s-2",
+            "text": "In Feeds, disable a site so its disabled-site group auto-folds, then manually expand that group and restart Tsundoku.",
+            "expected": "The disabled-site group remains expanded across the restart."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-079"
+  ],
+  "runs": [
+    {
+      "id": "6d679a18-efb0-441a-90e0-3e2f4a1ea139",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed at v0.2.166 (18 tsundoku_lib + 1478 tsundoku_core tests incl. folded_headers_persist_normalize_and_fall_back_if_unreadable, 28 libtorrent tests, cargo fmt --check, clippy -D warnings, tsc -b, eslint --max-warnings 0, 60 Vitest files / 602 tests incl. foldedGroups.test.ts and ipcContract.test.ts) plus live Vite browser UI verification across Pending, Downloads, Feeds, Torrents, and History (0 console/page errors). Desktop restart persistence of settings.json across process exit remains for desktop verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T22:36:28Z"
+    }
+  ],
+  "created_at": "2026-12-14T22:36:28Z",
+  "updated_at": "2026-12-26T01:12:04Z"
+}

@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-debug-log-timings-summaries-and-verbose",
+  "title": "Settings and Upkeep: Debug Log Timings, Summaries, and Verbose Toggle",
+  "sections": {
+    "main": [
+      {
+        "header": "Verbose Toggle & Startup",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.205 or newer, open Settings → Advanced → Data & Maintenance → Debug Log and switch Debug Log between Off, On, and Advanced.",
+            "expected": "Verbose Logging is hidden while Debug Log is Off, and appears below Debug Log when On or Advanced is selected."
+          },
+          {
+            "id": "m-2",
+            "text": "Set Debug Log to On, enable Verbose Logging, restart Tsundoku, and open the debug log.",
+            "expected": "The opened log includes startup phase timings for db, tools, queue, watched, pending, torrents, and browser, plus the \"Tsundoku core ready in …\" line."
+          }
+        ]
+      },
+      {
+        "header": "Subsystem Summaries",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Preview a link, add a download to Pending and Downloads (including a multi-file or archived download), refresh a Feeds source or wave, and check or move a torrent, then inspect the log.",
+            "expected": "Structured elapsed timings, transferred bytes and rates, rule routing decisions, Feed check wave lines, cookie profile resolution, per-profile probes, and sanitized UI entries appear cleanly."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Redaction & Verbose Off",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Search the recorded log for cookie names/values, tokens, secrets, or IPC arguments.",
+            "expected": "Zero cookie names/values, tokens, secrets, or raw IPC arguments appear in the log."
+          },
+          {
+            "id": "s-2",
+            "text": "Disable Verbose Logging, repeat routine actions, and trigger a UI error if possible.",
+            "expected": "Verbose-only lines stop while standard summaries and sanitized UI errors remain active."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-119"
+  ],
+  "runs": [
+    {
+      "id": "d633eb9d-50e7-487e-8593-3e7240382c01",
+      "result": "partial",
+      "evidence": "Verified via Scripts\\Check.cmd (cargo fmt, clippy -D warnings, all Rust tests including debug_log unit tests, tsc -b, eslint, and 675 Vitest tests including debugLog.test.ts and ipcContract.test.ts) and live Chromium UI test on Settings -> Advanced -> Data & Maintenance (Verbose Logging visibility/toggle under Off/On/Advanced, 0 console errors). Real multi-subsystem runtime log output (startup, browser profiles, live downloads, torrents, and WebView2 IPC timing) requires running the desktop app on Fuzen-PC.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T04:26:16Z"
+    }
+  ],
+  "created_at": "2026-12-19T04:26:16Z",
+  "updated_at": "2026-12-26T01:12:11Z"
+}

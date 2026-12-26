@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-settings-sections-in-the-sidebar",
+  "title": "Settings and Upkeep: Settings' Sections in the Sidebar",
+  "steps": "Was TESTING.md item 62 · 0.1.88, 0.1.95.\n\n1. Open Settings and click About, then Tools, then Downloads in the sidebar: only Settings scrolls. The window itself never moves: the add bar and the sidebar stay put, with no empty band at the bottom (it did before, worst with About).\n\nChecked in the browser preview: Settings sits at the bottom and moves up under Rules only while open, with its sections under it; the pills are gone; the mark follows the wheel; a short window scrolls the sidebar; Test a Link's rule number and the empty queue's Set Up still work. The window never scrolled in the browser, even before the fix, so only the real app can show it.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:56Z",
+  "updated_at": "2026-12-10T04:56:56Z"
+}

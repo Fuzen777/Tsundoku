@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "install-and-updates-updating-from-one-release-to-the-next",
+  "title": "Install and Updates: Updating from One Release to the Next",
+  "steps": "Was in TODO.md's Testing list, under Install and Updates.\n\nUpdating from one release to the next: the banner's Install and Restart, end to end. It needs two published releases and the repository public, since the updater can't read a private repository's releases.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:57Z",
+  "updated_at": "2026-12-10T04:56:57Z"
+}

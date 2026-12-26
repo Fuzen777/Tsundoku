@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-rename-files-and-folders-across-views",
+  "title": "Pending and the Queue: Rename Files and Folders Across Views",
+  "sections": {
+    "main": [
+      {
+        "header": "Pending & Active Renames",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.136 or later, add a single-file video and a multi-file post or archive to Pending, right-click each to open Rename File… or Rename Folder…, rename both, and click Start.",
+            "expected": "Rename File… shows a non-editable extension badge for direct files while Rename Folder… shows none, and Downloads saves both using the custom filename and folder on disk while preserving extensions."
+          },
+          {
+            "id": "m-2",
+            "text": "While a large video is actively downloading in Downloads and a torrent is actively downloading in Torrents, right-click each and choose Rename File…, then wait for completion and restart Tsundoku.",
+            "expected": "Downloads shows the auto-rename-on-finish note and renames the file on completion; Torrents renames live via libtorrent without losing progress and keeps both the custom UI title and disk layout after restart."
+          }
+        ]
+      },
+      {
+        "header": "History Renames",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "In History, right-click a downloaded single file and a multi-file entry, rename them with Rename File… or Rename Folder…, then use Open File and Show in Folder.",
+            "expected": "Both UI titles and real paths on disk update while keeping History synced, and Open File and Show in Folder still work."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Windows & Split-Seeding Edge Cases",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "In History on Windows, perform a case-only rename (for example foo to Foo).",
+            "expected": "The rename succeeds on disk and updates the UI title and History cleanly."
+          },
+          {
+            "id": "s-2",
+            "text": "Attempt to rename an in-use locked file from History.",
+            "expected": "An error is reported and the rename rolls back cleanly without partial corruption."
+          },
+          {
+            "id": "s-3",
+            "text": "On a split-seeding extracted archive torrent (raw archives seeding from Tsundoku's root Torrent folder with extracted contents in a custom subfolder), rename its folder.",
+            "expected": "Both the extracted subfolder and History stay updated without breaking seeding."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-026"
+  ],
+  "runs": [
+    {
+      "id": "9d0199c5-f172-4da7-85c1-5bca1a57f51c",
+      "result": "partial",
+      "evidence": "Verified Scripts\\Check.cmd on v0.2.136 (1375 tsundoku-core tests, 20 libtorrent downloads tests incl. renaming_active_torrent_files_moves_them_and_keeps_resume_data, 8 libtorrent reads tests, 524 Vitest tests) and Playwright stand-in E2E UI checks across Pending, Downloads, History, and Torrents. Live Windows Explorer/locked-file handle and real-app restart remain for manual confirmation.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T10:03:29Z"
+    }
+  ],
+  "created_at": "2026-12-13T10:03:29Z",
+  "updated_at": "2026-12-26T01:12:06Z"
+}

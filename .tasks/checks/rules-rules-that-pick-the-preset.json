@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-rules-that-pick-the-preset",
+  "title": "Rules: Rules That Pick the Preset",
+  "steps": "Was TESTING.md item 29 · 0.1.43.\n\n1. Add \"When the site is SoundCloud → Start As Audio MP3\" without a folder. A SoundCloud track's preview preselects Audio MP3 with \"Rule N\" beside it, which opens Rules; picking another preset on the card wins.\n2. The same link in Pending preselects Audio MP3 with \"Rule N\", and Start All uses it.\n3. Download Right Away On in a rule makes copied links it matches start downloading even with Settings' Download Right Away off (and Off the other way round).\n4. A rule that checks the kind or the preset can't save a Start As. Deleting the preset a rule starts as → the rule says so, and the default is used.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:52Z",
+  "updated_at": "2026-12-10T04:56:52Z"
+}

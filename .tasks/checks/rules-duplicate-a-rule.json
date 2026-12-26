@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-duplicate-a-rule",
+  "title": "Rules: Duplicate a Rule",
+  "steps": "Was TESTING.md item 59 · 0.1.85.\n\n1. Rules → the copy icon (Duplicate) beside a rule's Edit opens the editor just below it, numbered one more, with the same conditions, folder, preset and Download Right Away. Change it, Save → both rules are there, the copy right after the original, and the rules below are numbered one further.\n2. Duplicate, then Discard → nothing is added. Everything Else has no Duplicate, and its buttons line up with the other rows'.\n\nNot tried in the app or the browser preview.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:52Z",
+  "updated_at": "2026-12-10T04:56:52Z"
+}

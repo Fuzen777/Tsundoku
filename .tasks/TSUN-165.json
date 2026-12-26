@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-165",
+  "aliases": [],
+  "title": "Feeds: Open on Sources When All New Items Is Empty",
+  "description": "",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 35000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "1241eeb9-18c9-4d16-8b73-2cab604b31d9",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-21)\n\n1. **Fallback triggers (open + drain)**: Automatically switch Feeds from **All New Items** (`\"allNew\"`) back to **Sources** (`\"sources\"`, persisted via `change({ show: \"sources\" })`) in two cases:\n   - **On opening Feeds**: When `WatchedView` mounts with `arrangement.show === \"allNew\"` and `waiting === 0` (`allNewItems(sources, disabledSites).length === 0`), land directly on **Sources** without flashing the empty All New Items state.\n   - **On clearing the last item**: While viewing **All New Items**, when `waiting` transitions from `> 0` to `0` (via **Download Selected**, **Skip All**, unfollowing a source, or disabling the last source/site with new items), immediately return to **Sources**. If items remain under another type filter (`waiting > 0`), stay on **All New Items**.\n2. **All New Items toggle stays clickable**: Keep the **All New Items** segment enabled even when `waiting === 0` so the user can still switch to it manually (for example, to view its empty message or reach the **Requires Subscription** tab). Because a manual click while `waiting === 0` is neither a view mount nor a `> 0 -> 0` drain, do not bounce the user back on that click; leaving Feeds and reopening it while still empty will open on **Sources** again.\n3. **Unlocked new items only**: Base emptiness strictly on unlocked new items (`allNewItems(sources, disabledSites).length === 0`), matching the **Feeds** tab badge and **All New Items (N)** label. Lingering **Requires Subscription** (`lockedItems`) posts must not trap Feeds on **All New Items**.\n\n**Current state**:\n- `WatchedArrangement.show` (`\"sources\" | \"allNew\"`, `tsundoku/core/src/settings.rs`) is persisted in `settings.json` and read via `useWatchedArrangement()` (`tsundoku/src/queries.ts`).\n- `showAllNewWhenFound` (`tsundoku/src/queueEvents.ts`) auto-switches and saves `watched.show = \"allNew\"` whenever a check finds new items (except scheduled checks while actively viewing `Feeds -> Sources` via `setViewingWatchedSources`), but nothing switches it back to `\"sources\"` when all new items are cleared.\n- `WatchedView` (`tsundoku/src/views/WatchedView.tsx`) unmounts on tab switch (`App.tsx` renders `<div key={view}><CurrentView .../></div>`) and destructures `useWatchedSources()` with `data: sources = []`, so an unguarded mount effect would see `waiting === 0` before queries finish loading.\n\n**Assumed, not discussed**:\n- Wait until `useWatchedSources().data !== undefined`, `useWatchedOptions().data !== undefined`, and `useWatchedArrangement().ready` before evaluating the mount fallback or initializing the previous `waiting` count, so cold-start loading never falsely flips away from **All New Items** when new items exist.\n- Keep `arrangement.onlyWithNew` untouched when falling back to **Sources** (its existing empty state with **Show All Sources** handles the case where nothing has new items/errors/checks).\n- Preserve existing `showAllNewWhenFound` / `shouldSwitchToAllNew` behavior (since falling back persists `show: \"sources\"`, `setViewingWatchedSources(true)` resumes protecting active Sources browsing from scheduled runs, while away-from-Feeds checks still flip back to `\"allNew\"` when new items arrive).\n- Extract pure fallback decision helper(s) into `tsundoku/src/watchedSources.ts` with Vitest coverage in `tsundoku/src/watchedSources.test.ts` (covering mount fallback, `> 0 -> 0` drain, manual click while empty, locked-only non-blocking, and unloaded-query guard), update `FEATURES.md` if relevant, and verify with `Scripts\\Check.cmd`.\n\n**Effort (`xs`)**: Small, self-contained frontend state/effect change in `WatchedView.tsx` plus a pure helper and Vitest unit tests; no Rust/core or settings schema changes.",
+      "created_at": "2026-12-21T02:11:22Z",
+      "updated_at": "2026-12-21T02:11:22Z"
+    },
+    {
+      "id": "5de1ab8e-10f5-471a-a38c-9a095740042d",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.8 as designed: `fallsBackToSources(show, waiting, previousWaiting)` in watchedSources.ts (Vitest), driven by a `useLayoutEffect` in WatchedView that waits for sources, watched options and the arrangement to load, so the empty list never paints. Manual click while empty stays (previous count 0). UI checks passed; real-app pass batched with the other UI tasks.",
+      "created_at": "2026-12-24T04:59:52Z",
+      "updated_at": "2026-12-24T04:59:52Z"
+    },
+    {
+      "id": "e7967437-dcb3-4b43-a679-be8766341b75",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Real app (0.3.12 test copy): a check found 1 item, Feeds showed All New Items (1); Skip All took it straight back to Sources.",
+      "created_at": "2026-12-24T06:00:33Z",
+      "updated_at": "2026-12-24T06:00:33Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "feature",
+  "created_version": "0.3.3",
+  "done_version": "0.3.12",
+  "review_since": "2026-12-24T04:59:52Z",
+  "changelog_entry": "**Feeds Opens on Sources When Nothing Is New** - Feeds no longer opens on an empty All New Items, and goes back to Sources once the last new item is downloaded or skipped.",
+  "created_at": "2026-12-21T02:02:35Z",
+  "updated_at": "2026-12-24T06:00:33Z",
+  "closed_at": "2026-12-24T06:00:33Z"
+}

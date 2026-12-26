@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-146",
+  "aliases": [],
+  "title": "Torrents: Vertically Center Row Content Across Layouts",
+  "description": "",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 40000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "19724fc5-f74a-4655-a4ca-1c0f9a1ed280",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20 — Already Clear)\n\n**Current state**:\n- Pixel inspection of attached `Screenshot 2026-12-20 031154.png` and `tsundoku/src/views/TorrentsView.tsx` (line 1060) shows that Slots/Rings `TorrentRow` cards use `flex items-start gap-3 p-3` (`TorrentEdgeBar` returns `null` when idle and is `absolute bottom-0` when active). Because the 2-line text/destination stack (`DestinationLine` with inline icon buttons) is taller than the `40px` tile and `32px` right-side action buttons, `items-start` pins the tile/ring and buttons visually high (`18px` above vs `25px` below the tile and `41px` below the Start button in the 150% DPI screenshot).\n\n**Assumed, not discussed**:\n- Vertically center the main row content (`items-center`) in Slots and Rings `TorrentRow` cards, keeping alignment clean both when no status banner is shown and when multi-line warnings/errors appear below (ensuring the tile/ring and right-side buttons stay balanced rather than stuck to the top edge).\n- Check Compact layout (`TORRENT_COLUMNS`, `py-1`) with and without a visible bottom `TorrentEdgeBar` (`h-1` / `4px`) so row content sits visually balanced in both states.\n- Verify across Slots, Rings, and Compact in the running app and pass `Scripts\\Check.cmd`.\n\n**Effort (`xs`)**: Focused CSS layout alignment fix in `TorrentsView.tsx` (and `TorrentRowParts.tsx` if Compact padding needs balancing), plus visual check.",
+      "created_at": "2026-12-20T02:26:36Z",
+      "updated_at": "2026-12-20T02:26:36Z"
+    },
+    {
+      "id": "51e9fc36-db67-4dc3-ba7d-a3a751f1734d",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Fixed vertical centering of torrent row content across Slots, Rings, and Compact layouts in v0.2.224: added pure helper torrentHasEdgeBar in torrents.ts, used items-center on the main row in Slots/Rings with warnings/errors split below so multi-line banners never pull controls down, and added bottom-padding compensation (pb-4 in Slots/Rings, pb-2 in Compact) when TorrentEdgeBar is visible. Verified via Check.cmd (cargo fmt, clippy -D warnings, 19/19 app tests, 1,664/1,664 core tests incl. standalone rerun of flaky pending burst test, core/bindings absent), npm --prefix tsundoku run check (82/82 suites, 747/747 tests), and live Chromium DOM center measurements across Slots, Rings, and Compact (0.00px vertical center spread on checkbox, tile/ring, text stack, and buttons; 0 console errors; balanced edge-bar clearance; final_step_20.png inspected). All checks passed; moving directly to done.",
+      "created_at": "2026-12-20T02:48:20Z",
+      "updated_at": "2026-12-20T02:48:20Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "bug",
+  "subproject": "torrent",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-146/Screenshot 2026-12-20 031154.png"
+    }
+  ],
+  "created_at": "2026-12-20T02:11:58Z",
+  "updated_at": "2026-12-20T02:48:20Z",
+  "closed_at": "2026-12-20T02:48:20Z"
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-141",
+  "aliases": [],
+  "title": "Taskbar & Tray: Exclude Paused Downloads and Torrents From Active Progress",
+  "description": "## Steps to Reproduce\n\n## Expected\n\n## Actual\n\nProgress is tracked for paused downloads too. Possibly true for torrents too, needs verification. This results in a wrong progress bar that doesn’t show the real progress toward currently active downloads but toward totals that include paused.\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 49000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "525577c8-21e2-4751-b00e-c06c3fce9420",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Exclude Paused Downloads and Paused Torrents Completely From `QueueRun` Active Progress & Taskbar**:\n   - Confirmed in `tsundoku/core/src/downloads/run.rs` that **both** regular downloads (`self.members`) and torrents (`self.torrents`, via `TorrentState::Stopped => Some(QueueState::Stopped)` at line 144) stay in `QueueRun` when paused, skewing `overall()` percentages, preventing `end_if_over()` from firing, and leaving the taskbar stuck yellow (`TaskbarProgress::Paused`).\n   - When any download or torrent transitions to `QueueState::Stopped`, remove it from `self.members` / `self.torrents` immediately (it cleanly rejoins if resumed later):\n     - While other items are active (`Running` / `Waiting`), `overall()` and the taskbar bar track **only** active run members (never diluted by paused downloads or paused torrents).\n     - When nothing is actively downloading or waiting (whether active items finished while others stay paused, or the only active item was paused), the taskbar transitions cleanly to **`TaskbarProgress::Hidden`** (no stuck yellow bar).\n     - Pausing the *only* active item empties `self.members`/`self.torrents` without emitting a spurious `RunEvent::Ended` (\"Downloads finished\") notification; when an active download finishes while another is paused, `RunEvent::Ended` fires cleanly for the completed work.\n2. **System Tray Tooltip (`RunSummary::tooltip()`)**:\n   - Track paused counts separately from active run members (mirroring how `seeding: usize` is already tracked in `QueueRun` at lines 23 and 202: maintain `paused_downloads: usize` and `paused_torrents: usize` from the live `items`/`torrents` slices, summed as `summary.stopped`).\n   - `RunSummary::tooltip()` continues showing `\"N paused\"` as a status count (e.g. `\"1 downloading · 2 paused · 75%\"` while active, or `\"2 paused\"` when idle — preserving `AGENTS.md` tray wording), while `%` reflects **only** active run progress and is omitted completely when nothing is downloading/waiting.\n3. **Out of Scope — Keep Other Progress Surfaces Unchanged**:\n   - Leave **Source & Package header progress bars** (`combinedFraction` in `tsundoku/src/queueSources.ts`, `QueueSourceGroup.tsx`, `PackageGroup.tsx`) tracking the whole bundle as today.\n   - Leave individual paused download rows/tiles (`QueueRow.tsx`, `QueueTiles.tsx`) showing their own muted progress bar as implemented in `TSUN-120`.\n\n**Current state**:\n- `tsundoku/core/src/downloads/run.rs` retains `QueueState::Stopped` entries in both `self.members` and `self.torrents`, includes them in `overall()` (lines 292–316), blocks `end_if_over()` (lines 254–268), and emits `TaskbarProgress::Paused(percent)` when `downloading + waiting == 0 && stopped > 0` (line 358).\n- `tsundoku/src-tauri/src/queue_status.rs` maps `TaskbarProgress` to Windows taskbar `ProgressBarState` and updates the tray tooltip from `summary.tooltip()`.\n\n**Assumed, not discussed**:\n- Clean up `TaskbarProgress::Paused` (and its arm in `queue_status.rs`) if unused so Clippy stays warning-free (`AGENTS.md` forbids Clippy warnings).\n- Update `RunSummary::is_empty()` / run-empty helper so `stopped > 0` does not cause `taskbar()` to stay visible, while `tooltip()` still returns `Some(...)` when `stopped > 0 || seeding > 0`.\n- Update existing `run.rs` unit tests (e.g. `the_taskbar_is_yellow_while_stopped_and_red_once_one_failed`, line 856) and add regression tests for: paused download + active download `%`, paused torrent + active download/torrent `%`, pausing the only active item (taskbar `Hidden`, tooltip `\"1 paused\"` with no `%`, no `RunEvent::Ended`), finishing active work while another item stays paused (`RunEvent::Ended` fires + taskbar `Hidden`), and resuming a paused item back into a new run.\n\n**Effort (`s`)**: Focused state-tracking update in `core/src/downloads/run.rs` (+ minor `queue_status.rs` cleanup) and Rust unit tests.",
+      "created_at": "2026-12-19T17:41:57Z",
+      "updated_at": "2026-12-19T17:41:57Z"
+    },
+    {
+      "id": "87f98170-fdd9-44ed-8b5e-51369597a8bf",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Fixed in v0.2.216:\n\n- Removed paused (`QueueState::Stopped` / `TorrentState::Stopped`) downloads and torrents from `QueueRun`'s active members (`members` / `torrents`) so they no longer dilute taskbar/tray `%`, block `RunEvent::Ended` for completed work, or leave the Windows taskbar stuck yellow.\n- Tracked `paused_downloads` and `paused_torrents` separately so `RunSummary::tooltip()` still shows `\"N paused\"` as a status count (with `%` omitted when nothing is actively downloading or waiting).\n- Hid the taskbar bar whenever `downloading + waiting == 0`, removed the unused `TaskbarProgress::Paused` variant and its `queue_status.rs` arm, and preserved clean rejoining when paused items are resumed (no spurious `RunEvent::Ended` when pausing the last active item).\n- Updated `run.rs` unit tests and added regression tests for paused downloads, paused torrents, rejoining, and idle tooltip `%` omission; updated `FEATURES.md` and `CHANGELOG.md`.\n- Verified: `Scripts\\Check.cmd` (fmt, clippy `-D warnings`, 19/19 app tests, 1,633/1,634 core tests — the known parallel-load flaky test `pending::tests::a_burst_of_changes_sends_a_few_notices_and_then_the_last` passed standalone in 0.56s, and all 17 `downloads::run::tests` passed), `npm --prefix tsundoku run check` (76/76 suites, 709 tests).",
+      "created_at": "2026-12-19T18:10:02Z",
+      "updated_at": "2026-12-19T18:10:02Z"
+    }
+  ],
+  "effort": "s",
+  "template": "bug",
+  "review_since": "2026-12-19T18:10:02Z",
+  "created_at": "2026-12-19T17:35:06Z",
+  "updated_at": "2026-12-19T18:10:02Z",
+  "closed_at": null
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "history-a-quick-history",
+  "title": "History: A Quick History",
+  "steps": "Was TESTING.md item 31 · 0.1.50.\n\n1. History opens at once and loads more as you scroll; a search runs as soon as you pause typing; a row you expanded is still expanded after scrolling away and back.\n\nMeasured with 5,000 test rows (opening went from about 1.4 s to under 40 ms). The portable copy's history is small, so the real test is your own history after the next update.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:53Z",
+  "updated_at": "2026-12-10T04:56:53Z"
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-056",
+  "aliases": [],
+  "title": "Send Browser-Intercepted Duplicate Downloads to Pending",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 40000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "6e8598ff-7312-4052-a200-ca83c6776ffd",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Routing**: When a browser-intercepted direct file download matches History (`find_browser_duplicate`) and `Shift+Alt+click` (`skipDuplicate`) is not held, send it to **Pending** (`PendingState::Ready` with `preview.lastDownload` set so it lands under **`Downloaded Before`**, skipped by `Start All`) instead of adding it as a `Paused` item in Downloads (`queue.take_direct_duplicate`).\n2. **Persistence across restarts**: Persist the duplicate direct download in Pending across restarts by storing `DirectFile` metadata on the pending link so clicking `Download Again` dispatches directly to `direct_runner` (not yt-dlp/gallery-dl) while honoring any rule, folder, or rename chosen in Pending. Reuse cached browser request headers in-session and fall back to extension `getCookies` after restart; if a one-time signed URL has expired, fail cleanly with `Open Link` so the user can re-grab with `Shift+Alt+click`.\n3. **Scope**: Direct browser file downloads only — keep `.torrent` and `magnet:` duplicates in **Torrents** as today.\n\n**Current state**: `core/src/browser/bridge.rs:718` → `src-tauri/src/browser.rs:138` calls `queue.take_direct_duplicate()`, creating a `QueueState::Stopped` download in Downloads instead of a Pending item.\n\n**Assumed, not discussed**: Update duplicate wording across the extension in-page toast (`confirmations.js`), extension popup (`popup.js:30`), `Seen in the Browser` (`browserSeen.ts`), and desktop/custom notification (`background::browser_duplicate`, whose click navigates to **Pending** instead of **Downloads**); keep `Shift+Alt+click` going straight to Downloads; deduplicate if clicked again while already in Pending.\n\n**Effort (`m`)**: Persist `DirectFile` metadata on Pending links, route browser duplicates to Pending instead of `take_direct_duplicate`, dispatch `Download Again` to `direct_runner` with header/cookie fallback, update extension/notification/Seen wording, and add core + UI tests.",
+      "created_at": "2026-12-13T15:39:07Z",
+      "updated_at": "2026-12-13T15:39:07Z"
+    },
+    {
+      "id": "0a3cf208-0401-403a-abc0-45e365968271",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Shipped in commit `d2d61a4` and tag `v0.2.143`.\n\n- Database & Core (`database.rs`, `pending/mod.rs`, `pending/store.rs`, `downloads/mod.rs`, `toast_stack.rs`): added SQLite migration 46 (`pending_links.direct` JSON for `DirectFile`, never writing cookies or headers), `DownloadQueue::add_direct_in_with_name`, and `PendingLinks::add_browser_duplicate` (`PendingState::Ready` with `preview.last_download` resolved via `history::last_download` or `find_browser_duplicate`, skipped by `Start All`, deduplicated cleanly while preserving Pending folder/rule/rename overrides, and dispatching `Download Again` directly to `direct_runner` with in-memory headers or post-restart `BrowserCookies::cookies_for` fallback).\n- Tauri, Extension & UI (`src-tauri/src/browser.rs`, `background.rs`, `browser/bridge.rs`, `seen.rs`, extension `0.5.1` `confirmations.js`/`popup.js`/`manifest.json`, `strings.ts`, `standIns.ts`): routed `take_browser_duplicate` to Pending, pointed **Already Downloaded** notifications to `NotificationTarget::Pending`, and updated wording across toast, popup, notification, and **Seen in the Browser**.\n- Verification: `cmd /c Scripts\\Check.cmd` passed (exit 0: `cargo fmt`, clippy, `tsundoku-lib`, 1426 `tsundoku-core` tests, `tsundoku-libtorrent`, `tsc`, `eslint --max-warnings 0`, Vitest 54 files / 547 tests). Created manual Koma check with partial agent run.",
+      "created_at": "2026-12-13T18:05:36Z",
+      "updated_at": "2026-12-13T18:05:36Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-13T18:05:36Z",
+  "changelog_entry": "Routed browser-intercepted duplicate downloads to Pending (under Downloaded Before) with persisted direct metadata, deduplication, and updated extension/notification copy.",
+  "created_at": "2026-12-13T04:50:25Z",
+  "updated_at": "2026-12-13T18:05:36Z",
+  "closed_at": null
+}

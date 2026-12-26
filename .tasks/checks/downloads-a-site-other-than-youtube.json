@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "downloads-a-site-other-than-youtube",
+  "title": "Downloads: A Site Other Than YouTube",
+  "steps": "Was in TODO.md's Testing list, under Downloads.\n\nA site other than YouTube downloading end to end, such as archive.org or SoundCloud, and a video with subtitles and SponsorBlock segments.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:58Z",
+  "updated_at": "2026-12-10T04:56:58Z"
+}

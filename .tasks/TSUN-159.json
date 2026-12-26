@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-159",
+  "aliases": [],
+  "title": "Adopt Shared @fuzen/ui What's New, Changelog & Update Offer Modal",
+  "description": "## Goal\\n\\nRoll out the shared `@fuzen/ui` (`v0.1.0`) What's New / Changelog / Update Offer dialog in Tsundoku (@APPS-008, @APPS-009) and release `v0.3.0` folding `0.2.1`–`0.2.239` via Koma's release engine.\\n\\n## Decisions\\n- Keep a slim non-blocking `UpdateBanner` with **View Update** opening `<WhatsNewModal mode=\\\"offer\\\">`.\\n- Use Tsundoku's native `ToastRegion` for the quiet fallback toast when **Show What's New After Updating** is off.\\n- Use Tsundoku's native arrow tooltip host (`manageTooltips={false}`, raised `z-[1100]`).\\n- Map `--fui-surface` to solid `--color-bg` and signature tokens to Tsundoku's dynamic `--color-accent*` variables.\\n- Roll up `0.2.1`–`0.2.239` into `0.3.0` via `koma release`.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "APPS-008",
+    "APPS-009"
+  ],
+  "comments": [
+    {
+      "id": "fff17e18-52dc-40d8-9d21-b1eee804de39",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented, verified, committed, and tagged as `v0.3.0` (`3d17017`, pushed `main` and `v0.3.0` separately to `origin`).\n\n### What Changed\n- Installed `@fuzen/ui` v0.1.0 from GitHub Releases (with `tsundoku/.npmrc` `allow-remote=root`).\n- Mapped `--fui-*` tokens in `tsundoku/src/index.css` (solid `--fui-surface: var(--color-bg)` for readability under Mica/Translucent, dynamic `--color-accent*` for all 7 accent colors, fixed Argus Semantic category hues) and raised Tsundoku's native tooltip layer (`tooltips.ts`) to `z-[1100]` (`manageTooltips={false}`).\n- Added `WhatsNewSettings { auto_open: true }` (`settings.rs`), `WhatsNew { sections, previous_version, auto_open }` and `save_whats_new_options` (`changelog.rs`, `whats_new.rs`, `lib.rs`), and accepted `·`, ` - `, and ` – ` (plus optional `v` / link wrappers) in `section_heading`.\n- Replaced inline `WhatsNewCard`, `ReleaseNotes`, and `notes.ts` with unified `WhatsNewDialog` (`post-update`, `history`, `offer`), shared `useAppUpdateOffer` controller, and slim non-blocking `UpdateBanner` (**Later**, **View Update**, **Install and Restart**).\n- Added native bottom-center `ToastRegion` fallback toast when **Show What's New After Updating** is off, keeping an `8px` accent dot on **What's New** in **Settings → Info → About** (plus app icon, **View Update**, and searchable auto-open checkbox).\n- Rolled up all 239 `0.2.1`–`0.2.239` sections into `## 0.3.0 - 2026-12-20` in `CHANGELOG.md` using Koma's release engine (`koma.exe release draft` + `publish --version 0.3.0 --kind minor`, `.tasks/releases/0.3.0.json` persisted cleanly).\n- Updated `FEATURES.md`, `DESIGN.md`, and `AGENTS.md`.\n\n### Verification\n- `cargo fmt --all --check`: passed.\n- `cargo clippy --workspace --all-targets -- -D warnings`: passed.\n- `cargo test --workspace`: `20/20` `tsundoku_lib`, `1719/1719` `tsundoku_core`, `20/20` `downloads`, `8/8` `reads` passed; regenerated `WhatsNew.ts` & `WhatsNewSettings.ts`.\n- `npm run check` (`tsc -b && eslint . --max-warnings 0 && vitest run`) & `npm run build`: 0 errors, 0 warnings, `85/85` test files (`767/767` tests).\n- Live browser check on `http://localhost:1420` (`?whatsnew`, `?whatsnew=quiet`, `?update`, Light & Dark): verified centered modal, app icon, version tiles, pills, 2-col feature cards, History search/filters/accordion, quiet toast fallback (caught & fixed `WhatsNewDialog` sitting outside `OfferToastContext`), About unread dot & toggle, slim `UpdateBanner`, Offer modal in Dark & Light, zero native `title=` attributes, and 0 console errors.",
+      "created_at": "2026-12-20T21:43:59Z",
+      "updated_at": "2026-12-20T21:43:59Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "created_version": "0.2.239",
+  "review_since": "2026-12-20T21:43:59Z",
+  "changelog_entry": "**What's New & Update Dialog** - Replaces the inline What's New card with the shared centered modal for post-update highlights, searchable changelog history with category filters, and update offers with live download progress, plus a **Show What's New After Updating** toggle with a quiet toast fallback.",
+  "created_at": "2026-12-20T21:31:14Z",
+  "updated_at": "2026-12-20T21:43:59Z",
+  "closed_at": null
+}

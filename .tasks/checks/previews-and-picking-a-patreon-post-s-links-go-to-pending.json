@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-a-patreon-post-s-links-go-to-pending",
+  "title": "Previews and Picking: A Patreon Post's Links Go to Pending",
+  "steps": "Was TESTING.md item 83 · 0.2.42.\n\n1. Paste a free Patreon post whose text links elsewhere (a MEGA or Google Drive folder, a YouTube video, another Patreon post) and download it → once it's done, those links are in Pending, read but not started, each once. A link to the creator's own page, a tier's checkout or the post itself isn't there.\n2. Paste a free post of only text and links → its card says it has no images or files of its own and its links went to Pending, and they're there at once.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "73aaf4f2-59ef-47b5-9b0f-6a215e98d814",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.42): Claude read 10 posts in a test copy and downloaded pictures, attached files, a video and a podcast, but none of the free posts linked anywhere.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:41Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:41Z",
+  "updated_at": "2026-12-10T04:56:41Z"
+}

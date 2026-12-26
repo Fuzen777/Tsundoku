@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "watched-scheduled-background-checks-and-wake-catch-up",
+  "title": "Watched: Scheduled Background Checks and Wake Catch-Up",
+  "sections": {
+    "main": [
+      {
+        "header": "Schedule Setup",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the built app (0.2.130 or later), open Settings → Watched, set Check Automatically to Every Hour (or Daily at a Time 2 minutes from now), and turn on Notify When Scheduled Checks Find New Items.",
+            "expected": "A subtle \"Next check: …\" hint appears in Settings and beside Check All in Watched."
+          }
+        ]
+      },
+      {
+        "header": "Background Checks & Notifications",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "Minimize or hide Tsundoku to the tray and wait past the scheduled time when at least one watched source has new items.",
+            "expected": "Tsundoku checks overdue sources automatically and sends one summary Windows notification (\"Watched: N new items across M sources.\") without spamming per-source or failure toasts."
+          },
+          {
+            "id": "m-3",
+            "text": "Open Watched → Sources and trigger or wait for a scheduled check that finds new items.",
+            "expected": "The card updates in place without yanking the view to All New Items."
+          }
+        ]
+      },
+      {
+        "header": "Pause & Catch-Up",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Right-click the title-bar Pause button, choose Pause Scheduled Checks, and later choose Resume Scheduled Checks or Resume Everything.",
+            "expected": "Pause Scheduled Checks pauses scheduled checks and shows an amber hint in Watched; resuming restores them."
+          },
+          {
+            "id": "m-5",
+            "text": "Restart Tsundoku (or wake the PC from sleep) with an overdue watched source.",
+            "expected": "Checks begin after roughly a 30-second settle delay rather than immediately at launch or wake."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Alternative Recovery & Resume Paths",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Test the other catch-up trigger not used in the main run (PC sleep and wake versus app restart) while a watched source is overdue.",
+            "expected": "Scheduled checks still wait roughly 30 seconds before starting."
+          },
+          {
+            "id": "s-2",
+            "text": "Pause scheduled checks and restore them using Resume Everything instead of Resume Scheduled Checks (or vice versa).",
+            "expected": "Both resume actions restore scheduled checks and clear the amber paused hint in Watched."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-034"
+  ],
+  "runs": [
+    {
+      "id": "3025f2e7-e0ef-429e-a6c9-1c3ed54bf099",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (12 lib tests, 1,342 core tests including scheduler/overdue/pause/error tests, 19+8 libtorrent tests, tsc, eslint, 44 Vitest suites / 495 tests) and Playwright verified Settings → Watched schedule controls, Pause Scheduled Checks menu, Watched header status, and no-yank on watched-scheduled-changed (PLAYWRIGHT_TSUN034_OK). Real Windows toast delivery, tray background timing, and PC sleep/wake catch-up need live verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T07:05:30Z"
+    }
+  ],
+  "created_at": "2026-12-13T07:05:30Z",
+  "updated_at": "2026-12-26T01:12:13Z"
+}

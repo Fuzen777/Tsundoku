@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-060",
+  "aliases": [],
+  "title": "Browser Extension: Detect and Send Video Streams (Try This Video)",
+  "description": "Detect HLS (.m3u8), DASH (.mpd), and progressive video streams on arbitrary web pages from Tsundoku's browser extension and send them to Tsundoku Pending with captured request headers, cookies, and page metadata — bridging sites yt-dlp and gallery-dl cannot extract natively.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 43000.0,
+  "parent": "TSUN-006",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "7433e11d-6258-467c-8d6f-f9b7bec8131c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Browser UI surfaces**:\n   - **Extension popup + toolbar badge count** showing detected video streams for the active tab (zero page clutter).\n   - **Right-click on `<video>`**: Extend the existing `Send Media to Tsundoku` context menu (`handover.js:380`, `contexts: ['image', 'video', 'audio']`) so that when `info.srcUrl` is a `blob:` MSE URL (HLS.js / dash.js / Shaka) or empty, it resolves and sends the best/most recent detected stream for that frame (`info.frameId`) or active tab instead of failing the `http(s):` URL check. (Caveat: players placing a transparent `<div>` overlay over `<video>` intercept native context menus — `Shift+Right-Click` or the toolbar popup handles those.)\n2. **Supported-site noise suppression**: Suppress raw stream sniffing on well-known sites yt-dlp/gallery-dl already handle cleanly (e.g., YouTube, Twitch, X, Instagram, Pixiv) so raw CDN chunks don't flood the popup — keep `Send Page` there, with an optional popup override to reveal raw streams on demand.\n3. **Tsundoku routing**: Sending a detected stream lands in **Pending** via native messaging, carrying the stream URL, **page URL**, **page title**, and captured request headers (`Referer`, `Origin`, `User-Agent`) + container `cookieStoreId` cookies. Tsundoku evaluates **Folder Rules** (using page URL/title/site as well as stream URL) and **History** duplicate detection, and downloads via `yt-dlp` (+ `ffmpeg` for HLS/DASH muxing) or `direct_runner` for progressive files using those headers/cookies.\n4. **Sniffing scope & toggle**: Sniff HLS (`.m3u8` / `application/vnd.apple.mpegurl`, `application/x-mpegurl`), DASH (`.mpd` / `application/dash+xml`), and progressive video (`video/mp4`, `video/webm`, `video/x-matroska`), skipping tiny clips/ads and raw `.ts`/`.m4s` media segments, deduplicating master vs variant playlists, and clearly flagging DRM/EME streams as unsupported. **On by default** when the extension is enabled, with an independent toggle in the extension popup/options.\n\n**Current state**: `tsundoku/browser-extension/manifest.json` already grants `webRequest`, `cookies`, `tabs`, `contextMenus`, and `<all_urls>` — no new browser permissions are required.\n\n**Effort (`l`)**: Extension `webRequest` stream sniffer + per-tab badge/popup UI + `blob:` `<video>` RMB fallback + supported-site suppressor + native messaging payload + core Pending stream/header persistence & yt-dlp handoff + tests.",
+      "created_at": "2026-12-13T15:39:20Z",
+      "updated_at": "2026-12-13T15:39:20Z"
+    },
+    {
+      "id": "f373482c-b7d9-424e-b168-4a47cb15fd03",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-060 in v0.2.151 (commit 648c7cd, tag v0.2.151, extension 0.5.3):\n\n- Browser Extension (`streams.js`, `handover.js`, `page.js`, `confirmations.js`, `popup.{html,js}`, `options.{html,js}`, `manifest.json`): Added `webRequest` + `filterResponseData` stream detection for HLS (`.m3u8`), DASH (`.mpd`), and progressive videos (HTTP 206 `Content-Range`, `>= 512 KB`, skipping `.ts`/`.m4s`/ads), HLS master/variant deduplication, resolution & DRM (`SAMPLE-AES`/Widevine/FairPlay/PlayReady + `encrypted` event) detection, per-tab toolbar badge count, supported-site quiet suppression with **Show Raw Streams**, `<video>` `blob:` right-click **Send Media to Tsundoku** fallback, independent **Detect Video Streams** toggle, and `sendStream` native messaging carrying captured `Referer`/`Origin`/`User-Agent`/cookies and page title/URL.\n- Rust Core & Tauri (`offer.rs`, `bridge.rs`, `extension.rs`, `metadata.rs`, `downloads/{mod.rs, runner.rs}`, `pending/mod.rs`, `src-tauri/src/{browser.rs, background.rs}`): Added `DirectDetails::store_id`, `BrowserStream`, `Bridge::handle_send_stream`, `video_for_stream`, `PendingLinks::add_browser_stream`, in-memory header/cookie forwarding into `direct_runner` and `yt-dlp` (`--add-header`, live `BrowserCookies` container refresh, clean `-o` tab-title naming, `Cookie`/`Authorization` log redaction).\n- Verified with `Scripts\\Check.cmd` (1451 core tests, 13 lib tests, 8 libtorrent reads, `tsc`, `eslint --max-warnings 0`, 566 Vitest tests — exit 0) and `verify_tsun060.py` Playwright popup/options UI verification (0 console/page errors). Created manual check with `partial` agent run.",
+      "created_at": "2026-12-13T21:59:48Z",
+      "updated_at": "2026-12-13T21:59:48Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-13T21:59:48Z",
+  "changelog_entry": "Added browser extension video stream detection (Try This Video) for HLS, DASH, and progressive streams with captured request headers, container cookies, and Pending/yt-dlp routing.",
+  "created_at": "2026-12-13T15:39:08Z",
+  "updated_at": "2026-12-13T21:59:48Z",
+  "closed_at": null
+}

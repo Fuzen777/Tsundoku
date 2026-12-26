@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-050",
+  "aliases": [],
+  "title": "Two-Step Confirmation for Bulk Remove Actions",
+  "description": "## Current\n\n## Proposed\n\nTurn the icon red after the first click, click again to confirm.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 36000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-023",
+    "TSUN-042"
+  ],
+  "comments": [
+    {
+      "id": "5331e299-eb1e-4a9a-999a-e8109455ff18",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Covered bulk-remove controls**: Apply the two-step red confirmation to:\n   - **Pending group-heading inline `Remove` (`Trash2`) icons** (`ArrangedList.tsx:362` `HeadingActionButton` via `PendingView.tsx:285`),\n   - **Pending header `Remove Selected` button** (`PendingView.tsx:350`),\n   - **Right-click `ContextMenu` bulk `Remove N Links` items** (clicking once keeps the menu open and arms the item in red; clicking a second time executes and closes the menu),\n   - Reusable for future **Torrents bulk remove** (`@TSUN-042`, group-header and batch remove).\n   - Leave modal-confirmed destructive deletes (Downloads `Cancel` which deletes partial files, History `Forget`, Torrents `Remove & Delete Files`) as modal dialogs, and leave single-row `Remove` buttons single-click + Undo.\n2. **Armed state & auto-reset**:\n   - First click turns the icon/button/menu item **danger red** (`--color-danger` text/icon + subtle danger tint), updates its tooltip/label to `\"Click again to remove N links\"` (in `strings.ts`), and executes removal on the second click.\n   - Auto-disarms after **~3 seconds**, or immediately on `Escape`, clicking elsewhere, blur/menu close, or if the target group/selection changes.\n\n**Current state**: `HeadingActionButton` (`tsundoku/src/components/ArrangedList.tsx:362`) calls `action.onSelect` immediately on first click (even when `action.danger` is true), `PendingView.tsx:350` calls `removeSelected` on first click, and `ContextMenu.tsx` closes immediately after invoking any item's `onSelect`.\n\n**Assumed, not discussed**: Keep the existing **Undo toast** after the confirming second click executes removal; implement a shared two-step confirm helper/prop (`HeadingAction.confirmTwoStep` / `MenuItem.confirmTwoStep` / `useTwoStepConfirm` hook) so icons, header buttons, and context-menu items behave identically; for the `Delete` keyboard shortcut on selected Pending links, arm `Remove Selected` on the first `Delete` press so a second `Delete` (or click) confirms.\n\n**Effort (`s`)**: Shared two-step confirm hook/state in `ArrangedList.tsx`, `ContextMenu.tsx`, and `PendingView.tsx`, `strings.ts` confirmation labels, and Vitest coverage.",
+      "created_at": "2026-12-13T03:12:18Z",
+      "updated_at": "2026-12-13T03:12:18Z"
+    },
+    {
+      "id": "510d6168-e074-49cb-9fce-16a8f08d7578",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented TSUN-050 in v0.2.119 (commit 3de7f5d, tag v0.2.119):\n\n- Added shared `twoStepConfirm.ts` (`useTwoStepConfirm`, `stepTwoStepConfirm`, `resolveArmedState`, `confirmTargetForIds`, `menuConfirmTarget`) + 5 unit tests in `twoStepConfirm.test.ts`.\n- Added `DANGER_ARMED_CLASSES` (`bg-danger/15 text-danger hover:bg-danger/25`), `ButtonVariant` `\"dangerTint\"`, `showTooltipNow` for immediate armed tooltip updates, and `strings.pending.confirmRemove`.\n- Extended `HeadingAction` / `HeadingActionButton` (`ArrangedList.tsx`) and `MenuItem` / `ContextMenu.tsx` (`confirmLabel` + `confirmTarget`) so bulk remove icons, context-menu items (staying open on first click and re-clamping menu position), Pending header `Remove Selected`, and `Delete` shortcut arm on first click/press and confirm on second within 3 seconds (auto-disarming on Escape, blur, outside click, menu navigation, or target/selection changes).\n- Verified with `Scripts\\Check.cmd` (0 warnings/errors; 38 Vitest files / 459 tests + full Rust workspace suite) and Playwright across Light and Dark themes.",
+      "created_at": "2026-12-13T04:08:11Z",
+      "updated_at": "2026-12-13T04:08:11Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "review_since": "2026-12-13T04:08:11Z",
+  "changelog_entry": "v0.2.119 | Two-step confirmation for bulk remove actions (TSUN-050)",
+  "created_at": "2026-12-13T02:48:03Z",
+  "updated_at": "2026-12-13T04:08:11Z",
+  "closed_at": null
+}

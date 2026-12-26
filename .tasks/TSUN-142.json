@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-142",
+  "aliases": [],
+  "title": "Debug Log: Export Modal With Privacy Toggles, Range Picker, and Multiple Formats",
+  "description": "## Goal\n\nAllow users to easily share their log when bug reporting, with toggleable privacy options, all in the same modal.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 35000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "bd59c55c-5c1a-4cd3-98f0-39856de7cf66",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Export Log Modal Entry Point (`Settings → About → Debug Log`)**:\n   - Add an **`Export Log…`** button in `tsundoku/src/views/settings/DebugLogRow.tsx` (beside `Open Log` and `Show in Folder`, disabled only when `!status?.hasLog`) that opens a dedicated Export Log modal.\n2. **Toggleable Privacy Redactions (Secrets Always Stripped Unconditionally)**:\n   - Passwords, cookies, `Authorization` headers, tracker passkeys, and auth tokens remain **unconditionally redacted** (never toggleable).\n   - Five interactive checkboxes inside the modal (recomputing the live preview on toggle):\n     1. **Hide Windows Username & Local Paths** (`default: ON`) — masks `C:\\Users\\<name>\\...` and local Windows paths into `<user>` / `<path>`.\n     2. **Redact URLs to Domain Only** (`default: ON`) — preserves scheme + host (`https://example.com/<redacted>`) while stripping paths, video/post IDs, and query strings.\n     3. **Hide Titles, Filenames & Creator Names** (`default: OFF`) — redacts quoted titles, filenames, and uploader/creator labels.\n     4. **Hide Browser Profile & Container Names** (`default: OFF`) — redacts browser profile names/paths and Firefox/Zen container labels.\n     5. **Redact IP Addresses & Proxy Hosts** (`default: ON`) — masks IPv4/IPv6 addresses and proxy hostnames.\n3. **Log Scope, Summary Header & Live Preview**:\n   - **Time Range** selector: `Last Hour`, `Last 24 Hours`, `Current Log`, `All Kept Logs`.\n   - **Include App & Tools Summary** checkbox (`default: ON`): prepends a concise non-sensitive system header (Tsundoku version, portable vs installed, Windows version, yt-dlp / gallery-dl / ffmpeg / deno / libtorrent versions, debug mode/verbose status, key non-sensitive settings).\n   - **Live Sanitized Preview**: scrollable monospace preview showing the exact filtered & redacted text (gracefully truncating preview display only if massive, while exporting 100% of the filtered output) alongside a live line count & byte-size readout (e.g. `\"412 lines · 38 KB\"`).\n4. **Three Export Actions in the Modal**:\n   - **`Copy to Clipboard`** (copies full sanitized export with inline confirmation)\n   - **`Save to File…`** (native save dialog defaulting to `.log` / `.txt`)\n   - **`Save as .zip…`** (native save dialog writing a Deflate-compressed `.zip` containing the sanitized `.log` using `tsundoku-core`'s existing `zip` crate).\n\n**Current state**:\n- `tsundoku/core/src/debug_log.rs`, `tsundoku/src-tauri/src/debug_logs.rs`, and `tsundoku/src/views/settings/DebugLogRow.tsx` support `Off / On / Advanced` + `Verbose Logging` + `Open Log` + `Show in Folder`, but have no export, time-range filtering, redaction pipeline, or `.zip` packaging.\n\n**Assumed, not discussed**:\n- Perform all log reading, time-range filtering, privacy redaction, summary header assembly, and `.zip`/`.log` file writing in `tsundoku-core` (with thin Tauri commands in `src-tauri/src/debug_logs.rs` and `api.ts`), keeping all UI strings in `tsundoku/src/strings.ts` (Title Case labels) and regenerating TS bindings via `cargo test`.\n- Parse log line timestamps (`YYYY-MM-DD HH:MM:SS.mmm`) so multiline indented entries stay grouped with their parent timestamp when slicing `Last Hour` / `Last 24 Hours`.\n- Add thorough Rust unit tests for every redaction toggle combination (username/paths, URL domain-only, titles/filenames, browser profiles/containers, IP/proxy redaction, unconditional secret stripping), time-range slicing with multiline entries, and `.zip` export integrity, plus Vitest tests for the Export Log modal UI.\n\n**Effort (`m`)**: Core log exporter/redactor + `.zip` writer + Tauri commands/bindings + Export Log modal with live preview, toggles, range picker, and 3 export buttons + Rust/Vitest tests.",
+      "created_at": "2026-12-20T02:04:17Z",
+      "updated_at": "2026-12-20T02:04:17Z"
+    },
+    {
+      "id": "6014db11-7147-48ea-b9df-8477aeb6daf5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented `v0.2.228` Debug Log Export modal with time-range slicing, unconditional secret stripping, five toggleable privacy redactions, optional App & Tools summary header, live sanitized preview with line/byte counts, and Copy to Clipboard / Save to File… (`.log`) / Save as .zip… (Deflate `.zip`).\n\n- Core (`tsundoku-core`): `local_time.rs` timestamp parsing (`LocalMoment::parse_prefix`, `minus_hours`), `debug_log/export.rs` range slicer (multiline-preserving), unconditional secret redactor + 5 privacy toggle passes (also handling `<redacted>` placeholders inside URLs so domain-only redaction never duplicates tokens), summary header builder, preview truncation, and `.log`/Deflate `.zip` writers; regenerated TS bindings in `tsundoku/src/bindings/DebugLogExport*.ts` (`core/bindings` absent).\n- Tauri (`src-tauri/src/debug_logs.rs` + `lib.rs`): `preview_debug_log_export`, `build_debug_log_export`, and `save_debug_log_export` with 60s TTL cached tool versions.\n- Frontend (`DebugLogExportDialog.tsx`, `DebugLogRow.tsx`, `debugLog.ts`, `standIns.ts`, `api.ts`, `strings.ts`, `settingsCatalog.ts`, `debugLog.test.ts`).\n- Verification: `Scripts\\Check.cmd` (19/19 `tsundoku_lib`, 1678/1679 `tsundoku_core` + standalone rerun of known flaky `pending::tests::a_burst_of_changes_sends_a_few_notices_and_then_the_last` 1/1 in 0.41s, `debug_log::export` 12/12 in 0.06s), `npm run check` (`tsc`, `eslint --max-warnings 0`, 83/83 Vitest / 755 tests), and live Chromium Dark/Light visual & interactive check (0 console/page errors). Linked check `settings-and-upkeep-debug-log-export-modal-saves-log-and-zip` with `partial` agent run for native OS save dialog `.log`/`.zip` verification.",
+      "created_at": "2026-12-20T03:56:18Z",
+      "updated_at": "2026-12-20T03:56:18Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-20T03:56:18Z",
+  "created_at": "2026-12-20T01:34:02Z",
+  "updated_at": "2026-12-20T03:56:18Z",
+  "closed_at": null
+}

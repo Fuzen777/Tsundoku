@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-1-click-enable-windows-long-paths",
+  "title": "Settings and Upkeep: 1-Click Enable Windows Long Paths",
+  "sections": {
+    "main": [
+      {
+        "header": "Enable Windows Long Paths",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.195 or newer on a Windows PC with LongPathsEnabled=0 (Windows Long Paths disabled), open Settings under Downloads and navigate to Posts of Images.",
+            "expected": "The Windows Long Paths card shows Disabled and displays the Enable Long Paths button."
+          },
+          {
+            "id": "m-2",
+            "text": "Click Enable Long Paths and approve the Windows UAC prompt.",
+            "expected": "LongPathsEnabled=1 is written to HKLM and the Settings status immediately flips to Enabled."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Declined UAC Fallback",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Before approving (or while LongPathsEnabled=0), click Enable Long Paths and decline the Windows UAC prompt.",
+            "expected": "The card shows the UAC-declined notice and a copyable elevated PowerShell command box, leaving the status as Disabled."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-107"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T23:36:07Z",
+  "updated_at": "2026-12-26T01:12:10Z"
+}

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-077",
+  "aliases": [],
+  "title": "Watched: Show Running Check Indicator in Top Bar and View Header",
+  "description": "## Goal\n\n## Behavior\n\nI’m thinking of replacing the badge with a spinner.\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 8,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 8000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "9411f3be-8d66-4904-a397-449125fd3851",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **Top Bar (`ViewTabs.tsx` / `App.tsx`)**: While any watched source has `checking === true`, replace the **Watched** tab's `Eye` icon (16×16 slot) with a `Loader2` spinner (`motion-safe:animate-spin`), leaving the accent new-items count badge untouched and visible. This adds zero extra horizontal width (keeps the gliding underline and narrow `@max-[68rem]` icon-only layout stable). Update the **Watched** tab's `data-tooltip` while checking to include the live checking status (e.g. `\"Watched — Checking ArtistName…\"` for a single source, or `\"Watched — Checking 4 of 12…\"` for a multi-source wave).\n2. **Inside the Watched View (`WatchedView.tsx`)**: Show an inline checking status indicator (`Loader2` spinner with `motion-safe:animate-spin` + status text) in the Watched `Page` header right beside **`Check All`**, visible in **both** `Sources` and `All New Items` modes. While any check is running, it replaces the quiet `\"Next check: …\"` schedule text (and appears beside **`Check All`** even when the schedule is Off). **`Check All`** remains clickable whenever at least one enabled source is not yet checking (`allChecking` logic stays intact).\n3. **Wave Tracking & Detail Level**: Track the active contiguous check wave in shared/app-level state (so navigating away from Watched and back does not reset the denominator): collect the set of all source IDs observed with `source.checking === true` while at least one source is checking, and clear the set once `checkingCount === 0`.\n   - **Single-source wave (`total === 1`)**: Show `Checking <SourceName>…` (using `sourceName(source)`, i.e. `customName ?? name`).\n   - **Multi-source wave (`total > 1`)**: Show `Checking <current> of <total>…` where `completed = total - remaining` and `current = Math.min(total, completed + 1)` (stays in `N of M` format through the last source in the wave; adding another source mid-wave grows `total` smoothly without `completed` going backward).\n   - **Header hover tooltip**: List the remaining checking source names (using `sourceName`, capped cleanly with e.g. `\"and N more\"` when many are queued).\n\n**Current state**: `App.tsx` (line 138) and `WatchedView.tsx` (line 152) both already read `useWatchedSources()`, where `WatchedSource.checking` is updated live via `watched-changed` events for manual single checks, group checks, `Check All`, and scheduled checks — no Rust/backend changes needed. `ViewTabs.tsx` currently only accepts `counts?: Partial<Record<ViewId, number>>`; extend it with clean generic props (e.g. `busy?: Partial<Record<ViewId, boolean>>` and `tooltips?: Partial<Record<ViewId, string>>`). `WatchedView.tsx` lines 230–250 render `scheduleStatus` + `Check All` in `Page` `actions`, and `watchedSchedule.ts` (`describeWatchedSchedule`) currently shows `\"Next check soon\"` while a scheduled check is running. All new UI strings go in `tsundoku/src/strings.ts`.\n\n**Assumed, not discussed**: Windows taskbar progress and tray tooltip (`queue_status.rs`) are out of scope. Disabled sources manually checked via their own `Check Now` button count toward `checking` just like enabled sources.\n\n**Effort (`s`)**: Pure frontend change across `ViewTabs.tsx`, `App.tsx`, `WatchedView.tsx`, a small pure wave-tracking helper, `strings.ts`, and Vitest unit/component tests; no Rust or binding changes.",
+      "created_at": "2026-12-14T18:08:57Z",
+      "updated_at": "2026-12-14T18:08:57Z"
+    },
+    {
+      "id": "e8f3ae17-908f-4d2c-a5de-b64c25e94c59",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Completed TSUN-077 (`v0.2.167`):\n- Added shared check-wave tracker (`tsundoku/src/watchedCheckWave.ts` + `watchedCheckWave.test.ts`), wired into `queueEvents.ts` (`onWatchedChanged`) so active wave tracking persists across top-level view switches and grows monotonically if additional checks start mid-wave.\n- Extended `ViewTabs.tsx` (`busy` and `tooltips` props) and `App.tsx` so the top-bar **Feeds** tab swaps its `Rss` icon in-place for `Loader2` (`motion-safe:animate-spin`), keeps the new-items badge and tab width unchanged, and updates its tooltip to `\"Feeds — Checking <Name>…\"` or `\"Feeds — Checking X of Y…\"`.\n- Added inline spinner + wave progress indicator beside **Check All** in `WatchedView.tsx` (replacing `scheduleStatus` while checking, visible in both **Sources** and **All New Items**, with remaining queued source names capped cleanly at 8 + overflow on hover).\n- Verified with full `Scripts\\Check.cmd` pass (`cargo fmt --check`, Clippy, 18 lib + 1478 core + 28 libtorrent tests, `tsc -b`, `eslint --max-warnings 0`, 61 Vitest files / 605 tests) and live Vite browser UI verification covering single-source (`Checking A Long Playlist…`), multi-source (`Checking 1 of 2…`, `Checking 1 of 3…`), **All New Items**, and `900×800` narrow width with 0 console/page errors.",
+      "created_at": "2026-12-14T22:47:09Z",
+      "updated_at": "2026-12-14T22:47:09Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-14T22:47:09Z",
+  "changelog_entry": "While any followed Feeds source check runs, the top-bar Feeds tab swaps its icon for a spinning indicator (with live check progress in its tooltip) and the Feeds header shows live single-source or N-of-M wave progress beside Check All across both Sources and All New Items.",
+  "created_at": "2026-12-14T14:34:46Z",
+  "updated_at": "2026-12-14T22:47:09Z",
+  "closed_at": null
+}

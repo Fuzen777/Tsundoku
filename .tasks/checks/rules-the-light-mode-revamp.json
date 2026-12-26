@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-the-light-mode-revamp",
+  "title": "Rules: The Light Mode Revamp",
+  "steps": "Was TESTING.md item 55 · 0.1.80.\n\n1. Settings → Appearance → Light: the current view sits in a light gray area, its cards are white, and fields, secondary buttons and hovered rows are a soft gray. With Mica, the sidebar and title bar keep Windows' tint around it.\n2. Go through Queue, Pending, Watched, History, Presets, Rules and Settings: nothing is hard to read or lost against its background (dropdown lists, menus, the add bar, the selected segment, the undo toast).\n\nSeen in the browser preview without Mica.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:52Z",
+  "updated_at": "2026-12-10T04:56:52Z"
+}

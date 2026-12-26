@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-debug-log-export-modal-saves-log-and-zip",
+  "title": "Settings and Upkeep: Debug Log Export Modal Saves Log and Zip Files",
+  "sections": {
+    "main": [
+      {
+        "header": "Modal Defaults & Live Preview",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.228 or newer with an existing debug log, open Settings → Advanced → Data & Maintenance → Debug Log and click Export Log….",
+            "expected": "The Export Debug Log modal opens with Current Log selected; Include App & Tools Summary, Hide Windows Username & Local Paths, Redact URLs to Domain Only, and Redact IP Addresses & Proxy Hosts on; and Hide Titles, Filenames & Creator Names and Hide Browser Profile & Container Names off."
+          },
+          {
+            "id": "m-2",
+            "text": "Switch across Last Hour, Last 24 Hours, Current Log, and All Kept Logs, and toggle each checkbox.",
+            "expected": "The live preview, line count, and byte-size readout update immediately."
+          }
+        ]
+      },
+      {
+        "header": "Copy & Save Outputs",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Click Copy to Clipboard and paste into a text editor.",
+            "expected": "An inline Copied confirmation appears and the pasted text contains the full sanitized output, including beyond any preview truncation."
+          },
+          {
+            "id": "m-4",
+            "text": "Click Save to File…, save a .log file, and open it in a text editor.",
+            "expected": "The .log file writes cleanly and matches the sanitized preview."
+          },
+          {
+            "id": "m-5",
+            "text": "Click Save as .zip…, save a .zip file, and open it in Explorer or 7-Zip.",
+            "expected": "The archive opens cleanly and contains one Deflate-compressed .log file with the sanitized output."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Privacy & Redaction Guarantees",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Turn off all 5 privacy toggles (Hide Windows Username & Local Paths, Redact URLs to Domain Only, Hide Titles, Filenames & Creator Names, Hide Browser Profile & Container Names, and Redact IP Addresses & Proxy Hosts) and inspect the preview or exported output for sensitive entries.",
+            "expected": "Secrets (passwords, cookies, Authorization headers, tokens, passkeys) remain stripped even when all 5 privacy toggles are off."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-142"
+  ],
+  "runs": [
+    {
+      "id": "eb219324-bca0-4ef3-adcc-a28ce55f1116",
+      "result": "partial",
+      "evidence": "0.2.228 automated + Chromium verification passed: Rust unit tests verified multiline range slicing across logs, unconditional secret stripping with all 5 toggles off, each privacy toggle independently, summary header, preview truncation, and Deflate .zip / .log file writes (tsundoku_core 1678/1679 + flaky pending burst rerun 1/1 in 0.41s, debug_log::export 12/12 in 0.06s, tsundoku_lib 19/19); npm run check passed (tsc, eslint --max-warnings 0, 83/83 Vitest / 755 tests). Live Chromium verified Export Log… button, defaults, range switching, privacy toggles, summary header toggle, Copy to Clipboard inline confirmation, Dark & Light mode contrast/layout with 0 console/page errors. Remaining for Fuzen-PC: native OS save dialog for .log and .zip + real logs/debug redaction spot-check.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-20T03:56:18Z"
+    }
+  ],
+  "created_at": "2026-12-20T03:56:08Z",
+  "updated_at": "2026-12-26T01:12:11Z"
+}

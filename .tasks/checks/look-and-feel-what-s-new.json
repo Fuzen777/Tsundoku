@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-what-s-new",
+  "title": "Look and Feel: What's New",
+  "steps": "Was TESTING.md item 4 · 0.1.51.\n\n1. The first start after rebuilding the portable copy shows a What's New card under the add bar with the changes since the version that copy last ran (only 0.1.63's if it last ran before 0.1.51, which didn't record it). Its × closes it, and it doesn't come back at the next start.\n\nCan't be tested yet: the update banner's What's New link, which needs a published release that the app can fetch.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:33Z",
+  "updated_at": "2026-12-10T04:56:33Z"
+}

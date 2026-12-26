@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-163",
+  "aliases": [
+    "TSUN-162",
+    "KOMA-142"
+  ],
+  "title": "Archives: Extend Remote Peeking and Selective Download to 7z and RAR",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 36000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "214e34bf-0906-4bd6-bcf7-e7ca884fb99c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n- **`.7z` support (full)**: Implement Range-backed peeking (32-byte Start Header + tail End Header in 2 HTTP Range requests) using `sevenz-rust2` over a Range-backed `Read + Seek` reader. Support selective block/file download on non-solid and multi-block solid `.7z` archives (downloading only the needed block(s)). Fall back cleanly to normal full download when headers are encrypted, the archive is invalid, or the server lacks Range support.\n- **`.rar` support (best-effort, RAR4/RAR5)**: Skip multi-part archives (`.part1.rar`, `.r00`, etc.) as a permanent fallback. Walk headers sequentially via HTTP Range requests, strictly capped at ~48–64 hops with a short timeout. Support sparse selective extraction via `unrar_sys` for non-solid single-volume unencrypted `.rar` archives; fall back cleanly on solid, multi-volume, encrypted, or cap-exceeded archives.\n- **Read-only preview for single-block solid archives**: When an archive can be peeked but cannot be partially downloaded (e.g., single-block solid `.7z` or solid `.rar`), show `SharedFilesList` in a read-only preview mode (no per-file checkboxes and no Select All) with a neutral note explaining that solid archives must download in full, while keeping History duplicate indicators visible. Expose a new flag on `DirectDetails` (e.g., `remote_archive_selectable` / `solid_archive`) exported with `ts_rs::TS`. Only show checkboxes when partial network download is possible.\n- **Generalized setting and rule label**: Rename the existing **\"Inspect Remote ZIPs\"** setting and rule toggle label in `tsundoku/src/strings.ts` and `settingsCatalog.ts` to **\"Inspect Remote Archives\"**, listing `.zip`, `.7z`, and `.rar` in the hint text, with zero settings migration (keep the existing underlying key name).\n\n## Current State\n\n- `tsundoku/core/src/remote_zip.rs` and `tsundoku/core/src/downloads/direct_runner.rs` currently handle `.zip` only.\n- `tsundoku/core/Cargo.toml` already includes `sevenz-rust2` and `unrar_sys` (used by `tsundoku/core/src/unpack/sevenz.rs` and `tsundoku/core/src/unpack/rar.rs`).\n\n## Assumed, Not Discussed\n\n- Strip auth headers and cookies on cross-origin or HTTPS→HTTP redirects, validate extracted entry paths through `safe_relative`, and keep fallbacks permanent per link/download so the app doesn't re-probe.\n- Commit regenerated `tsundoku/src/bindings` files from `cargo test` and update `FEATURES.md`.\n- Add Rust tests with a local mock HTTP Range server (covering `.7z` non-solid/multi-block/single-block solid/encrypted/no-Range and `.rar` single-volume non-solid/solid/multi-part/hop-cap/timeout/redirect) and Vitest tests for read-only `SharedFilesList`, then run `Scripts\\Check.cmd`.\n\n## Effort (`xl`)\n\nCrosses core HTTP Range readers for two archive formats (`sevenz-rust2` and `unrar_sys`), direct download fallback handling, `ts_rs` bindings, UI read-only preview mode, setting/rule copy updates, and mock Range-server integration tests.",
+      "created_at": "2026-12-20T22:24:54Z",
+      "updated_at": "2026-12-20T22:24:54Z"
+    },
+    {
+      "id": "6421f2b3-01fc-47c1-babf-d3ee743e0234",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in `0.3.3` (`TSUN-163`):\n\n- Added optional `DirectDetails::remote_archive_selectable: Option<bool>` (exported to `tsundoku/src/bindings/DirectDetails.ts`) and `RemoteZipFallback::MultiPart` (`RemoteZipFallback.ts`) with full backwards compatibility for existing SQLite rows and settings keys (zero settings migration).\n- Converted `tsundoku/core/src/remote_zip.rs` into `remote_zip/{mod.rs, sevenz.rs, rar.rs}`:\n  - `.7z`: Range-backed Start Header + tail Next Header peeking in 2 Range requests (`RangeSevenZReader`), block-level selective extraction via `sevenz_rust2::BlockDecoder` (`BlockFileReader`) for non-solid and multi-block solid archives, read-only preview (`selectable = false`) for single-block solid archives, permanent fallback for encrypted headers/content, invalid archives, and non-Range servers, and cross-origin/HTTPS→HTTP credential stripping.\n  - `.rar` (RAR4/RAR5): multi-part filename & volume/split flag rejection (`MultiPart`), hop/timeout-bounded sequential Range header walk (`RAR_MAX_RANGE_HOPS = 64`, `RAR_PEEK_TIMEOUT = 10s`), sparse mini-RAR extraction via `unrar_sys` (`unpack::rar::extract_single_entry_to_part`) for non-solid single-volume unencrypted archives, read-only preview for solid archives, and cross-origin credential stripping.\n- Wired unified `download_remote_archive_subset` in `downloads/direct_runner.rs` with clean `FallbackToWhole` for solid, non-Range, encrypted, multi-part, or otherwise unselectable archives.\n- Added read-only mode (`selectable?: boolean`) to `SharedFilesList.tsx` (hiding per-file, folder, Select All, and File Types checkboxes while keeping folder collapse/expand and History `Downloaded` badges), wired across `PreviewCard.tsx`, `SavedSharedFiles.tsx`, `PendingView.tsx`, `pendingLinks.ts`, and `remoteZip.ts`.\n- Renamed **\"Inspect Remote ZIP Contents\"** / **\"Remote ZIP Archives\"** labels and hints to **\"Inspect Remote Archives\"** covering `.zip`, `.7z`, and `.rar` in `strings.ts`, `settingsCatalog.ts`, and `ruleActions.test.ts`; updated `standIns.ts`, `CHANGELOG.md`, and `FEATURES.md`.\n\nVerified:\n- `cargo fmt --check`, `cargo clippy` (`-D warnings`, 0 warnings), `tsundoku_lib` 20/20 (1 ignored), `tsundoku_core` 1738/1738 (12 ignored), `tsundoku-libtorrent` `downloads` 20/20 + `reads` 8/8.\n- `tsc -b` 0 errors, `eslint . --max-warnings 0` 0 warnings, Vitest 86/86 suites (772/772 tests, including `ipcContract.test.ts`, `remoteZip.test.ts`, `ruleActions.test.ts`, and `sharedFilesList.test.ts`).\n- Live Chromium check at `1280x850` (Dark and Light themes, 0 console/page errors) verified **Inspect Remote Archives** labels in Settings & Rules, read-only solid `.7z` preview (`0` checkboxes, neutral note, `5 Files · 91.6 MB`, History `Downloaded` badges, folder collapse/expand, **Download Again** enabled), and selectable non-solid `.7z` preview.",
+      "created_at": "2026-12-20T23:35:40Z",
+      "updated_at": "2026-12-20T23:35:40Z"
+    }
+  ],
+  "effort": "xl",
+  "template": "improvement",
+  "created_version": "0.3.0",
+  "review_since": "2026-12-20T23:35:51Z",
+  "changelog_entry": "**Remote 7z & RAR Peeking** - Direct HTTP `.7z` and single-volume `.rar` links (RAR4/RAR5) can now be inspected before downloading alongside `.zip`, with selective byte-range downloads for non-solid and multi-block solid `.7z` and non-solid `.rar` archives, read-only previews for solid archives, and the renamed **Inspect Remote Archives** setting and rule toggle.",
+  "created_at": "2026-12-20T21:41:32Z",
+  "updated_at": "2026-12-20T23:35:51Z",
+  "closed_at": null
+}

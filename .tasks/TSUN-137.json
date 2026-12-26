@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-137",
+  "aliases": [],
+  "title": "Automation: Scriptable CLI and Aria2-Compatible JSON-RPC API",
+  "description": "Add a forwarding tsundoku CLI (probe, add --select, tasks, pause, start, remove, wait with strict JSON output) and/or an opt-in aria2-compatible JSON-RPC/WebSocket endpoint (aria2.addUri, system.multicall, token auth) so scripts and third-party tools can drive Tsundoku. Inspired by Ghost Downloader 3.",
+  "type": "feature",
+  "status": "parked",
+  "priority": 4,
+  "labels": [
+    "later"
+  ],
+  "order": 50000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "fc803179-1a71-4085-89e4-43cc7b2995b6",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "**Deferred**\n\n- **Why Deferred:** Deferred to Later during 2026-12-19 TSUN-098 Ghost Downloader 3 audit; interactive desktop and browser workflows take priority first.\n- **Trigger:** Revisit when terminal scripting, external automation, or third-party aria2 client integration becomes a priority.",
+      "created_at": "2026-12-19T17:11:12Z",
+      "updated_at": "2026-12-19T17:11:12Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "created_at": "2026-12-19T17:10:58Z",
+  "updated_at": "2026-12-19T17:11:12Z",
+  "closed_at": null
+}

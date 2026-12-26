@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "torrents-through-your-vpn-s-proxy",
+  "title": "Torrents: Through Your VPN's Proxy",
+  "steps": "Was TESTING.md item 95 · 0.2.65.\n\n1. If your VPN offers a SOCKS5 proxy, put its host, port, user name and password in Settings → Torrents → Proxy, then start a torrent → it downloads, and the lines under Port say \"Peers and trackers are reached through the proxy at …\" and \"A torrent is connected to peers through the proxy.\"\n2. Disconnect the VPN while it downloads → it stops getting peers and nothing comes until the VPN is back.",
+  "expected": "",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [
+    {
+      "id": "a72b1aae-71c6-498b-a2a9-c976f7875a14",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.65): Claude tried the proxy in a test copy on this PC with a SOCKS5 proxy of its own on 127.0.0.1 (everything through it, nothing around it when it stopped, the password kept encrypted), but not with a VPN's.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:47Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:46Z",
+  "updated_at": "2026-12-10T04:56:47Z"
+}

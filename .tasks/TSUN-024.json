@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-024",
+  "aliases": [],
+  "title": "Marquee Selection",
+  "description": "## Goal\n\nSo things can be (de)selected more easily than by clicking on the selection box.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 16000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "a845ca57-bc2e-4699-93fe-0baa9c00a7c9",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Scope**: Support marquee drag selection across **all selectable views** in **both Tile and List layouts**: `PendingView`, `HistoryView`, `ListingPicker`, `WatchedView` (`ItemPicker`), `PostFilesStrip`, and `SharedFilesList` (including `TorrentFilesPicker` before start), **plus Shift-click range selection**.\n2. **Drag behavior**:\n   - Drag starts **anywhere** inside the selectable list/grid after a small pointer-movement threshold (essential since tile grid gaps are only 8 px), without interfering with interactive controls (buttons, inputs, links) or HTML5 external link/file drag-and-drop (`useLinkDrop`).\n   - **Smart select / deselect**: Sweeping sets every touched item to the **opposite state of the first touched item** (so dragging in `ListingPicker`'s all-ticked `Selected` tab unticks touched items, dragging in `Pending` / `Discarded` / `Unreviewed` ticks touched items, and starting on an already-ticked item unticks the sweep). Untickable items (`cannotTick`) are ignored.\n   - **Preview & commit on release**: Show live marquee rectangle + visual highlight during the drag and **commit on `pointerup`** so `ListingPicker` tabs don't jump mid-drag, `Undo` records one atomic step, and synthetic `click` on release is suppressed (doesn't open `DetailsDock` or double-toggle a `<label>`).\n   - **Edge auto-scroll**: Auto-scroll the container when dragging near top/bottom edges, tracking items across scroll in virtualized lists (`HistoryView`, `SharedFilesList`, and future `@TSUN-007` lists).\n\n**Current state**: Zero marquee, Shift-click, or Ctrl-click selection exists anywhere in the app today; selecting multiple items requires clicking individual checkboxes.\n\n**Assumed, not discussed**: Use Pointer Events (`pointerdown` + threshold + `setPointerCapture`, `draggable={false}` on images, `user-select: none` while dragging) to stay cleanly separated from `window`'s HTML5 `dragover`/`drop` handler; build one reusable marquee/range-selection hook/component shared across all 6 surfaces.\n\n**Effort (`l`)**: Reusable pointer-based marquee + auto-scroll + Shift-click hook/overlay handling virtualized containers, `ListingPicker` atomic undo/tab commit, click suppression, and integration across 6 views with tests.",
+      "created_at": "2026-12-11T14:20:14Z",
+      "updated_at": "2026-12-11T14:20:14Z"
+    },
+    {
+      "id": "6414a512-2271-4779-8121-7a1986fd73ee",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented reusable marquee box selection + Shift-click range selection (`useMarqueeSelection` + `MarqueeOverlay`) for v0.2.131 (`d2c79cd`, tag `v0.2.131`) across `ListingPicker`, `WatchedView`, `PostFilesStrip`, `SharedFilesList` (List + Gallery), `PendingView` (List + Gallery `ItemTiles` + nested post/shared file pickers), and `HistoryView` (List + Gallery/Masonry `ItemTiles` with virtualized rect cache and `rAF` edge auto-scroll).\\n\\nVerified with `Scripts\\\\Check.cmd` (12 `tsundoku_lib`, 1,354 `tsundoku_core`, 19+8 `tsundoku_libtorrent`, `tsc -b`, `eslint --max-warnings 0`, and 45 Vitest suites / 501 tests including `marqueeSelection.test.ts` all passed) and Playwright E2E (`PLAYWRIGHT_TSUN024_OK`: nested `PostFilesStrip` isolation inside `Pending`, List marquee + `Escape` cancel + `Shift+click` range, Gallery smart deselect, `PreviewCard` `PostFilesStrip` commit, `ListingPicker` no mid-drag tab jump + atomic drop + 1-step Undo, `Watched` `All New Items` marquee, and `History` virtualized edge auto-scroll + `Shift+click`).",
+      "created_at": "2026-12-13T07:30:22Z",
+      "updated_at": "2026-12-13T07:30:22Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-13T07:30:22Z",
+  "changelog_entry": "Marquee drag-box and Shift-click range selection across pickers, Pending, and History.",
+  "created_at": "2026-12-11T00:24:04Z",
+  "updated_at": "2026-12-13T07:30:22Z",
+  "closed_at": null
+}

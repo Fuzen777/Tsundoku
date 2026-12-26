@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-075",
+  "aliases": [],
+  "title": "Surface Available Browser Extension Updates Prominently",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 7,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 6000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "c3c02891-3fca-4fbd-bcc3-18443041e880",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **Tsundoku app indicators**:\n   - Add a dismissible top-level **`ExtensionUpdateBanner`** in `App.tsx:604` (beside `UpdateBanner`, matching its card layout) when `status.extensionOutdated` is true: displays installed → shipped version, a primary **`Show Extension File`** button (opens Explorer directly to the `.xpi`), a secondary **`Browser Settings`** button (navigates to `Settings → Browser & Capture`), and **`Later`** (hides for this shipped version until next app launch or a newer `.xpi`).\n   - Add a subtle **amber indicator dot** on the **`Settings`** tab in `ViewTabs.tsx` (tooltip noting `\"Browser extension update available\"`) and on the **`Browser & Capture`** tab inside `SettingsView.tsx` so the indicator stays visible even after dismissing the banner, clearing immediately once the updated extension connects.\n2. **Browser extension indicators**:\n   - In `tsundoku/browser-extension/handover.js`, when `greet()` sees `older(installedVersion, app.extension)`, show a persistent amber **`↑`** toolbar badge on the extension icon while idle (yielding temporarily to active tab stream counts and confirmation flashes, then restoring; clearing once versions match).\n   - Make the update notice in `popup.html` / `popup.js` stand out clearly at the top of the popup as a prominent warning callout. Bump the shipped extension version in `manifest.json`.\n\n**Current state**: `BrowserStatus.extensionOutdated` (`bridge.rs:101`) is only surfaced inside `Settings → Browser & Capture → Browser Extension` (`BrowserSection.tsx:107`) and unobtrusively inside `popup.js:78-81`.\n\n**Assumed, not discussed**: Only shown when a browser extension has previously connected (`status.last?.extension` present) and is strictly older than `status.extension.version` (users without the extension are never nagged). Browser-side toolbar badge helps all future updates once installed, while Tsundoku-side banner and tab dots work immediately for older extensions.\n\n**Effort (`s`)**: Self-contained top banner + Settings/Browser tab dot + extension idle update badge/popup callout + strings & unit tests.",
+      "created_at": "2026-12-14T13:54:02Z",
+      "updated_at": "2026-12-14T13:54:02Z"
+    },
+    {
+      "id": "21057a81-5e47-4730-ab71-c2b7925aa0e6",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-075 across the desktop UI and browser extension (`v0.2.164`, extension `0.5.5`):\n- Added `ExtensionUpdateBanner` (`tsundoku/src/components/ExtensionUpdateBanner.tsx`, `strings.ts`, `App.tsx`) showing `Installed X → Y` with `Later`, `Browser Settings`, and `Show Extension File` actions.\n- Added subtle amber `--color-warning` attention dots with tooltips and screen-reader text on the top-bar `Settings` tab (`ViewTabs.tsx`, `App.tsx`) and `Settings → Browser & Capture` tab (`SettingsView.tsx`), persisting after banner dismissal until the updated extension connects.\n- Updated `tsundoku/browser-extension/` (`confirmations.js`, `handover.js`, `popup.html`, `popup.js`, `manifest.json` bumped to `0.5.5`) to show a persistent amber `↑` idle toolbar badge (yielding cleanly to active tab stream counts and confirmation flashes, clearing per-tab overrides with `text: null`) and a prominent top amber callout in `popup.html`.\n- Verified with `Scripts\\Check.cmd` (all Rust/TS/ESLint/599 Vitest checks passing) and live Vite UI verification (`?extensionOutdated` & default up-to-date state, 0 console/page errors). Created linked Koma check for live Zen/Firefox verification.",
+      "created_at": "2026-12-14T19:44:00Z",
+      "updated_at": "2026-12-14T19:44:00Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "review_since": "2026-12-14T19:44:00Z",
+  "changelog_entry": "Prominent browser extension update indicators: dismissible top-level banner with Show Extension File and Browser Settings shortcuts, persistent amber indicator dots on Settings and Browser & Capture tabs, amber idle ↑ toolbar badge, and prominent top popup warning callout in extension 0.5.5.",
+  "created_at": "2026-12-14T11:10:53Z",
+  "updated_at": "2026-12-14T19:44:00Z",
+  "closed_at": null
+}

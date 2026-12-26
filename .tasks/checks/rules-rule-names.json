@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-rule-names",
+  "title": "Rules: Rule Names",
+  "steps": "Was TESTING.md item 65 · 0.1.91.\n\n1. Rules → Edit a rule: a Name field under its heading, with \"Rule N\" as its placeholder. Type \"Nat Geo\", Save → the row shows \"Nat Geo\" above its sentence.\n2. Paste a link the rule takes: the preview card's folder line says \"· Nat Geo\" instead of \"· Rule N\"; the same in Pending, and beside the preset when the rule picks it. Test a Link and the Queue's or Pending's Group By → Rule say \"Nat Geo\" too. Clicking it still opens Rules.\n3. Clear the name and save → \"Rule N\" everywhere again. Deleting a named rule asks \"Delete Nat Geo?\".\n\nSeen in the browser preview (the field and the row); not tried in the app.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:51Z",
+  "updated_at": "2026-12-10T04:56:51Z"
+}

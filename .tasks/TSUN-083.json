@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-083",
+  "aliases": [],
+  "title": "Torrents: Dedicated Root Folder (Global & Per Rule)",
+  "description": "## Goal\n\nFollow-up to @TSUN-044. Currently, split pure-archive torrents download and seed their raw archive(s) inside Tsundoku's main Download Folder (e.g. on a limited C: NVMe drive), even when a rule routes their extracted contents to another drive (e.g. a larger HDD). Downloading a large archive (e.g. 100 GB) can unexpectedly fill the main drive instead of using a drive with room for torrents.\n\nAllow configuring a dedicated root folder for torrents — both globally and per rule — so torrent payloads and seeding archives stay where the user expects.\n\n## Behavior\n\n- Add a global dedicated torrent root folder setting in **Settings → Torrents**, falling back to the main Download Folder when unset.\n- Allow overriding the torrent root folder per rule in **Rules**.\n- Split pure-archive torrents (from @TSUN-044) store and seed their raw archive(s) under the resolved torrent root (rule override, else global torrent root, else main Download Folder) while extracting contents to the rule/chosen destination.\n- Confirm during `/koma-grill` how the torrent root interacts with non-archive torrents, **Unfinished Torrents**, and per-rule destination folders.\n\n## Out of Scope\n\n- Changing how non-torrent downloads (yt-dlp, gallery-dl, direct HTTP) resolve their download folder.\n\n## Notes\n\nIf users have not configured a seed folder yet, prompt them to do so, as a sticky banner at the top of the torrents tab : one button to pick a folder, one to use Tsundoku’s download folder.\n",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 13000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-044"
+  ],
+  "comments": [
+    {
+      "id": "26d87745-7ebd-4de7-bbfc-bfb343147705",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Grilling before build (v0.2.168). Asked Fuzen in the project thread:\n1. Non-archive torrents with no matching rule / no picked folder fall back to the torrent root instead of the Download Folder? (rec: yes)\n2. Relative rule/picked folders resolve against the torrent root for torrents? (rec: yes)\n3. Unfinished Torrents' default (no folder of its own) inside the torrent root? (rec: yes; explicit folder and drive-root fallback unchanged)\n4. Per-rule override replaces everything the global root does for that rule's torrents (seeding archives, Unfinished default, relative base); rule destination still wins for non-archive torrents? (rec: yes)\n5. Banner's Use Download Folder follows the Download Folder rather than snapshotting it; banner shows while unset, no dismiss? (rec: yes)\n6. Changing the root doesn't move already-started torrents? (rec: yes)",
+      "created_at": "2026-12-14T23:56:58Z",
+      "updated_at": "2026-12-14T23:56:58Z"
+    },
+    {
+      "id": "4bf021d8-86b0-40bb-a069-57fe38f0e7b3",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Fuzen confirmed all six recommended answers (decision card, 2026-12-14): 1 unmatched torrents go to the torrent root; 2 relative folders resolve against the torrent root for torrents; 3 Unfinished default inside the torrent root, a set folder still wins; 4 per-rule override replaces the global root for that rule's torrents, the rule's destination still decides final location; 5 Use Download Folder follows the Download Folder, banner has no X and stays until a button is picked; 6 no automatic moves of started torrents.",
+      "created_at": "2026-12-15T00:00:00Z",
+      "updated_at": "2026-12-15T00:00:00Z"
+    },
+    {
+      "id": "bda746d8-425f-486f-8f02-0ad8c77ba285",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Landed in 0.2.169 (4ea8daf).\n\n- Core: `TorrentSettings.root` (`TorrentRoot` notChosen/downloadFolder/folder; a relative path is refused as `InvalidTorrentSetting(\"root\")`), `FolderRule.torrent_folder` + `rules::torrent_folder_rule` (decided like `seeding_rule`), `Torrents::torrent_root` used for the rules' base folder, relative picked folders, split-archive seeding and the default Unfinished Torrents.\n- UI: Settings → Torrents → Folders & Open With → Torrent Folder (Choose Folder…, Use Download Folder); rule editor Advanced → Torrent Folder; rule action phrase + Torrents filter chip; `TorrentRootBanner` in the Torrents view while not chosen.\n- Tests: new core tests (rules + torrents placement/refusal/follow/started-keep), Vitest for labels/filters; Check.cmd passed.\n- Real app (debug test copy, D:\\Dev\\tsundoku\\root-test, loopback seeder): the banner showed; Use Download Folder hid it; Settings showed the follow sentence, then the saved folder path; a relative folder was refused. Pack A seeded from `seeds\\` (unfinished in `seeds\\Unfinished Torrents`), Pack B with the manual rule seeded from `rule-seeds\\`, both unpacked into the rule's `downloads\\Extracted`; Plain moved to `downloads\\Extracted`. Rule editor field and the Rules list phrase showed.\n- Not clicked: the native folder dialog (same IPC save path tested directly).\n- Found a pre-existing race while testing: TSUN-085.",
+      "created_at": "2026-12-15T00:24:56Z",
+      "updated_at": "2026-12-15T00:24:56Z"
+    }
+  ],
+  "template": "feature",
+  "changelog_entry": "Torrents can use a Torrent Folder of their own (Settings → Torrents, or per rule) for unplaced torrents, Unfinished Torrents and seeding archives, with a banner asking until one is chosen.",
+  "created_at": "2026-12-14T23:50:23Z",
+  "updated_at": "2026-12-15T00:24:56Z",
+  "closed_at": "2026-12-15T00:24:56Z"
+}

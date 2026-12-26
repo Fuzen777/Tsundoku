@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-135",
+  "aliases": [],
+  "title": "Browser Extension: Live Downloads Tab and Progress Indicator in Popup",
+  "description": "Add a live Downloads tab inside Tsundoku's browser extension popup showing active and recent Tsundoku downloads with progress, speed, and quick Pause/Resume/Cancel controls (plus optional toolbar icon progress feedback). Inspired by Ghost Downloader 3's DownloadsPage and icon-progress.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 48000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "related": [
+    "TSUN-134"
+  ],
+  "comments": [
+    {
+      "id": "80127dc6-22bd-404f-9c17-6ebf74668bea",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19 — Partial)\n\n1. **Split & scope**: Separated from `@TSUN-098` into its own `browser-extension` task.\n\n**Open questions (to grill before implementation)**:\n- Shared popup tab structure alongside Streams and Images, and which tab opens by default.\n- Native messaging snapshot/subscription protocol (only stream live updates while popup is open vs background toolbar progress) to avoid waking an idle app or draining battery.\n- Whether Torrents appear alongside Downloads, and toolbar badge priority when both detected streams and active downloads exist.\n\n**Effort (`m`)**: Core/bridge lightweight download status snapshot + control commands (`pause`/`resume`/`cancel`), popup Downloads tab UI, and optional toolbar icon progress indicator.\n\n*`agent-ready` intentionally withheld until extension UX forks above are grilled.*",
+      "created_at": "2026-12-19T17:10:57Z",
+      "updated_at": "2026-12-19T17:10:57Z"
+    },
+    {
+      "id": "5b51ebdd-4811-4451-94bb-fee8023c09f1",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Shared popup tab shell (co-owned with `@TSUN-134`)**: Use the 4-tab bar under the popup header (**Overview | Downloads | Images | Streams**, `400px` wide, `max-height ~560px`, sticky header + tab bar, **Overview** default tab, live active-count badge on **Downloads** and **Streams**). Whichever of `TSUN-134` or `TSUN-135` ships first creates the tab bar without leaving an empty placeholder tab for the other.\n2. **Combined Downloads + Torrents scope**: Show **both Downloads queue items and active/recent Torrents** in the **Downloads** tab (consistent with Tsundoku's taskbar progress, tray tooltip, and bandwidth meter). Include a compact search input, status filter (`Active` / `Finished` / `All`), top **Pause All / Resume All** control synced with Tsundoku's Pause Everything state, and per-row progress bar, speed, size, and icon actions (**Pause/Resume**, **Cancel**, **Retry**, **Show in Folder**, **Open in Tsundoku**).\n3. **Non-launching live updates**: Strictly use non-launching connection probes (`portNoLaunch`) so opening the popup never launches a closed Tsundoku unexpectedly (showing the existing Disconnected state instead). Stream live status updates (`subscribeDownloads` / `unsubscribeDownloads` or short-interval push in `bridge.rs` + `src-tauri/src/browser.rs`) only while the popup is open, stopping cleanly on popup close.\n4. **Toolbar icon progress indicator**: Render a subtle progress indicator on the toolbar icon (`browser.action.setIcon` via offscreen canvas) **only while Tsundoku is already connected and actively downloading** (never polling or launching a closed app; restore `icon.svg` immediately when idle/disconnected). Keep existing badge text priority unchanged (`Extension Update > Flash Toast > Per-Tab Stream Count`).\n\n**Current state**: `handover.js` already implements `portNoLaunch` for non-launching probes and manages badge priority (`UPDATE_BADGE` > `badgeTimer` > `tabStreams`); `tsundoku/src-tauri/src/queue_status.rs` already computes aggregate download + torrent progress for taskbar and tray.\n\n**Assumed, not discussed**: Stay pure vanilla HTML/CSS/ES modules synced to `tokens.css` + `ExtensionAppearance`, keep `standalonePreviewState` updated with sample download rows, bump extension version, and add unit tests in core (`bridge.rs`) and extension Vitest suites.\n\n**Effort (`m`)**: Core/Tauri native-messaging snapshot + control handlers, shared popup tab shell + Downloads tab UI, connected-only toolbar icon progress renderer, and Rust/Vitest tests.",
+      "created_at": "2026-12-19T17:34:57Z",
+      "updated_at": "2026-12-19T17:34:57Z"
+    },
+    {
+      "id": "9f61ba4f-4c08-45c6-84b6-0c1c7fd53a0e",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented v0.2.222 (browser extension 0.5.12): completed 4-tab popup shell (Overview | Downloads | Images | Streams), pure downloads.js helpers and OffscreenCanvas toolbar progress renderer, non-launching helper/handover probes (downloadsSnapshot/subscribeDownloads/unsubscribeDownloads/noLaunch), Rust core Bridge snapshot/subscriber pump/controlDownload/progress broadcasts, Tauri Browser & QueueStatus wiring combining queue Downloads + started Torrents, popup live port subscription & row controls (Pause/Resume, Retry, two-step Cancel, Show in Folder, Open in Tsundoku, Pause All/Resume All), manifest & packager updates (22 files), unit tests, CHANGELOG & FEATURES updates. Verified Rust/frontend checks and live Chromium preview; created & linked check running-in-the-background-extension-live-downloads-tab-and-p (partial agent run).",
+      "created_at": "2026-12-19T20:48:45Z",
+      "updated_at": "2026-12-19T20:48:45Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "subproject": "browser-extension",
+  "review_since": "2026-12-19T20:48:45Z",
+  "created_at": "2026-12-19T17:10:43Z",
+  "updated_at": "2026-12-19T20:48:45Z",
+  "closed_at": null
+}

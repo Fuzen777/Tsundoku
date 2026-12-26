@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-158",
+  "aliases": [],
+  "title": "Browser Extension: Sync Resolved Tsundoku Theme and Add Options Theme Override",
+  "description": "## Current\n\n## Proposed\n\nSo it follows Tsundoku’s own.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 35000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "b4155607-fe33-4f0e-9a58-3fb294c6985a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n- **Resolved-theme sync from Tsundoku**: Extend `ExtensionAppearance` (`tsundoku/core/src/browser/bridge.rs`) with `resolved_theme` (`\"light\"` | `\"dark\"`), resolved from `AppearanceSettings.theme` or the rendered Windows/window theme when set to `Theme::Auto`. Push updates on startup (`tsundoku/src-tauri/src/browser.rs`), in `save_appearance_options` (`tsundoku/src-tauri/src/appearance.rs`), and on `WindowEvent::ThemeChanged` while `Theme::Auto` is active.\n- **Options Theme override**: Add a **Theme** setting in `tsundoku/browser-extension/options.html` and `options.js` with four choices: `Follow Tsundoku` (default, applies `resolvedTheme` with fallback to `theme` across popup, options, `page.js`, and `videoOverlay.js`), `Light`, `Dark`, and `Browser Auto` (`data-theme=\"auto\"`). Keep accent color sync active across all modes.\n\n## Current State\n\n- `TSUN-090` (`v0.2.198`, commit `70e3e45`) already added `theme.js`, `tokens.css`, and `ExtensionAppearance`, synced via `bridge.rs` (`hello` + `config`), `appearance.rs`, and `browser.rs`.\n- When Tsundoku is on `Theme::Auto`, it currently sends literal `\"auto\"`, so Firefox/Zen popup and options follow Firefox's `prefers-color-scheme` instead of Tsundoku's rendered Windows theme, and `WindowEvent::ThemeChanged` is not forwarded.\n\n## Assumed, Not Discussed\n\n- Keep embedded extension sources in `tsundoku/core/src/browser/extension.rs` synced and bump the extension manifest version.\n- Follow `DESIGN.md` `light-dark()` tokens (no `dark:` utilities) and keep UI labels in Title Case.\n- Add Rust and JS unit tests covering resolved-theme sync and override precedence, run `Scripts\\Check.cmd`, and add a Koma live check only for anything not verifiable automatically (e.g., Firefox/Zen popup rendering after Windows theme switch).\n\n## Effort (`s`)\n\nSmall, localized change across `bridge.rs`, `appearance.rs`, `browser.rs`, the extension's theme/options files, and tests.",
+      "created_at": "2026-12-20T22:24:53Z",
+      "updated_at": "2026-12-20T22:24:53Z"
+    },
+    {
+      "id": "f92f0b97-2036-4dc9-9d2c-9002b4cb3e55",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.3.1 (extension 0.5.15). Added `system::windows_prefers_dark` (`HKCU\\...\\Personalize\\AppsUseLightTheme`), `ResolvedTheme` + `ExtensionAppearance.resolved_theme` (`from_settings`) in `core/src/browser/bridge.rs`, `appearance::resolve_theme` / `resolved_from_tauri_theme` in `src-tauri/src/appearance.rs`, and live `WindowEvent::ThemeChanged` forwarding in `src-tauri/src/lib.rs` (plus initial sync in `browser::start` and `.setup`). Updated extension `theme.js`, `handover.js` (also fixing stale `app.appearance` on `config` updates), `popup.js`, `options.html` + `options.js` (**Appearance → Theme** 4-way segmented control), `page.js`, and `videoOverlay.js`. Verified: `cargo fmt`, Clippy 0 warnings, `tsundoku_lib` 20/20, `tsundoku_core` 1719/1720 + standalone `pending` burst test 1/1 in 0.41s, `npm run check` 85/85 files (768/768 tests incl. `extensionTheme.test.ts`), and live Chromium check of `options.html` and `popup.html` at `1280x850` (0 console/page errors, `final_step_10.png`). Created manual check `browser-extension-resolved-theme-sync-and-options-override` with `partial` agent run and moved to Review.",
+      "created_at": "2026-12-20T22:50:01Z",
+      "updated_at": "2026-12-20T22:50:01Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "subproject": "browser-extension",
+  "created_version": "0.2.239",
+  "review_since": "2026-12-20T22:50:01Z",
+  "changelog_entry": "**Browser Extension Theme Sync & Override** - When Tsundoku is set to **Auto**, the browser extension (`0.5.15`) now syncs Tsundoku's resolved light or dark look (including live Windows theme changes) instead of following the browser's color scheme, and adds a **Theme** override in **Extension Options** (**Follow Tsundoku**, **Light**, **Dark**, **Browser Auto**) while keeping accent color synced across all modes.",
+  "created_at": "2026-12-20T21:23:06Z",
+  "updated_at": "2026-12-20T22:50:01Z",
+  "closed_at": null
+}

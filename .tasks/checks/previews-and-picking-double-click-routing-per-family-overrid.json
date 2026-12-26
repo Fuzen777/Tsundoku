@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-double-click-routing-per-family-overrid",
+  "title": "Previews and Picking: Double-Click Routing, Per-Family Overrides, and Executable Confirmation",
+  "sections": {
+    "main": [
+      {
+        "header": "Defaults & Global Routing",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku v0.2.213 or newer, open Settings > General > Interface & Behavior > Double-Click Action.",
+            "expected": "Global defaults to In-App, all 7 file families default to Global, Executables offers only Global, System, and Folder (omitting In-App and inheriting it as Folder), and Confirm Before Launching Executables is checked."
+          },
+          {
+            "id": "m-2",
+            "text": "Double-click a finished video or image in Downloads, History, or Torrents.",
+            "expected": "The built-in previewer opens the file."
+          },
+          {
+            "id": "m-3",
+            "text": "While Global is In-App, double-click a finished .iso or .exe file.",
+            "expected": "Its containing folder opens in Explorer instead of launching the file."
+          }
+        ]
+      },
+      {
+        "header": "Overrides & Executable Guard",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Set Videos to System, double-click a finished video, then click Reset Overrides.",
+            "expected": "The video launches in Windows' default app, and Reset Overrides returns Videos and all overrides to Global."
+          },
+          {
+            "id": "m-5",
+            "text": "Set Executables to System (leaving Confirm Before Launching Executables checked) and double-click a finished .exe in History or Downloads once.",
+            "expected": "It does not launch and shows the inline amber warning \"Double-click again to launch <filename>.exe.\"."
+          },
+          {
+            "id": "m-6",
+            "text": "Double-click the same .exe a second time within 5 seconds.",
+            "expected": "The warning clears and the executable launches in Windows."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Warning Timeout & Dedicated Actions",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "After double-clicking a guarded .exe once, wait about 5 seconds or blur the row without clicking again.",
+            "expected": "The inline amber warning auto-clears and the file does not launch."
+          },
+          {
+            "id": "s-2",
+            "text": "Test Preview (Eye), Open File (Play), Show in Folder (FolderOpen), Space, and middle-click preview on finished items.",
+            "expected": "All dedicated actions continue to perform their original behavior unchanged."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-127"
+  ],
+  "runs": [
+    {
+      "id": "62fcc37d-fbe1-4e38-b0c4-e2b326e6d45c",
+      "result": "partial",
+      "evidence": "Verified with cargo fmt/clippy/test (tsundoku 19/19, tsundoku-core 1632/1632 after rerunning 1 flaky burst timeout, 298/298 ts-rs bindings exported cleanly with no core/bindings dir), tsc/eslint/Vitest (75/75 suites, 703 tests including doubleClickAction.test.ts and settingsCatalog.test.ts), and live Chromium checks covering Settings UI (Global In-App default, 7 families, Executables without In-App, Reset Overrides), History default In-App double-click opening previewer + Esc close, and 2-step AppSetup_2.4.exe confirmation arming warning then calling openDownload on 2nd double-click (0 unexpected console/page errors). Real Windows OS launch and Explorer reveal remain for manual verification.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T17:33:15Z"
+    }
+  ],
+  "created_at": "2026-12-19T17:33:15Z",
+  "updated_at": "2026-12-26T01:12:07Z"
+}

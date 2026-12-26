@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-browser-extension-video-stream-detection-try-th",
+  "title": "Adding Links: Browser Extension Video Stream Detection (Try This Video)",
+  "sections": {
+    "main": [
+      {
+        "header": "Setup & Stream Detection",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.151 or newer, install or update Tsundoku Extension 0.5.3.xpi in Zen or Firefox from Settings → Browser.",
+            "expected": "Extension 0.5.3 is installed and connected."
+          },
+          {
+            "id": "m-2",
+            "text": "Open an unsupported site playing an HLS (.m3u8), DASH (.mpd), or progressive .mp4 stream (via MSE blob: or native video element).",
+            "expected": "The toolbar icon badge shows the stream count (skipping tiny clips, ads, and .ts or .m4s segments); opening the popup lists Detected Videos with kind, resolution, and size badges plus Try This Video."
+          },
+          {
+            "id": "m-3",
+            "text": "Click Try This Video in the popup, or right-click the playing video (including a blob: video) and choose Send Media to Tsundoku.",
+            "expected": "A toast confirms Sent to Pending, the entry lands Ready in Pending with the tab's title and site, and matching Page, Site, or Source: Browser rules apply."
+          },
+          {
+            "id": "m-4",
+            "text": "Start the pending stream download and inspect the Download Log.",
+            "expected": "It downloads via yt-dlp (with ffmpeg muxing) or the direct downloader with captured Referer and container cookies, and the Download Log and SQLite storage redact Cookie: and Authorization: with no secret leaks."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "DRM, Supported Sites & Toggle",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Open a DRM-protected stream (Widevine or EME).",
+            "expected": "The popup shows a DRM badge and disables the button as DRM Unsupported; right-clicking the video shows a DRM warning toast instead of queueing it."
+          },
+          {
+            "id": "s-2",
+            "text": "Open youtube.com or twitch.tv and check the toolbar badge and popup.",
+            "expected": "The toolbar badge stays quiet with \"Quiet on youtube.com — use Send This Page.\" (or the active supported site); clicking Show Raw Streams (N) reveals detected streams on demand."
+          },
+          {
+            "id": "s-3",
+            "text": "Uncheck Detect Video Streams in the popup or Extension Options.",
+            "expected": "Stream sniffing disables cleanly."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-060"
+  ],
+  "runs": [
+    {
+      "id": "023e6d44-870d-4186-97c8-5f12a8bb9df4",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (1451 tsundoku_core unit tests incl. sendStream bridge, BrowserStream, runner header forwarding/redaction & pending stream end-to-end tests, 13 tsundoku_lib tests, 8 libtorrent reads, tsc, eslint --max-warnings 0, 566 Vitest tests incl. extensionStreams & extensionConfirmations) and verify_tsun060.py Playwright popup/options UI verification passed with 0 console/page errors; commit 648c7cd (v0.2.151).",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T21:59:48Z"
+    }
+  ],
+  "created_at": "2026-12-13T21:59:48Z",
+  "updated_at": "2026-12-26T01:12:01Z"
+}

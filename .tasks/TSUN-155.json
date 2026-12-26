@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-155",
+  "aliases": [],
+  "title": "Download Options: Separate Audio Language Picker and Fix Original Track Priority",
+  "description": "",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 36000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-154",
+    "TSUN-156"
+  ],
+  "comments": [
+    {
+      "id": "dd00fea6-d799-44e0-8bcc-33fc6acf006b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Fix Original / Default Audio Track Priority in Core (`formats.rs` & `metadata.rs`)**:\n   - Deserialize yt-dlp's `language_preference: Option<i64>` (and detect `\"original\"` / `\"default\"` markers in `format_note` as well as video-level `language` fallback if present) in `tsundoku/core/src/metadata.rs` (`FormatJson`) and carry original/preference metadata through `RawFormat`, `VideoFormatEntry`, and `AudioOption` (exported via `ts_rs::TS`).\n   - Sort non-DRC + Original / highest `language_preference` audio tracks ahead of dubbed tracks in `compare_audio_entries`, `summarize_audio`, and `summarize_video` so dubbed VBR tracks with slightly higher bitrate (e.g. `ta` at 119 kbps beating original `en-US` at 118 kbps in attached `Screenshot 2026-12-20 074954.png`) never falsely win `Best` or get muxed into `Video + Audio` by default.\n2. **Revamp `Audio Only` Picker — Language Selector + Compact Format Cards**:\n   - Group `formats.audioOptions` by language, pinning Original/Default first.\n   - **When 2+ audio languages exist**: display a compact **Audio Track** language selector (`<SelectInput>` when many languages exist, e.g. YouTube's 20+ dubbed tracks, clearly tagging the original track e.g. `en-US (Original)`), defaulting to Original/Default. **When `<= 1` language exists**, hide the selector completely.\n   - Below it, render only the **~3–4 format/quality cards for the selected language** (Codec · Bitrate · Container · Size, with `Best` on the top option for that language) — collapsing 84 flat rows down to 3–4 clean choices. Switching languages preserves the user's preferred codec/quality tier when available.\n3. **Also Expose Audio Track Selector on `Video + Audio` Tab When Multi-Language**:\n   - When 2+ audio languages exist, show the same compact **Audio Track** dropdown on the **Video + Audio** tab (defaulting to Original/Default; hidden when `<= 1` language exists).\n   - Choosing a different audio language swaps the paired audio stream in the selected video option's format selector (`<video_format_id>+<best_compatible_audio_id_for_language>`) and updates the estimated total size and live `-f` selector cleanly.\n\n**Current state**:\n- Attached `Screenshot 2026-12-20 074954.png` shows 84 flat audio rows for a YouTube video with ~20+ dubbed languages, with `ta` (119 kbps) wrongly marked `Best` ahead of `en-US` (118 kbps).\n- `tsundoku/core/src/metadata.rs` (`FormatJson`, lines 992–1017) does not deserialize `language_preference`, and `tsundoku/core/src/formats.rs` (`compare_audio_entries` / `summarize_audio`, lines 779–850) sorts purely by `!is_drc`, `codec_rank`, `abr`, and `filesize` without favoring the original/default language.\n\n**Assumed, not discussed**:\n- All UI labels live in `tsundoku/src/strings.ts` using Title Case; follow `DESIGN.md` `@theme` tokens only.\n- Commit regenerated `tsundoku/src/bindings` from `cargo test` and update `FEATURES.md`.\n- Add Rust unit tests (dubbed higher-bitrate track vs original track for both `audio_options` and `video_options`) and Vitest tests (language grouping, hiding selector for single-language videos, audio-track switching on both `Audio Only` and `Video + Audio`), and pass `Scripts\\Check.cmd`.\n\n**Effort (`m`)**: Spans `core::metadata` + `core::formats` (language preference parsing & priority sorting + TS bindings), `qualityPicker.ts` language grouping & video-audio stream re-pairing, `QualityPickerModal.tsx` UI, `strings.ts`, docs, and Rust + Vitest tests.",
+      "created_at": "2026-12-20T06:59:30Z",
+      "updated_at": "2026-12-20T06:59:30Z"
+    },
+    {
+      "id": "2a88504f-0be7-47c2-8cf6-0f044e750877",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.238. Added `InfoJson.language`, `FormatJson.language_preference`, and `is_original` / `is_original_audio` + `language_preference` fields on `AudioOption` and `VideoFormatEntry` (with regenerated bindings in `tsundoku/src/bindings/`). `mark_original_audio` marks tracks by `format_note` (`original`/`default`), positive `language_preference`, or video-language fallback when markers are absent; `compare_audio_entries` and `summarize_audio` rank original tracks ahead of higher-bitrate dubs so `Video + Audio` pairs original audio by default. Frontend adds `groupAudioOptionsByLanguage`, `pickAudioOptionForLanguage`, and `resolveVideoOptionWithAudioLanguage` plus a compact **Audio Track** selector in `QualityPickerModal` (hidden when `<= 1` language or when a muxed video option is selected). Verified: `cargo fmt`, Clippy 0 warnings, `tsundoku_lib` 19/19, `tsundoku_core` 1713/1714 + standalone flaky `pending` burst test 1/1 in 0.41s, `npm run check` 85/85 files (775/775 tests, 0 warnings), and live Chromium check across Dark/Light themes at `1280x850` with 0 console/page errors.",
+      "created_at": "2026-12-20T15:48:25Z",
+      "updated_at": "2026-12-20T15:48:25Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "created_version": "0.2.234",
+  "done_version": "0.2.238",
+  "changelog_entry": "**Audio Track Picker & Original Track Priority** - Added a dedicated **Audio Track** selector on multi-language videos in **Download Options** (hidden for single-language videos and muxed video streams) and prioritized original/default audio tracks ahead of higher-bitrate dubbed tracks in both **Audio Only** and **Video + Audio**.",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-155/Screenshot 2026-12-20 074954.png"
+    }
+  ],
+  "created_at": "2026-12-20T06:50:06Z",
+  "updated_at": "2026-12-20T15:48:25Z",
+  "closed_at": "2026-12-20T15:48:25Z"
+}

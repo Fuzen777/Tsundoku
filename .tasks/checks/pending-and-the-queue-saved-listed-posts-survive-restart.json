@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-saved-listed-posts-survive-restart",
+  "title": "Pending and the Queue: Saved Listed Posts Survive Restart",
+  "sections": {
+    "main": [
+      {
+        "header": "Listing Persistence & Refresh",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.110 or later, add a channel or account with more than 50 items (for example https://www.youtube.com/@NASA/videos or an X/Pixiv account) to Pending, open Pick What to Download, click Load More once, untick a few items, then close the picker card (×).",
+            "expected": "The item count grows, unticked items move to Discarded, and the Needs Attention row shows the picture, name, total listed count, and picked count."
+          },
+          {
+            "id": "m-2",
+            "text": "Quit Tsundoku completely, reopen it, and click Pick What to Download.",
+            "expected": "The Needs Attention row keeps the picture, name, listed count, and picked count without auto-pruning (until Download, Skip All, Watch, or permanent Remove), and the full saved list and manual ticks open instantly from disk without a network loading spinner."
+          },
+          {
+            "id": "m-3",
+            "text": "Click Refresh in the picker header.",
+            "expected": "Any newer items from the site merge on top without dropping older loaded items or resetting manual ticks."
+          }
+        ]
+      },
+      {
+        "header": "Picker Completion Actions",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Tick a few items and click Download and Load More.",
+            "expected": "Ticked items queue into Downloads while the link stays in Pending with newly loaded items."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Skip All & Removal Pruning",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Untick all remaining items across the list, then click Skip All.",
+            "expected": "Download (0) stays disabled, Skip All appears beside it, and clicking Skip All marks unticked new items skipped and removes the link from Pending."
+          },
+          {
+            "id": "s-2",
+            "text": "Add another listing, open it once, Remove it from Pending, click Undo within 8 seconds, then quit and reopen Tsundoku.",
+            "expected": "Undo restores the link and its saved listing across the restart without auto-pruning."
+          },
+          {
+            "id": "s-3",
+            "text": "Remove that listing without clicking Undo, then quit and reopen Tsundoku.",
+            "expected": "The orphaned saved listing is pruned permanently after restart."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-033"
+  ],
+  "runs": [
+    {
+      "id": "a028b7d8-466d-4e59-b1e1-eff7979f45e8",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (cargo fmt --check, cargo clippy -D warnings, 1280 tsundoku-core tests, 19 tsundoku-libtorrent downloads tests, 8 reads tests, tsc -b, eslint --max-warnings 0, 35 Vitest files / 433 tests). Real-app restart & live site fetch left for human verification.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-12T04:16:41Z"
+    }
+  ],
+  "created_at": "2026-12-12T04:16:41Z",
+  "updated_at": "2026-12-26T01:12:06Z"
+}

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "history-sanitized-site-grouping-sorting-and-filtering",
+  "title": "History: Sanitized Site Grouping, Sorting, and Filtering",
+  "sections": {
+    "main": [
+      {
+        "header": "Canonical Site Grouping",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.192 or later, open History with entries across fragmented sources (such as pixiv / www.pixiv.net / i.pximg.net, youtube / youtu.be, and twitter.com / pbs.twimg.com / x.com) and switch Group By to \"Site\".",
+            "expected": "Related domains and CDNs collapse into single canonical groups showing bare names (pixiv, youtube, x), matching the \"All Sites\" dropdown and \"Sort By: Site\" order."
+          },
+          {
+            "id": "m-2",
+            "text": "Filter History by \"pixiv\".",
+            "expected": "Every variant appears while \"Downloaded Before\" and archive.txt matching stay intact."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Colliding Domain Stems",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Check History with downloads from two distinct TLDs sharing a stem (such as example.com and example.org).",
+            "expected": "Both display their full domains in \"All Sites\" and Group By \"Site\" until one is forgotten."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-091"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T22:36:11Z",
+  "updated_at": "2026-12-26T01:12:03Z"
+}

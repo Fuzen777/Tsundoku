@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-093",
+  "aliases": [],
+  "title": "History: Dual Size Totals (On Disk + Total Downloaded) and Storage Insights",
+  "description": "## Goal\n\nShow both the real on-disk footprint and the total historical downloaded size (including missing/deleted files) for the active History filter, and let users inspect per-site and per-folder storage breakdowns on demand.\n\n## Behavior\n\n- **Dual size totals (`HistorySize`)**:\n  - Extend `HistorySize` in `core/src/history.rs` (regenerating `HistorySize.ts`) with `total_bytes: u64`: the sum of real on-disk sizes for files still present plus recorded SQLite `file_size` values (`download_files.file_size` / `downloads.file_size`) for missing files, deduplicated per path.\n  - In the History summary bar (`HistoryView.tsx`), keep showing `\"X on disk\"` when `missing === 0`. When `missing > 0`, show **`\"X on disk · Y total\"`** (or `\"No files on disk · Y total\"` when `files === 0`), with the hover tooltip breaking down present vs missing counts and sizes.\n- **Storage Insights modal**:\n  - Clicking the size summary (or a subtle **`Insights`** button beside it) opens a compact **Storage Insights** modal scoped to the **current active History filters**.\n  - Provides two tabs: **`By Site`** (using sanitized sites when available, else `site_name`) and **`By Folder`** (download destination folder).\n  - Each row shows site/folder name, item count, **On Disk** bytes, **Total Downloaded** bytes, and a subtle relative bar (sorted descending by size).\n  - Clicking a site row closes the modal and applies that Site filter; clicking a folder row closes the modal and filters History to that folder (adding an optional `folder: Option<String>` filter to `HistoryQuery`, shown as a removable active filter chip).\n\n## Out of Scope\n\n- Replacing History's existing `Tsundoku's own data` (DB/thumbnails/logs/archive) readout.\n- Automatic disk cleanup or file deletion actions inside the Insights modal.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 23000.0,
+  "parent": "TSUN-087",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "89d050d8-bd45-410f-bd98-29a9c9436b0e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-15)\n\n1. **Dual Size Totals**: Add `total_bytes: u64` to `HistorySize` (`bytes` = live on-disk total for present files; `total_bytes` = present files' real size + recorded SQLite `file_size` for missing files, deduplicated per path). In the summary bar, show `\"X on disk\"` when `missing === 0`, and `\"X on disk · Y total\"` (or `\"No files on disk · Y total\"`) when `missing > 0`.\n2. **Storage Insights Modal**: Triggered by clicking the size summary (or a subtle `Insights` button beside it). Scoped to the active `HistoryQuery` filters, with **`By Site`** and **`By Folder`** tabs showing item count, On Disk size, and Total Downloaded size. Clicking any row closes the modal and filters History to that site or folder (adding optional `folder: Option<String>` to `HistoryQuery`).\n\n**Current state**: `tsundoku/core/src/history.rs` (`History::size`, lines 820–840) already fetches every `download_files.file_path` and `downloads.file_path` matching the query and both tables already store `file_size`. `HistoryView.tsx` lines 642–654 render the summary readout.\n\n**Effort (`m`)**: Core `HistorySize` extension + new `history_insights` query + optional `HistoryQuery.folder` filter + ts-rs bindings + compact `StorageInsightsDialog` component + Rust/Vitest tests.",
+      "created_at": "2026-12-15T00:57:28Z",
+      "updated_at": "2026-12-15T00:57:28Z"
+    },
+    {
+      "id": "c4e88618-9812-4ff1-9733-e45ebaacd229",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented History dual size totals and Storage Insights (v0.2.194):\n\n- Rust core (`tsundoku/core/src/history.rs`): extended `HistorySize` with `total_bytes`, added `HistoryStorageEntry` and `HistoryInsights`, added optional `folder` filter to `HistoryQuery` (`filter_of`), extracted shared `probe_file_lengths`, updated `History::size`, implemented `History::insights`, and added Rust unit tests covering dual totals, insights breakdown, and folder filtering.\n- Tauri / UI (`src-tauri/src/history.rs`, `src-tauri/src/lib.rs`, `api.ts`, `queries.ts`, `standIns.ts`, `strings.ts`, `historyList.ts`, `StorageInsightsDialog.tsx`, `HistoryView.tsx`): exposed `history_insights`, updated summary readout (`X on disk · Y total` / `No files on disk · Y total`) + separate **Insights** button beside Select All, added **Storage Insights** dialog with **By Site** / **By Folder** tabs and relative bars, and wired click-through site/folder filtering with removable active folder chip.\n- Verification: `Scripts\\Check.cmd` passed (`1554` core tests, `18` lib tests, `28` libtorrent tests, `tsc -b`, `eslint --max-warnings 0`, `634` Vitest tests across `63` files); live browser verification on Vite confirmed dual readout, modal tabs/bars, non-toggling Select All, folder chip filter & clear, site filter, and 0 console errors.",
+      "created_at": "2026-12-18T23:14:49Z",
+      "updated_at": "2026-12-18T23:14:49Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-18T23:14:49Z",
+  "changelog_entry": "History Dual Size Totals & Storage Insights (TSUN-093)",
+  "created_at": "2026-12-15T00:57:05Z",
+  "updated_at": "2026-12-18T23:14:49Z",
+  "closed_at": null
+}

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-choose-quality-modal-and-ask-every-time",
+  "title": "Previews and Picking: Choose Quality Modal and Ask Every Time Preset",
+  "sections": {
+    "main": [
+      {
+        "header": "Preset & Quality Modal",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the desktop build of Tsundoku v0.2.202 or newer, open Presets.",
+            "expected": "Built-in Ask Every Time appears cleanly and explains its per-download prompting behavior."
+          },
+          {
+            "id": "m-2",
+            "text": "Paste https://www.youtube.com/watch?v=jNQXAC9IVRw in the add bar to open Preview, then click Choose Quality….",
+            "expected": "Real yt-dlp streams load across Video + Audio, Audio Only (Original, MP3, M4A, Opus, FLAC), Embed Subtitles language chips, and Advanced raw stream mixing with a live -f expression preview."
+          },
+          {
+            "id": "m-3",
+            "text": "Select a quality/format option (with optional subtitles or stream mixing) and start the download.",
+            "expected": "The download starts cleanly with the chosen format."
+          }
+        ]
+      },
+      {
+        "header": "Footer Handoffs & Queue Prompting",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Click Save as Preset… in the modal footer, create a custom preset, and navigate back to Presets or reload.",
+            "expected": "Custom preset creation succeeds without errors and persists after navigation and reload."
+          },
+          {
+            "id": "m-5",
+            "text": "Click Create Rule… in the modal footer.",
+            "expected": "Pre-filled rule creation opens with Site, Uploader, and Start As populated without errors."
+          },
+          {
+            "id": "m-6",
+            "text": "Set a copied/sent video link or global default preset to Ask Every Time with Download Right Away enabled, add video links, and click Start, Start Selected, or Start All.",
+            "expected": "Copied video links wait as Ready in Pending, and starting opens Choose Quality step-by-step across each eligible Ask Every Time video item."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Skip Action & Audio Formats",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "During step-by-step Choose Quality prompting for multiple Ask Every Time items, click Skip on one item.",
+            "expected": "The skipped item does not download and prompting advances cleanly to the next eligible item."
+          },
+          {
+            "id": "s-2",
+            "text": "Switch between Video + Audio, Audio Only options (Original, MP3, M4A, Opus, FLAC), and Embed Subtitles language chips in the Choose Quality modal.",
+            "expected": "Each tab and chip updates the selection and live -f expression preview cleanly."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-113"
+  ],
+  "runs": [
+    {
+      "id": "d9cda0a1-a57b-4b60-812a-1b26c71875bb",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (exit 0: cargo fmt --check, Clippy -D warnings, 1605 core + 19 lib + 8 libtorrent Rust tests, tsc -b, ESLint --max-warnings 0, 69 Vitest files / 669 tests) plus live browser verification on http://localhost:1420 (stand-in mode, 0 console errors, visual modal fix confirmed in final_step_57.png). Real yt-dlp desktop probe & live download left for manual verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T03:26:38Z"
+    }
+  ],
+  "created_at": "2026-12-19T03:26:38Z",
+  "updated_at": "2026-12-26T01:12:07Z"
+}

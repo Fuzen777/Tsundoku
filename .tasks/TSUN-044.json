@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-044",
+  "aliases": [],
+  "title": "Torrents: Separate Seeding Archives and Post-Seeding Cleanup",
+  "description": "## Goal\n\nArchives are meant to be shared, not used as is, so they deserve a different treatment.\n\nCurrently, if I have a rule to move a Torrent to folder X after downloading and extracting, both the extracted files and the archive will end up in folder X. \n\nWhat I want is for the archive to remain in a seeding folder (probably needs a new setting, or it could just stay in the root download folder) and only the content of the archive moves to the destination folder.\n\nCaveat : what happens if the user doesn’t want auto-extract ? Should we just move the archive to the destination ? A copy would work, but that sounds disruptive and bloating.\n\nSomewhat related, we should have a remove archive once quota is hit setting, so archives don’t bloat the user’s drives once they hit their quota.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 31000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "fde2d5b5-dbd9-4a81-9bcd-f1747b19063e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Pure-archive torrents stay in the root Download Folder while seeding**:\n   - When a torrent is a **pure-archive torrent** (every picked file belongs to one or more supported, complete archive sets: `.zip` / `.7z` / `.rar` including multi-part sets) AND **auto-extract is enabled** for it (via rule or `Settings → Archives`, i.e. `unpack_place(...)` is `Some(...)`), keep the torrent's raw archive file(s) in Tsundoku's **root Download Folder** (`settings.downloads.resolved_folder()`, no new folder setting) to seed from there.\n   - If `Unfinished Torrents` is enabled, the pure-archive torrent downloads into `Unfinished Torrents`, moves its archive file(s) to the **root Download Folder** upon completion to start seeding, and unpacks **only the extracted contents** into the torrent's rule/chosen destination folder (respecting `UnpackPlace`: `Smart` / `Archive Folder` / `In Place`).\n   - If the torrent's destination folder already equals the root Download Folder, unpack beside the archive there as usual (no redundant move), still honoring post-seeding cleanup below.\n2. **Non-extracting & mixed torrents unchanged**:\n   - If auto-extract is **off** (globally or via a rule with `unpack: Off`), OR if the torrent is **mixed** (contains non-archive files alongside archives) or has no supported archives, move the torrent intact straight to its destination folder as today (no copy, no disk bloat).\n3. **Post-seeding archive cleanup (`Settings → Torrents`)**:\n   - Add a dedicated 3-way setting to `TorrentSettings` / `Settings → Torrents`: **`After Seeding Extracted Archives`** with choices **`Keep` (default)** / **`Recycle Bin`** / **`Delete`** (reusing `AfterUnpacking` semantics so removal is strictly opt-in).\n   - **Trigger**: Clean up the seeding archive file(s) automatically when seeding reaches its stop quota (`Seeds::Done`: ratio or time hit) OR immediately after unpacking finishes when the torrent does not seed (`SeedUntil::NotAtAll` or rule `seed: false`).\n   - **Manual `Stop Seeding`**: Keeps the archive intact so `Resume Seeding` continues to work.\n\n**Current state**: `core/src/torrents/moving.rs` moves every completed torrent from `Unfinished Torrents` straight to `entry.move_to` (its rule/chosen destination) and seeds from there. `core/src/torrents/finishing.rs` then extracts archives beside the archive inside `entry.download_folder` and always keeps them (`unpack_archives`, ignoring `AfterUnpacking`). `core/src/torrents/downloading.rs:1136` transitions `Seeds::Done` to `TorrentState::Finished` without removing any files.\n\n**Assumed, not discussed**:\n- Never delete an archive if unpacking failed (`unpackProblem` set) or was cancelled/skipped.\n- Persist on the torrent entry (SQLite `torrents` table) both its extracted destination / whether its archive was unpacked & split (e.g. `extracted_to` / `archives_cleaned`) so: (a) restarts between unpacking and `Seeds::Done` still know cleanup is eligible; (b) once cleaned up after seeding, the periodic missing-files check (`torrents::missing`) does NOT flag the torrent as `Files Missing` and the UI hides `Resume Seeding`; (c) History records the extracted destination paths so `Open File` / `Show in Folder` opens the extracted files while `Already Downloaded` still matches by torrent hash / `share_paths`.\n- Extract via a temp work folder on the **destination drive** so placing extracted files into the destination folder is an atomic rename (avoiding partial files in watched/import folders).\n- For `relocating` (changing folder/rule while a pure-archive torrent is seeding), move/update the extracted destination cleanly while leaving the seeding archive in the root Download Folder.\n\n**Effort (`l`)**: New `TorrentSettings` cleanup option + `Settings → Torrents` UI + TS bindings, pure-archive detection & split-folder routing in `torrents/{downloading,moving,finishing,missing,store}.rs`, cross-target extraction in `unpack`, post-seeding archive disposal (Recycle Bin / Delete), History/relocation updates, and thorough Rust + Vitest tests.",
+      "created_at": "2026-12-13T02:38:18Z",
+      "updated_at": "2026-12-13T02:38:18Z"
+    },
+    {
+      "id": "4d969d3d-76d3-42aa-83f6-b97ba1bd59f4",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Implemented TSUN-044 in `v0.2.133` (commit `8a1d228`, tag `v0.2.133`, pushed to `origin main`):\n\n1. **Core settings & persistence**: Added `after_seeding_archives: AfterUnpacking` (defaulting to `Keep`) on `TorrentSettings` & `TorrentOptions` (`settings.rs`), plus SQLite Migration #43 (`extracted_to`, `extracted_paths`, `archives_unpacked`, `cleanup_pending`, `archives_cleaned`) on `torrents` (`database.rs`, `torrents/store.rs`, `torrents/mod.rs`).\n2. **Pure-archive detection & cross-target unpack**: Added `unpack::paths_are_pure_archives` (validates complete `.zip`/`.7z`/`.rar` sets including multi-part sets, excluding spanned `.z01` zips and missing gaps) and `target_folder: Option<&Path>` on `unpack::Request` with destination-drive free-space check and atomic `put_beside`.\n3. **Split routing & post-seeding cleanup**: Pure-archive torrents with auto-extract enabled download (via Unfinished Torrents if enabled) into Tsundoku's root Download Folder and seed from there while extracting only their contents into their destination (`extracted_to`); History records the extracted paths while keeping torrent `share_paths` for `Already Downloaded` checks, and live relocation moves only extracted contents while keeping seeding uninterrupted. Automatically cleans up seeding archives (`RecycleBin` / `Delete`) when seeding hits quota (`Seeds::Done`) or right after unpacking when seeding is off, while preserving archives on manual **Stop Seeding** and failed/cancelled unpacks, excluding cleaned torrents from **Files Missing**, and disabling **Resume Seeding** after cleanup.\n4. **UI & verification**: Added **Settings → Torrents → After Seeding Extracted Archives** (`Keep` / `Recycle Bin` / `Delete`), updated `torrentFolder`, `canResumeSeeding`, search/grouping, `TorrentDetailsPanel` seeding/cleanup status notes, `TorrentsView` (`Locate Files…`), `TorrentFilesPicker`, and regenerated TS bindings. Verified with `Scripts\\Check.cmd` (12 lib, 1,355 core + 12 ignored, 19+8 libtorrent, `tsc -b`, ESLint `--max-warnings 0`, 47 Vitest files / 512 tests) and Playwright browser verification (`PLAYWRIGHT_TSUN044_OK`).",
+      "created_at": "2026-12-13T08:22:54Z",
+      "updated_at": "2026-12-13T08:22:54Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-13T08:22:54Z",
+  "changelog_entry": "Separate seeding archives from extracted contents (pure-archive torrents keep archives in Download Folder to seed while extracting only contents to rule/chosen destination) and add Settings → Torrents → After Seeding Extracted Archives (Keep / Recycle Bin / Delete).",
+  "created_at": "2026-12-13T02:15:07Z",
+  "updated_at": "2026-12-13T08:22:54Z",
+  "closed_at": null
+}

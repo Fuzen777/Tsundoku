@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-084",
+  "aliases": [],
+  "title": "Torrents: Files Missing State for Cleaned Archives and Open/Show Action Errors",
+  "description": "## Steps to Reproduce\n\n1. Download a split pure-archive torrent (@TSUN-044) with post-seeding archive cleanup set to **Recycle Bin** or **Delete** so the raw archive is cleaned once finished (`archives_cleaned = true`).\n2. Remove or consume the extracted output (e.g. via Hydrus) — or delete any **Finished** torrent's files before the 60-second missing-files scan runs.\n3. Click **Open File** (or double-click the row) or **Show in Folder** on that torrent in **Torrents**.\n\n## Expected\n\n- **Files Missing** and **Locate Files…** track the torrent's own payload (the raw archive, i.e. whether the torrent is still seedable), not the extracted files. (Confirm during `/koma-grill` whether cleaned pure-archive torrents should move to **Files Missing** once the archive is gone, or stay **Finished** with clean handling.)\n- Clicking **Open File** or **Show in Folder** when a torrent's files are missing immediately moves eligible torrents to **Files Missing**, and uses a plain missing-file action error when a transition doesn't apply instead of telling the user to click **Locate Files…** on a **Finished** row.\n\n## Actual\n\n- A cleaned pure-archive torrent remains under **Finished** (`torrents/missing.rs` skips `archives_cleaned = true`).\n- Clicking **Open File** or **Show in Folder** hits `Torrents::primary_file_path`, which reuses `TorrentError::FilesMissing` and shows a red banner on the **Finished** row reading *\"Some of its files are missing or changed since it finished. Locate Files… if they moved, or Restart to download it again.\"* — even though the torrent is still under **Finished** and has no **Locate Files…** button.",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 14000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-044"
+  ],
+  "comments": [
+    {
+      "id": "59c8b124-6571-4590-8071-ea2a1866ba74",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.2.170 = 83ac477 (main, pushed, no tag). Per Fuzen's call in the thread: finished/seeding torrents whose files are gone (cleaned archive-only torrents: when their unpacked files are gone) now quietly leave Torrents for History (Files Missing group/filter and finished-row Locate Files… removed; old Files Missing rows leave at launch); Open File / Show in Folder on such a torrent makes it leave at once, otherwise says 'Its files aren't there anymore.'; History gets Locate Files… for items with missing files. Check.cmd passed; all five behaviours tried in a debug test copy (D:\\Dev\\tsundoku\\t084-test). No Koma check needed.",
+      "created_at": "2026-12-15T01:08:36Z",
+      "updated_at": "2026-12-15T01:08:36Z"
+    }
+  ],
+  "template": "bug",
+  "created_at": "2026-12-14T23:51:50Z",
+  "updated_at": "2026-12-15T01:08:49Z",
+  "closed_at": "2026-12-15T01:08:49Z"
+}

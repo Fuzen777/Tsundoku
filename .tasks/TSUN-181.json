@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-181",
+  "aliases": [],
+  "title": "Confirmations: Move Cancel Downloads and Low-Risk Dialogs to Two-Step Confirm",
+  "description": "## Current\n\n## Proposed\n\n## Notes\n\nAlso look for other surfaces that use a disruptive modal/dialog when a simple double confirm would be enough.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 51000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "ac1e3c3e-2264-4564-9ee6-c3aedd9b9324",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-25)\n\n1. **Downloads — Batch Cancel**: Replace the native `confirmWithUser` dialog with Tsundoku's shared 3-second danger-red two-step confirm (`twoStepConfirm.ts`, `DANGER_ARMED_CLASSES`) across all three batch Cancel surfaces:\n   - Group headings (`tsundoku/src/queueBatches.ts` → `HeadingActionButton` and `ContextMenu` via `confirmLabel` / `confirmTarget`)\n   - Source headers (`tsundoku/src/components/QueueSourceGroup.tsx` `Trash2` `IconButton` and right-click menu)\n   - Package headers (`tsundoku/src/components/PackageGroup.tsx` `QueuePackageHeader` `Trash2` `IconButton` and right-click / `⋯` menu)\n   - Keep **single-item Cancel** (`QueueRow.tsx`, `QueueTiles.tsx`) 1-click as today.\n2. **Additional surfaces moving to two-step confirm**:\n   - **History — Forget**: Header `Forget Selected` button (`HistoryView.tsx`) and single-row `Forget` menu item (row `⋯` `Menu` and right-click `ContextMenu`, `HistoryView.tsx`).\n   - **Feeds — Unfollow**: Source card `Unfollow` button/menu and `All New Items` row `Unfollow` menu item (`WatchedView.tsx`).\n   - **Rules — Delete Rule**: Folder rule delete button (`RulesView.tsx`).\n   - **Presets — Delete Custom Preset**: Custom preset delete button (`PresetEditor.tsx`).\n   - **Settings**: `Forget Past Passwords` button (`PasswordsSection.tsx`) and `Reset File Types` button (`FileTypesSection.tsx`).\n   - **Torrents — Restart**: `Restart` inside row `⋯` `Menu` and right-click `ContextMenu` (`TorrentsView.tsx`), arming in danger red inside the open menu without closing it.\n3. **Surfaces staying as native modal dialogs (`confirmWithUser`)**:\n   - Torrents **Remove and Delete Files** (`TorrentsView.tsx`, permanent disk deletion with folder path and count).\n   - Settings **Restore Backup** (`BackupRow.tsx`, replaces settings/database after file picker).\n   - **Close Window / Update Restart** while downloads are running (`queueEvents.ts`, `useAppUpdateOffer.ts`).\n   - Conditional **Overwrite** warnings (`PreviewCard.tsx`, `PendingView.tsx`, `ListingPicker.tsx`, `WatchForm.tsx`), **large batch / many Explorer folders / unseen Unreviewed** safety thresholds (`App.tsx`, `BatchPatternDialog.tsx`, `HistoryView.tsx`, `WatchedView.tsx`), **unsaved draft discard** (`PresetsView.tsx`, `RulesView.tsx`), and **paused-download restart** prompts (`queueItems.ts` folder/package moves, `QueueView.tsx` / `PendingView.tsx` dissolve package with paused items).\n4. **Shared behavior**: Reuse `twoStepConfirm.ts` (`TWO_STEP_CONFIRM_MS = 3000`, `useTwoStepConfirm`, `confirmTargetForIds`, `DANGER_ARMED_CLASSES`, `showTooltipNow` when arming icon-only buttons, and `MenuItem.confirmLabel` / `confirmTarget` for `Menu` / `ContextMenu`). Armed labels/tooltips name the action and count clearly (e.g. `\"Click again to cancel 4 downloads\"`, `\"Click again to forget 12 items\"`, `\"Click again to restart\"`). Automatically disarm on timeout, Escape, blur, outside click, or target change.\n\n**Current state**: `twoStepConfirm.ts`, `HeadingActionButton` (`ArrangedList.tsx`), `ContextMenu.tsx`, `PendingPackageHeader` (`PackageGroup.tsx`), `PendingView.tsx`, and `TorrentsView.tsx` already implement the 3-second danger-red two-step confirm pattern. Batch Cancel currently calls `confirmWithUser` in `queueBatches.ts` (shared by `QueueView`, `QueueSourceGroup`, `QueuePackageHeader`), and the additional surfaces above call `confirmWithUser` in `HistoryView.tsx`, `WatchedView.tsx`, `RulesView.tsx`, `PresetEditor.tsx`, `PasswordsSection.tsx`, `FileTypesSection.tsx`, and `TorrentsView.tsx`.\n\n**Assumed, not discussed**: All new armed labels/tooltips live in `tsundoku/src/strings.ts`; update `DESIGN.md` and `FEATURES.md` where confirmation behavior is documented; add or extend Vitest coverage for migrated helpers (`queueBatches`, etc.) and verify with `Scripts\\Check.cmd`.\n\n**Effort (`m`)**: Frontend-only migration reusing the existing `useTwoStepConfirm` / `MenuItem.confirmLabel` infrastructure across Downloads, History, Feeds, Rules, Presets, Settings, and Torrents Restart, plus strings and unit tests.",
+      "created_at": "2026-12-25T00:34:16Z",
+      "updated_at": "2026-12-25T00:34:16Z"
+    },
+    {
+      "id": "b11bb2ea-846a-479e-ad0d-936ca697455c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Migrated all 7 specified low-risk confirmation surfaces from `confirmWithUser` to Tsundoku's shared 3-second danger-red two-step confirmation (`useTwoStepConfirm` / `MenuItem.confirmLabel` / `confirmTargetForIds` / `DANGER_ARMED_CLASSES` / `showTooltipNow`):\n  - Downloads batch Cancel across `queueBatches.ts` (group headings & menus), `QueueSourceGroup.tsx`, and `PackageGroup.tsx` (`QueuePackageHeader`), leaving single-item Cancel 1-click.\n  - History Forget across the header `Forget Selected` button, `historyBatchMenuItems`, row `⋯` `Menu`, row `ContextMenu`, and tile `ContextMenu`.\n  - Feeds Unfollow across `SourceCard` menus and `AllNewItems` (removed redundant modal dialog after `allNewUnfollowMenuItem`).\n  - Rules Delete inside `RuleRow` `⋯` menu.\n  - Presets Delete custom preset icon button (`PresetEditor.tsx`).\n  - Settings `Forget Past Passwords` (`PasswordsSection.tsx`) and `Reset to Defaults` (`FileTypesSection.tsx`).\n  - Torrents `Restart` inside row `⋯` and right-click menus (`TorrentsView.tsx`).\n  - Kept all high-risk native dialogs intact (Torrents Remove and Delete Files, Restore Backup, Close/Update with active downloads, Overwrite warnings, large-batch/Explorer-folder/unseen-Unreviewed thresholds, unsaved draft discards, and paused-download restart prompts).\n  - Updated `strings.ts`, removed replaced unused modal strings, extended `queueBatches.test.ts` and `historyList.test.ts`, and updated `DESIGN.md` and `FEATURES.md`.\n- **Verification**: All Rust checks/tests (`22 + 1755 + 20 + 8` passed) ran cleanly via `Scripts\\Check.cmd` (`RUST_TEST_THREADS=4`), and after removing an unused `ruleLabel` import in `RulesView.tsx`, `npm --prefix tsundoku run check` passed (`tsc -b`, `eslint --max-warnings 0`, `89/89` Vitest files / `800` tests). Created manual UI check `Look and Feel: Two-Step Confirm for Batch Cancel and Low-Risk Actions` with a `partial` run and moved to `review`.\n- **Decided autonomously**: Sorted selected History IDs before calling `confirmTargetForIds` so selection order changes do not falsely disarm; kept `Restart` without `danger: true` so it stays in its existing `moreActions` slot while still arming in danger red when clicked inside the menu.",
+      "created_at": "2026-12-25T02:47:45Z",
+      "updated_at": "2026-12-25T02:47:45Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "created_version": "0.3.14",
+  "review_since": "2026-12-25T02:47:45Z",
+  "changelog_entry": "**Two-Step Confirmations** - Replaced disruptive confirmation dialogs for batch Cancel in Downloads, History Forget, Feeds Unfollow, Delete Rule, Delete Custom Preset, Forget Past Passwords, Reset File Types, and Torrent Restart with 3-second danger-red two-step confirmations.",
+  "created_at": "2026-12-24T09:10:10Z",
+  "updated_at": "2026-12-25T02:47:45Z",
+  "closed_at": null
+}

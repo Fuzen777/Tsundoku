@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-site-icons-stay-legible-in-dark-and-light-mode",
+  "title": "Look and Feel: Site Icons Stay Legible in Dark and Light Modes",
+  "sections": {
+    "main": [
+      {
+        "header": "Dark & Light Modes",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Open Tsundoku (0.2.211 or newer) in Dark Mode with items in Pending, Downloads, or History from GitHub (for example https://github.com/Fuzen777/Tsundoku), X, a dark-colored transparent favicon, and an opaque tile such as DL, YouTube, or Pixiv.",
+            "expected": "GitHub and X invert cleanly to light glyphs with no backing circle, opaque tiles stay untouched, and dark-colored transparent logos sit on a soft light circular backing disk without shifting layout."
+          },
+          {
+            "id": "m-2",
+            "text": "Click the title-bar Theme button to switch live to Light Mode without reloading.",
+            "expected": "GitHub and X return to dark glyphs untouched, dark-colored logos drop their backing disk, and any pure-white or pale colored favicons invert or gain a dark circular backing disk."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Auto Theme Sync",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Right-click the title-bar Theme button to switch back to Auto, then toggle the Windows light/dark theme.",
+            "expected": "Visible site icons update live with no console errors and no broken or blank favicons."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-125"
+  ],
+  "runs": [
+    {
+      "id": "66695f88-78af-421a-b4c0-bc06883c8e48",
+      "result": "partial",
+      "evidence": "Verified in unit tests (siteIconContrast.test.ts 6/6, theme.test.ts 7/7, full tsc/eslint/73 Vitest suites), cargo fmt/clippy/test (tsundoku 19/19, tsundoku-core 1628/1628), and live Chromium dark/light toggling on Pending (x.com invert↔none, 1fichier.com backing↔none, gofile.io none↔backing, mediafire.com & mega.nz untouched, 0 console/page errors, unchanged 24x24 & 16x16 boxes). WebView2 siteicon:// CORS + real GitHub favicon remain for manual verification.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T16:52:24Z"
+    },
+    {
+      "id": "91e8ac68-aa1a-43eb-b1f4-6d6338c5b3b6",
+      "result": "partial",
+      "evidence": "Mostly works, but for torrents (and possibly other surfaces where the icon is small) this causes the actual icon to be hard to distinguish (see linked screenshots)",
+      "author": "Fuzen",
+      "author_type": "human",
+      "ran_at": "2026-12-20T02:07:12Z"
+    },
+    {
+      "id": "042fd5f9-71c2-491a-b3dc-4cd9879fe985",
+      "result": "partial",
+      "evidence": "0.2.225 verified: Scripts\\Check.cmd passed (tsundoku_lib 19/19, tsundoku_core 1662/1664 with the 2 known parallel-load flaky timeouts passing standalone 2/2 in 0.53s, core/bindings absent), npm run check passed (tsc -b, eslint --max-warnings 0, 82/82 Vitest files / 750 tests including 9/9 in siteIconContrast.test.ts). Live Chromium verified on http://localhost:1420/ (0 console/page errors): Torrents 12px torrent.example.org switches outline (12x12, 0px padding, halo filter, no backing wrapper) in Dark Mode <-> none in Light Mode; Pending 24px 1fichier.com switches backing (24x24 unpadded img inside 32x32 unclipped circular backing wrapper) <-> none, gofile.io switches none <-> backing, x.com switches invert <-> none, mediafire.com & mega.nz stay none. Live WebView2 real ehtracker.org favicon remains for Fuzen to verify.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-20T03:03:02Z"
+    }
+  ],
+  "created_at": "2026-12-19T16:52:24Z",
+  "updated_at": "2026-12-26T01:12:04Z"
+}

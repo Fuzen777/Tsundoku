@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-unified-cookie-source-selection-zen-r-18",
+  "title": "Settings and Upkeep: Unified Cookie Source Selection, Zen R-18 Discovery, and Rule Precedence",
+  "sections": {
+    "main": [
+      {
+        "header": "Discovery & Per-Site Defaults",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.200 or newer, open Settings → Accounts → Cookies → Per-Site Cookie Sources and open the grouped Cookie Source dropdown.",
+            "expected": "Custom Zen containers such as R-18 across every Zen profile, plus Chrome/Chromium profiles, appear grouped by browser with container color dots."
+          },
+          {
+            "id": "m-2",
+            "text": "Add a per-site default (for example x.com → Zen · <profile> · R-18) and reload the app.",
+            "expected": "The mapping persists cleanly across reload and takes precedence over Automatic for x.com links."
+          }
+        ]
+      },
+      {
+        "header": "Feeds & Rule Precedence",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "In Feeds, follow https://x.com/i/history/likes using Zen's R-18 container, then follow the same URL a second time using a different Zen profile/container or Chrome profile.",
+            "expected": "Both Feed cards coexist independently, and each displays its clickable Cookie Source attribution pill (Browser · Profile · Container)."
+          },
+          {
+            "id": "m-4",
+            "text": "Open Rules, edit a rule's Advanced tab to set Cookies From to a specific browser/profile/container, test a matching link in Rules → Test a Link, and run a matching download.",
+            "expected": "Cookies From shows the winning rule, and real downloads respect strict precedence (Explicit > Rule > Per-Site Default > Automatic)."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Inline Switchers & Edge Cases",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Click a Feed card's Cookie Source attribution pill and pick a different source.",
+            "expected": "The Feed card's source updates without toggling the card accordion."
+          },
+          {
+            "id": "s-2",
+            "text": "Open a channel/account listing in ListingPicker and switch the Cookie Source using the header pill.",
+            "expected": "The header displays the resolved Cookie Source attribution pill (Auto when inferred) and picking a different source reloads the listing immediately using that source."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-088"
+  ],
+  "runs": [
+    {
+      "id": "149163ce-e3c4-480c-ae72-f7f4ee0999dd",
+      "result": "partial",
+      "evidence": "Verified full Scripts\\Check.cmd (cargo fmt, clippy -D warnings, 1575 core + 19 app + 28 libtorrent tests, tsc, eslint --max-warnings 0, 655 Vitest tests) with exit code 0, plus live Vite browser verification across Feeds (clickable attribution pills outside accordion button, switching to Chrome · Work), Pending & ListingPicker (grouped Cookies From submenu, inline pill, header switcher), Rules (Advanced tab Cookies From selector + rule summary), and Settings → Accounts → Cookies (Per-Site Cookie Sources add/remove) with 0 console errors. Real installed Zen R-18 profile discovery and signed-in live site extraction await real-app testing on Fuzen-PC.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T02:06:47Z"
+    }
+  ],
+  "created_at": "2026-12-19T02:06:40Z",
+  "updated_at": "2026-12-26T01:12:11Z"
+}

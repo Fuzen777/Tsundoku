@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-179",
+  "aliases": [],
+  "title": "Navigation: Context-Aware Quick-Settings Popover per View",
+  "description": "## Goal\n\nContext-aware settings ⇒ Subset of settings available per view. E.g. a settings button in Pending that filters for settings immediately relevant here. (e.g. @TSUN-178)\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 49000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-178",
+    "TSUN-175",
+    "TSUN-185"
+  ],
+  "comments": [
+    {
+      "id": "bd558860-74e3-4cb8-a57f-0ad469d32986",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Presentation**: In-place portaled quick-settings popover anchored below a consistent ghost `Settings` gear `IconButton` at the right end of `<Page>` header (tooltip e.g. `\"Pending Settings\"`, click-outside and `Escape` to close, matching `BandwidthPopover` / `WatchedDisplayMenu` styling). Shows ~5–8 relevant live toggles/selects plus an **\"All `<View>` Settings…\"** footer link jumping via `useAppActions().navigate(\"settings\", ...)`.\n2. **Eligible views**: Add to the **5 main working views** (omit Presets, Rules, Settings):\n   - **Downloads** (`settings-downloads`): Show Size Totals in Headers (when `TSUN-178` is present), Auto-Unpack Archives, Inspect Remote Archives, Double-Click Action (global), Auto-Switch Tab (when `TSUN-175` is present), Notifications (Failures / Finished).\n   - **Pending** (`settings-adding`): Show Size Totals in Headers (when `TSUN-178` is present), Download Right Away, Pick in Full Page, Pre-Fetch Profiles, Inspect Remote Archives, Auto-Switch Tab (when `TSUN-175` is present).\n   - **Torrents** (`settings-torrents`): Show Size Totals in Headers (when `TSUN-178` is present), Seeding Mode, Unfinished Torrents Folder toggle, Add from a Folder toggle, Open Magnet Links / `.torrent` Files toggles, Auto-Switch Tab (when `TSUN-175` is present).\n   - **Feeds** (`settings-watched`): Show Size Totals in Headers (when `TSUN-178` is present), New Items Start As, Check Schedule Mode, Notify New Items, Switch to Feeds on New Items (when `TSUN-175` is present).\n   - **History** (`settings-interface`): Double-Click Action (global), Confirm Before Launching Executables.\n3. **Existing header shortcuts**: Keep existing shortcuts untouched (Watch Clipboard in Pending, Display menu in Feeds, Torrent Rules in Torrents, BandwidthPopover in title bar); quick-settings complements them rather than replacing them.\n4. **Architecture**: Centralize the per-view relevance catalog in `tsundoku/src/settingsCatalog.ts` and render through one shared `<ViewSettingsButton>` / `<ViewSettingsPopover>` component.\n\n**Current state**: Views use `<Page>` headers (`Page.tsx`), settings catalog lives in `settingsCatalog.ts`, full settings in `SettingsView.tsx`, and existing popover patterns exist in `BandwidthPopover` and `WatchedDisplayMenu`.\n\n**Assumed, not discussed**: `TSUN-178` and `TSUN-175` are `related` rather than hard blockers (include their toggles once present); all UI strings live in `tsundoku/src/strings.ts` using Title Case; update `FEATURES.md`.\n\n**Effort (`m`)**: Adds a centralized per-view settings mapping in `settingsCatalog.ts`, one shared portaled popover component, and header wiring across five views.",
+      "created_at": "2026-12-24T04:17:59Z",
+      "updated_at": "2026-12-24T04:17:59Z"
+    },
+    {
+      "id": "ae955b39-b12a-47f0-bf7d-4e31279bcb01",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "**Update (2026-12-25, per @TSUN-185)**: Omit **Show Size Totals** from the **Feeds** quick-settings popover (Feeds listing APIs don't report byte sizes; keep the toggle on **Downloads**, **Pending**, and **Torrents** only).",
+      "created_at": "2026-12-25T01:11:24Z",
+      "updated_at": "2026-12-25T01:11:24Z"
+    },
+    {
+      "id": "975b2af2-6465-47ea-a3e8-c9a8a8ac9a11",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Added `VIEW_QUICK_SETTINGS` and `quickSettingsForView` in `tsundoku/src/settingsCatalog.ts`, shared `switchWatchedScheduleMode` helper in `tsundoku/src/watchedSchedule.ts` (reused by `WatchedSection.tsx`), shared portaled `ViewSettingsButton` / `ViewSettingsPopover` in `tsundoku/src/components/ViewSettingsPopover.tsx`, `quickSettings` prop on `Page.tsx`, and header wiring on Downloads (`queue`), Pending (`pending`), Torrents (`torrents`), Feeds (`watched`, explicitly omitting `showSizeTotals` per `@TSUN-185`), and History (`history`). Added `strings.quickSettings`, extended `settingsCatalog.test.ts`, and updated `DESIGN.md` and `FEATURES.md`.\n- **Verification**: `cmd /c \"set RUST_TEST_THREADS=4&& Scripts\\Check.cmd\"` passed with zero errors/warnings (89 Vitest files, 800 tests; all Rust checks & tests). Created manual UI check `Look and Feel: Context-Aware Quick-Settings Popover per View` with a `partial` run and moved to `review`.\n- **Decided autonomously**: Kept existing `Page` header actions and shortcuts intact alongside the new far-right gear button; returned focus to the gear button on `Escape`; extracted `switchWatchedScheduleMode` so Feeds settings and the popover share the exact same Off/Auto/Manual switching logic.",
+      "created_at": "2026-12-25T02:38:42Z",
+      "updated_at": "2026-12-25T02:38:42Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "created_version": "0.3.5",
+  "review_since": "2026-12-25T02:38:42Z",
+  "changelog_entry": "**Quick Settings per View** - Added a context-aware Settings gear popover to the Downloads, Pending, Torrents, Feeds, and History headers with each view's relevant live toggles and a jump link to its full Settings section.",
+  "created_at": "2026-12-24T03:21:07Z",
+  "updated_at": "2026-12-25T02:38:42Z",
+  "closed_at": null
+}

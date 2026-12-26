@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-109",
+  "aliases": [],
+  "title": "Pending: Make Multi-Select Right-Click Menu Act on All Selected Links (and Audit Other Views)",
+  "description": "## Steps to Reproduce\n\n## Expected\n\n## Actual\n\n## Notes\n\nAlso check if the same class of bug happens with other interactions.\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 36000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "9b51e75b-7d96-4601-9fbf-0bda9e060abd",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n**Current state**: `tsundoku/src/views/PendingView.tsx` (`singlePendingDestinationMenu`, line 1291) always builds a single-link context menu on `PendingRow` and `PendingTile` even when multiple links are ticked and the user right-clicks one of the selected links — unlike `TorrentsView.tsx` (line 942), which switches to `batchMenuItems` when right-clicking a selected item.\n\n**Assumed, not discussed**: Mirror `TorrentsView`'s multi-select context-menu behavior in **Pending**: when 2+ links are selected and the user right-clicks a selected link, all batch-capable RMB actions (`Apply a Rule…`, `Change Folder…`, `Add to Package…`, `Start`, `Try Again`, `Download Again`, `Copy Links`, `Remove`) act on the full eligible selection with count-aware labels (e.g. `Apply a Rule to 5 Links…`); right-clicking an *unselected* link acts on that single link alone. Audit **Downloads (`QueueView.tsx`)** and **History (`HistoryView.tsx`)** for the same class of multi-select RMB bug and align any mismatched actions. Add Vitest regression tests covering multi-select RMB rule/folder/package application.\n\n**Effort (`m`)**: Wire `PendingView` row/tile context menus to batch handlers when right-clicking a multi-selection, audit `QueueView` and `HistoryView` for parity, and add Vitest tests.",
+      "created_at": "2026-12-18T17:33:25Z",
+      "updated_at": "2026-12-18T17:33:25Z"
+    },
+    {
+      "id": "52696451-cdf2-4448-a2a3-edc81ad1e351",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Fixed TSUN-109 in v0.2.178:\n\n- Shared Pending Batch Menu (`tsundoku/src/pendingBatch.ts`, `tsundoku/src/views/PendingView.tsx`, `tsundoku/src/strings.ts`): extracted `pendingBatchMenuItems` sharing `GroupHeading` and multi-select row/tile right-click menus across List, Masonry, and Gallery (supporting Start, Download Again, Pre-Fetch, Re-Fetch, Cancel Pre-Fetch, Try Again, Apply a Rule…, Use the Matching Rules, Change Folder…, Use the Usual Folder, Add to Package…, Copy Links, and two-step Remove). Right-clicking a selected link while 2+ links are ticked opens `Actions for N Links`; right-clicking an unselected link (or inside DetailsDock) keeps the single-link menu.\n- History Batch Menu (`tsundoku/src/historyList.ts`, `tsundoku/src/views/HistoryView.tsx`): added `historyBatchMenuItems` and wired it to both `HistoryRow` and `HistoryTile` when right-clicking a selected item while 2+ items are ticked (`Show N Items in Folder`, `Copy N Links` when all selected items are loaded, `Move Files for N Items…`, `Forget N Items`), keeping single-item menus on unselected items, `⋯` row buttons, and DetailsDock.\n- Cross-View Audit: `TorrentsView.tsx` already switches to `batchMenuItems` for multi-selection; `QueueView.tsx` (Downloads) and `WatchedView.tsx` (Feeds Sources) have no multi-select checkboxes (`Pickers` only act via toolbar controls).\n- Verified with `Scripts\\\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1522 `tsundoku_core` + 12 ignored, 20 + 8 `libtorrent`, `tsc -b`, `eslint --max-warnings 0`, and 61 Vitest files / 611 tests including new `pendingBatch.test.ts` and `historyList.test.ts` tests) plus live Vite browser verification across Pending & History List/Gallery views (0 console/page errors; rule mutation itself requires Tauri IPC rather than browser stand-in). Updated `FEATURES.md` and `CHANGELOG.md`.",
+      "created_at": "2026-12-18T18:05:15Z",
+      "updated_at": "2026-12-18T18:05:15Z"
+    }
+  ],
+  "effort": "m",
+  "template": "bug",
+  "review_since": "2026-12-18T18:05:15Z",
+  "changelog_entry": "Made multi-select right-click menus in Pending and History act on the whole selection when right-clicking a selected item, matching Torrents (v0.2.178).",
+  "created_at": "2026-12-17T00:30:38Z",
+  "updated_at": "2026-12-18T18:05:15Z",
+  "closed_at": null
+}

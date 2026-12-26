@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-177",
+  "aliases": [],
+  "title": "Appearance: Replace Windows Color Picker with Shared In-App ColorPickerPopover",
+  "description": "## Goal\n\nFor the accent picker. See if we can add it to the UI package instead since we need it across apps. \n\nAlso make sure the icon blue is part of the swatches.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 47000.0,
+  "parent": null,
+  "blocked_by": [
+    "APPS-011"
+  ],
+  "comments": [
+    {
+      "id": "7d5d609e-ff8b-40d6-bb66-46877b390705",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Adopt `@fuzen/ui`'s shared `ColorPickerPopover` (blocked by `@APPS-011`)**:\n   - Once `@APPS-011` ships `ColorPickerPopover` in a new `@fuzen/ui` release tarball, bump `\"@fuzen/ui\"` in `tsundoku/package.json` (and `package-lock.json`).\n   - Replace `CustomAccentSwatch`'s `pickColor(...)` flow in `tsundoku/src/views/settings/AppearanceSection.tsx` with `@fuzen/ui/react`'s `ColorPickerPopover` anchored to the Custom swatch button (`aria-haspopup=\"dialog\"`, `aria-expanded={open}`).\n   - Clicking the Custom swatch toggles the popover (immediately selecting `accent: \"custom\"` if another preset was active), dragging previews `--accent-custom` live via `applyAccent(\"custom\", hex)`, and pointer release or valid `#rrggbb` Enter/blur commits via `save({ accent: \"custom\", customAccent })` (preserving live sync to the toast overlay and browser extension).\n   - Keep Tsundoku's OKLCH relative-color contrast normalization (`[data-accent=\"custom\"]` in `tsundoku/src/index.css`) so the preview swatch and UI stay readable in both light and dark themes.\n2. **Preserve Tsundoku's icon blue (Ai-iro Indigo `#165e83` / `#79b4da`) in the accent swatches**:\n   - Tsundoku's app icon (`tsundoku/src-tauri/icons/source.svg` and `tsundoku/browser-extension/icon.svg`) uses `#79b4da`, which is already the dark-mode accent shade of Tsundoku's default **Indigo** (Ai-iro) swatch (`--color-accent: light-dark(#165e83, #79b4da)`, `--color-accent-fill: light-dark(#165e83, #236e98)`).\n   - Keep Tsundoku's existing preset swatch row (`indigo`, `teal`, `green`, `amber`, `rose`, `purple`) unchanged with **Indigo** first/default — do not replace it with `@fuzen/ui`'s or TCC's `#155dfc` royal blue.\n3. **Remove the legacy Win32 `ChooseColorW` picker**:\n   - Remove `pick_color` and `windows_color_picker` from `tsundoku/src-tauri/src/appearance.rs` (and its command registration in `tsundoku/src-tauri/src/lib.rs`), remove `pickColor` / `pickColorInBrowser` from `tsundoku/src/api.ts`, and remove unused `color_ref_of` / `color_of_color_ref` helpers (and their unit test) from `tsundoku/core/src/settings.rs` if no other callers remain.\n   - No Eyedropper button and no \"System Picker…\" fallback.\n\n**Current state**:\n- `tsundoku/src/views/settings/AppearanceSection.tsx:140-177` (`CustomAccentSwatch`) calls `pickColor(options.customAccent)`.\n- `tsundoku/src/api.ts:2225-2250` invokes Rust `pick_color` in Tauri or `<input type=\"color\">` in browser.\n- `tsundoku/src-tauri/src/appearance.rs:170-228` runs Win32 `ChooseColorW`.\n- `tsundoku/src/index.css:198-224` defines `[data-accent=\"indigo\"]` (Ai-iro `#165e83` / `#79b4da`) and `[data-accent=\"custom\"]` OKLCH derivation.\n- `tsundoku/package.json:15` pins `@fuzen/ui` `v0.2.0`.\n\n**Assumed, not discussed**:\n- Put all custom picker ARIA labels in `tsundoku/src/strings.ts` (never hardcode UI strings in components).\n- Keep `DEFAULT_CUSTOM_ACCENT = \"#165e83\"` and validation in `AppearanceSettings::checked()`.\n- Update `FEATURES.md` and `DESIGN.md` where they currently state the Custom swatch opens Windows' color picker.\n\n**Effort (`s`)**: Once `@APPS-011` publishes the updated `@fuzen/ui` tarball, bumping the dependency, wiring `ColorPickerPopover` into `AppearanceSection.tsx`, adding `strings.ts` labels, removing the Win32 `ChooseColorW` path, and updating tests/docs is small and self-contained.",
+      "created_at": "2026-12-24T02:07:00Z",
+      "updated_at": "2026-12-24T02:07:00Z"
+    },
+    {
+      "id": "48f36d98-d309-40e7-921e-670990e9a7f7",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented in Tsundoku `0.3.29` (`1161264`). Replaced `CustomAccentSwatch` / Windows `ChooseColorW` with `@fuzen/ui/react` `ColorPickerPopover` (`v0.5.0`), removed `pick_color`, `color_ref_of`/`color_of_color_ref`, and `windows-sys`, and updated `DESIGN.md` and `FEATURES.md`. Verified with `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (1751 core + 14 tauri; one unrelated Pixiv test passed on rerun), `npm run check` (88 files / 800 tests including `ipcContract.test.ts` and `extensionConfirmations.test.ts`), and `npm run build`.",
+      "created_at": "2026-12-25T08:08:24Z",
+      "updated_at": "2026-12-25T08:08:24Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "created_version": "0.3.5",
+  "review_since": "2026-12-25T08:08:24Z",
+  "changelog_entry": "**Custom Accent Color Picker** - Replaced the Windows color dialog with the shared in-app color picker popover supporting HEX, RGB, and HSL inputs, smart copy/paste, and live preview.",
+  "created_at": "2026-12-24T02:00:40Z",
+  "updated_at": "2026-12-25T08:08:24Z",
+  "closed_at": null
+}

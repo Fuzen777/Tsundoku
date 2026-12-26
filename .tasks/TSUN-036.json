@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-036",
+  "aliases": [],
+  "title": "Move Hide Downloaded Left of Picker Tabs",
+  "description": "## Current\n\nMoves around when it’s available or not.\n\n## Proposed\n\nMove it left of the tabs, so the tabs location never jumps around. \n`[Image|Video|Etc] [Hide Downloaded] [Selected|Discarded…]`\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 24000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "a4460a33-c4f9-44aa-9cb7-4924b97b7aa7",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n**Current state**: `PickerToolbar` (`tsundoku/src/components/PickerToolbar.tsx:108-127`, shared by `ListingPicker` and `WatchedView`) currently renders `ItemTypeFilter`, `{tabs}`, `{hideDownloaded}`, `PickerViewControls`, so `{tabs}` shifts horizontally whenever `hideDownloaded` is omitted (e.g. `Requires Subscription` / `Skipped Before`). Swap `{hideDownloaded}` ahead of `{tabs}` so the right-side order is `[ItemTypeFilter] [Hide Downloaded] [Tabs] [PickerViewControls]` and the tabs stay anchored.\n\n**Assumed, not discussed**: Update `DESIGN.md` toolbar copy and `PickerToolbar` tests to match the new order.\n\n**Effort (`xs`)**: 2-line JSX reorder in `PickerToolbar.tsx` plus test/doc updates.",
+      "created_at": "2026-12-13T02:22:10Z",
+      "updated_at": "2026-12-13T02:22:10Z"
+    },
+    {
+      "id": "db88092b-0fed-49a1-b097-c00bcd914924",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Shipped in `da51451` (`v0.2.115`, tagged and pushed to `origin`):\n\n- Reordered `PickerToolbar` (`tsundoku/src/components/PickerToolbar.tsx`) so `Hide Downloaded` renders immediately left of `{tabs}` (`[ItemTypeFilter] [Hide Downloaded] [Tabs] [PickerViewControls]`), and updated `DESIGN.md` and `FEATURES.md`.\n- Verified with `Scripts\\Check.cmd` (Rust fmt/clippy/test + `tsc -b`, ESLint, and 452 Vitest tests passing) and Playwright in Watched → All New Items confirming `Hide Downloaded` (`x=539.4`, right `661.0`) sits left of the tab radiogroup (`x=672.0`) with zero console/page errors.",
+      "created_at": "2026-12-13T03:22:15Z",
+      "updated_at": "2026-12-13T03:22:15Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "review_since": "2026-12-13T03:22:15Z",
+  "changelog_entry": "Moved Hide Downloaded to the left of the picker tabs in Pending and Watched so the tab bar never shifts horizontally when Hide Downloaded isn't shown.",
+  "created_at": "2026-12-13T01:35:46Z",
+  "updated_at": "2026-12-13T03:22:15Z",
+  "closed_at": null
+}

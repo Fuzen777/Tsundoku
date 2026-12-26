@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-021",
+  "aliases": [],
+  "title": "Title Bar & Tray: Separate Pause Transfers From Pause Everything and Automation Monitors",
+  "description": "## Goal\n\nHave a way to pause everything at once readily available.\n\n## Behavior\n\nLMB = Alternate\nRMB = Menu to play/pause torrents, regular downloads, clip monitor… suggest more.\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 13000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "7bde47cb-e1a7-45d4-a414-999e5f51fd07",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Landed as Version 0.2.91, commit 62917ae on main (pushed, no tag). Check.cmd passed on the first run (no src-tauri fixes needed).\n\n**Built:** title bar Pause button (before the theme button): click pauses everything or resumes everything; right-click menu with Pause/Resume Everything and each part (Downloads, Torrent Downloads, Seeding, Watching the Clipboard while Watch Clipboard is on). Amber Play while anything is paused, tooltip lists what. Tray gains Pause Everything / Resume Everything. State saved in settings.json (`paused`), kept across restarts. Paused parts hold back rather than stopping items one by one, so items paused by hand stay paused.\n\n**Tried** in a debug test copy (D:\\Dev\\tsundoku\\pauseall-test, phone hotspot, 100K limit):\n1. Button between Settings and theme, tooltip \"Pause Everything / Right-Click to Choose What\", dark and light.\n2. Big Buck Bunny paused at 1.36 MB → Waiting with \"Downloads are paused…\", partial folder kept, amber Play, settings.json saved; a second download waited the same way; click resumed both, first started first, yt-dlp \"Resuming download at byte 1356838\".\n3. Menu with nothing paused, then after Pause Seeding (Resume Seeding / Resume Everything shown); Resume Everything cleared it.\n4. Ubuntu magnet added with torrent downloads paused: waited unread with its message; read ~6 s after resuming.\n5. Local trackerless torrent seeding: Pause Seeding → \"Seeding Paused\" + message, left the engine; Resume Seeding → seeding again.\n6. Downloads + seeding paused, close and restart: amber button, download and seed still held, settings.json unchanged.\n\n**Not tried** (checks added): the tray item by a real click, the clipboard watcher with real copies.\n\nSmall note: after the restart a paused seed's row shows \"Ratio: 0.00\" without \"of 1.00\" and no Time Left (it's out of the engine), while before the restart it showed both.",
+      "created_at": "2026-12-10T17:29:44Z",
+      "updated_at": "2026-12-10T17:29:44Z"
+    },
+    {
+      "id": "c47227f2-8360-4c01-b673-6aa0aae9bf53",
+      "author": "Fuzen",
+      "author_type": "human",
+      "body": "**Sent Back by Check:** Adding Links: Pause Watching the Clipboard (Passed)\n\nWorking, but we need more granularity ; people most likely want to only pause transfers, not clipboard. So we’d need something like : pause everything, pause transfers | pause per transfer type | pause clipboard monitor ; those are different types of features.",
+      "created_at": "2026-12-20T15:26:28Z",
+      "updated_at": "2026-12-20T15:26:28Z"
+    },
+    {
+      "id": "1088fc2d-cc8b-46d8-a1d5-9c8c5bab1566",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20 — Follow-Up on Check Send-Back)\n\n1. **Left-Click (LMB) Toggles Transfers Only**:\n   - Split pauseable parts in `tsundoku/core/src/pause.rs` and `tsundoku/src/pause.ts` into two distinct categories:\n     - **Transfers**: `downloads` (Downloads), `torrents` (Torrent Downloads), and `seeding` (Seeding).\n     - **Automation**: `clipboard` (Watching the Clipboard, when enabled/paused) and `watched` (Scheduled Checks, when enabled/paused).\n   - Clicking the title bar Pause button (LMB) calls a dedicated transfers toggle (`Paused::toggled_transfers` / `toggle_transfers_paused`):\n     - When no transfer is paused → pauses `downloads`, `torrents`, and `seeding`, leaving `clipboard` and `watched` untouched.\n     - When any transfer is paused → resumes `downloads`, `torrents`, and `seeding`, leaving `clipboard` and `watched` untouched.\n   - **Icon & tooltip**:\n     - Glyph reflects what LMB will do: `Play` when any transfer is paused (LMB resumes transfers), `Pause` when all transfers are running (LMB pauses transfers).\n     - Color stays amber (`text-warning`) whenever *anything* is paused (transfers or monitors) so paused background monitors stay visible at a glance.\n     - Tooltip line 1 states `\"Resume Transfers\"` or `\"Pause Transfers\"` accordingly, followed by `\"Paused: …\"` listing every paused part and `\"Right-Click to Choose What\"`.\n2. **Grouped Right-Click Menu With Quiet Section Headings/Dividers**:\n   - Organize `PauseButton`'s `ContextMenu` (using existing `group` / `separatorBefore` support) into three clear blocks:\n     1. **Top Quick Actions**: `Pause Transfers` (when not all transfers are paused), `Resume Transfers` (when any transfer is paused), plus `Pause Everything` / `Resume Everything` (deduplicated whenever no automation monitors are active or paused so identical actions aren't repeated).\n     2. **Transfers** section: individual `Pause`/`Resume` toggles for **Downloads**, **Torrent Downloads**, and **Seeding**.\n     3. **Automation** section (shown only when `Watch Clipboard` or `Scheduled Checks` is enabled or paused): individual `Pause`/`Resume` toggles for **Watching the Clipboard** and **Scheduled Checks**.\n3. **System Tray Menu Mirrors the Split**:\n   - Update `tsundoku/src-tauri/src/background.rs` to show two dynamic pause items in the tray menu:\n     1. **Pause Transfers** / **Resume Transfers** (tracks `paused.any_transfers()`, calls `pause::toggle_transfers`).\n     2. **Pause Everything** / **Resume Everything** (tracks `paused.any()`, calls `pause::toggle`).\n   - Keep both labels updated live via `background::paused_changed`.\n\n**Current state**:\n- `tsundoku/core/src/pause.rs` (`Paused::toggled`), `tsundoku/src/pause.ts` (`pauseChoices`, `pauseButtonLabel`), `tsundoku/src/components/PauseButton.tsx`, and `tsundoku/src-tauri/src/background.rs` currently treat all 5 parts as one flat group: LMB pauses/resumes everything including `Watching the Clipboard` and `Scheduled Checks`, RMB lists all parts flat with no `Pause Transfers` option or section grouping, and the tray has only `Pause Everything`.\n\n**Assumed, not discussed**:\n- All new labels (`Pause Transfers`, `Resume Transfers`, section headings `Transfers` / `Automation`) live in `tsundoku/src/strings.ts` using Title Case; keep persistence in `settings.json` (`Paused`) unchanged (no schema migration required).\n- Update `FEATURES.md`, reword/update the linked Koma tray check (`running-in-the-background-pause-everything-from-the-tray`) when landing, add Rust unit tests for `Paused::toggled_transfers` (preserving monitor states) and Vitest tests for `pause.ts` (grouped menu items, monitor-only amber indicator, deduplication when monitors are off), and pass `Scripts\\Check.cmd`.\n\n**Effort (`s`)**: Small, self-contained update across `core/src/pause.rs`, `src-tauri/src/pause.rs` & `background.rs`, `src/pause.ts`, `PauseButton.tsx`, `strings.ts`, and unit tests.",
+      "created_at": "2026-12-20T20:02:20Z",
+      "updated_at": "2026-12-20T20:02:20Z"
+    },
+    {
+      "id": "c7b605ac-6028-460e-9f3f-10f0f56e4ad2",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.239. Added `Paused::any_transfers` and `Paused::toggled_transfers` in `core/src/pause.rs` (no `settings.json` schema change), exposed `toggle_transfers_paused` command in `src-tauri/src/pause.rs` + `lib.rs`, added `Pause Transfers` / `Resume Transfers` beside `Pause Everything` / `Resume Everything` in the system tray menu (`src-tauri/src/background.rs`), and updated `src/pause.ts`, `PauseButton.tsx`, `strings.ts`, `api.ts`, and `queries.ts` so left-click toggles transfers only, the icon shows `Play` when any transfer is paused and amber (`text-warning`) whenever anything is paused, and the right-click menu groups quick actions (deduplicated when no automation monitor is active/paused) above `Transfers` and `Automation` sections. Updated `FEATURES.md` and `CHANGELOG.md`. Verified: `cargo fmt`, Clippy 0 warnings, `tsundoku_lib` 20/20, `tsundoku_core` 1713/1715 + standalone timing-sensitive pair 2/2 in 0.80s, `npm run check` 85/85 files (775/775 tests incl. `ipcContract.test.ts` and `pause.test.ts`), and live Chromium check across Dark/Light themes at `1280x850` (0 console/page errors, `final_step_39.png`). Moved to Review pending real Windows system tray check.",
+      "created_at": "2026-12-20T20:31:25Z",
+      "updated_at": "2026-12-20T20:31:25Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-20T20:31:25Z",
+  "changelog_entry": "**Separate Pause Transfers From Automation Monitors** - Left-clicking the title bar Pause button now toggles only **Transfers** (**Downloads**, **Torrent Downloads**, **Seeding**), leaving **Watching the Clipboard** and **Scheduled Checks** untouched while staying amber whenever anything is paused. Its right-click menu groups quick actions (**Pause Transfers** / **Resume Transfers**, plus **Pause Everything** / **Resume Everything** when automation monitors are active or paused) above **Transfers** and **Automation** sections, and the system tray now offers both **Pause Transfers** and **Pause Everything**.",
+  "created_at": "2026-12-10T14:11:53Z",
+  "updated_at": "2026-12-20T20:31:25Z",
+  "closed_at": null
+}

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-183",
+  "aliases": [],
+  "title": "Lists: Replace Sticky Slab Headers with Single-Line Surface-Matched Breadcrumb",
+  "description": "## Goal\n\nRevamp them visually so they look like they’re part of the UI, not tacked on.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 52000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-166"
+  ],
+  "comments": [
+    {
+      "id": "8c05e2f8-c9cb-4365-96a7-598540a7ceed",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-25)\n\n1. **Visual direction — Option D (Single-Line Sticky Breadcrumb)**:\n   - **In-flow headings stay plain and borderless**: Group and nested subgroup headings inside the list flow always render with transparent `surface=\"plain\"` styling directly over `--color-surface` (eliminating the bright `bg-bg` slabs, competing bottom borders, and gaps between stacked bars).\n   - **Single compact pinned breadcrumb (`28 px` high)**: Once the user scrolls past a group heading (or both a top-level status group and its nested subgroup), render a single sticky breadcrumb bar at the top of the scroll viewport (directly beneath `TorrentColumnsHeader` in Torrents Compact with zero gap, or at `top: 0` in Torrents Slots/Rings and all other grouped views):\n     - **1-level grouping**: `[Checkbox (Pending only)] [Chevron] [Folder icon if folder] <Group>  <Count> [· <SizeTotal>] [headingExtra (Feeds)]` + right-aligned inline batch icons.\n     - **2-level nested grouping** (e.g. `Status` + `Site` / `Folder` / `Rule`): `[Checkbox (Pending only, acting on the deepest active group)] [Chevron] <Top Group> › [Folder icon if folder] <Subgroup>  <Subgroup Count> [· <Subgroup SizeTotal>]` + right-aligned inline batch icons for the deepest active group.\n     - Right-clicking the breadcrumb opens the deepest active group's `ContextMenu`; clicking a breadcrumb segment scrolls back to that heading (or folds when clicking the chevron/1-level label).\n     - Keep smooth push-off (`translateY`) when the next top-level heading scrolls up into the pinned breadcrumb slot.\n2. **Surface-matched opaque backing (`--color-surface-solid`) & Compact column header**:\n   - Add a `light-dark()` opaque surface token (`--color-surface-solid` in `tsundoku/src/index.css`) matching the composited color of `--color-surface` (`#111111` dark / `#eaeaea` light under Solid backdrop, plus crisp opaque-safe values under `data-backdrop=\"mica\"` and `data-backdrop=\"translucent\"` so scrolled cards never bleed through without bright contrast jumps).\n   - Update `TorrentColumnsHeader` (`tsundoku/src/components/TorrentRowParts.tsx`) to use `bg-surface-solid` + a single hairline `border-b border-line` (instead of `bg-bg`), fusing cleanly above the 28 px pinned breadcrumb with no gap between them.\n   - Style the pinned breadcrumb bar with `bg-surface-solid border-b border-line` and a subtle downward shadow only while pinned.\n3. **Scope — All three Torrents layouts + all other grouped views**:\n   - **Torrents (`TorrentsView.tsx`)**: Sticky breadcrumb active in **Compact** (right below sticky `TorrentColumnsHeader`), **Slots** (`top: 0`), and **Rings** (`top: 0`), across both `GroupedList` and `VirtualGroupedListBody`.\n   - **Downloads (`QueueView.tsx`)**, **Pending (`PendingView.tsx`)**, and **Feeds (`WatchedView.tsx`)**: Enable the same shared sticky breadcrumb in `GroupedList` and `VirtualGroupedListBody` whenever `grouped` is true, preserving Pending's group checkbox (and handling Pending's `Needs Attention` / `Other Links` sections cleanly so only the scrolled section pins) and Feeds' `headingExtra` badges.\n   - **History (`HistoryView.tsx`)**: Render the same shared single-line sticky breadcrumb bar above its virtualized `useVirtualRows` grouped list (1-level grouping: Site, Folder, Uploader, Month).\n4. **Sidebar chapters & scroll offsets**:\n   - Update `virtualGroups.ts` (`activeStickyHeadings` / `chapterPlaceOf` / `STICKY_BREADCRUMB_HEIGHT = 28`) and `ArrangedList.tsx` (`scrollMarginTop`) so sidebar chapter jumps align headings cleanly below `stickyTop` without clipping behind the breadcrumb or column header.\n\n**Current state**: Only `TorrentsView.tsx` currently enables `stickyHeaders`, painting `TorrentColumnsHeader` (`TorrentRowParts.tsx`) and sticky/bar `GroupHeading` (`ArrangedList.tsx`, `VirtualGroupedList.tsx`) with `bg-bg border-b border-line` (`#202020` over `#111111` in dark mode) across separate vertical gaps (~92 px stacked). `QueueView.tsx`, `PendingView.tsx`, `WatchedView.tsx`, and `HistoryView.tsx` all render plain non-sticky `GroupHeading`s. `TSUN-166` also modifies `TORRENT_COLUMNS` / `TorrentColumnsHeader` and is linked as `related`.\n\n**Assumed, not discussed**: Extract a shared sticky breadcrumb component (reused by `GroupedList`, `VirtualGroupedListBody`, and `HistoryView`) so styling, keyboard/context-menu behavior, and push-off logic stay single-source; keep all UI text in `tsundoku/src/strings.ts`, use `light-dark()` tokens only, update `DESIGN.md` (Layout 11–14) and `FEATURES.md`, update `virtualGroups.test.ts` / Vitest coverage, and verify with `Scripts\\Check.cmd`.\n\n**Effort (`m`)**: Frontend-only refactor introducing `--color-surface-solid`, updating `TorrentColumnsHeader`, replacing stacked sticky bars with one shared single-line sticky breadcrumb across `GroupedList`, `VirtualGroupedListBody`, and `HistoryView`, plus chapter-offset and Vitest updates.",
+      "created_at": "2026-12-25T00:44:08Z",
+      "updated_at": "2026-12-25T00:44:08Z"
+    },
+    {
+      "id": "dd485e0e-0a5f-42a6-aad7-37521fbce533",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**:\n  - Added `--color-surface-solid` (`light-dark(#eaeaea, #111111)` with Mica and Translucent backdrop overrides) in `tsundoku/src/index.css`.\n  - Updated `TorrentColumnsHeader` (`tsundoku/src/components/TorrentRowParts.tsx`) to use `bg-surface-solid` with `h-8` outer / `h-full` inner border-box alignment so the 28 px sticky breadcrumb fuses cleanly beneath it with zero gap.\n  - Added `STICKY_BREADCRUMB_HEIGHT = 28`, updated `activeStickyHeadings` and `chapterPlaceOf`, and added `resolveDomStickyBreadcrumb` and `activeLinearStickyHeading` in `tsundoku/src/virtualGroups.ts`.\n  - Created shared `StickyGroupBreadcrumb` (`tsundoku/src/components/StickyGroupBreadcrumb.tsx`) supporting 1-level (`Group N`) and 2-level (`Top › Subgroup N`) breadcrumbs, chevron fold, segment jump, right-click `ContextMenu`, Pending checkboxes, Feeds `headingExtra`, right-aligned inline batch icons, and smooth push-off (`translateY`) inside a zero-height sticky overlay.\n  - Simplified `GroupHeading` in `ArrangedList.tsx` to always render plain/borderless in-flow headings; wired `StickyGroupBreadcrumb` across `GroupedList`, `VirtualGroupedListBody`, `TorrentsView` (Compact, Slots, Rings), `QueueView`, `PendingView`, `WatchedView`, and `HistoryView`.\n  - Extended `virtualGroups.test.ts` and updated `DESIGN.md` and `FEATURES.md`.\n- **Verification**: All Rust checks/tests (`22 + 1755 + 20 + 8`) passed via `Scripts\\Check.cmd` (`RUST_TEST_THREADS=4`). Fixed `react-refresh/only-export-components` by keeping `isInlineAction` internal to `ArrangedList.tsx`, fixed the push-off assertion in `virtualGroups.test.ts`, and confirmed `tsc -b`, `eslint . --max-warnings 0`, and all 89/89 Vitest files (802 tests) pass. Created manual UI check `Look and Feel: Surface-Matched Single-Line Sticky Breadcrumb Headers` with a `partial` run and moved to `review`.\n- **Decided autonomously**: Preserved the active nested segment text during the short `pushY` transition at the bottom of a container rather than clearing it mid-slide.",
+      "created_at": "2026-12-25T02:59:29Z",
+      "updated_at": "2026-12-25T02:59:29Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "created_version": "0.3.16",
+  "review_since": "2026-12-25T02:59:29Z",
+  "changelog_entry": "**Single-Line Sticky Group Breadcrumbs** - Replaced stacked sticky header slabs with a single 28 px surface-matched breadcrumb bar across Torrents, Downloads, Pending, Feeds, and History, keeping in-flow group headings plain and borderless.",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-183/Screenshot 2026-12-24 234918.png"
+    }
+  ],
+  "created_at": "2026-12-24T22:49:37Z",
+  "updated_at": "2026-12-25T02:59:29Z",
+  "closed_at": null
+}

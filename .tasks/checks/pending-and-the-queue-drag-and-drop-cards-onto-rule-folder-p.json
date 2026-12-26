@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-drag-and-drop-cards-onto-rule-folder-p",
+  "title": "Pending and the Queue: Drag and Drop Cards onto Rule, Folder, Package, and Sidebar Headers",
+  "sections": {
+    "main": [
+      {
+        "header": "Rule & Sidebar Drops",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.201 or newer, open Pending with several eligible links, toggle Group By to Rule (with Status off or on), and start dragging a card body.",
+            "expected": "Dashed accent outlines highlight droppable Rule, Download Folder, and Package headers."
+          },
+          {
+            "id": "m-2",
+            "text": "Drag a single card onto another Rule heading and release.",
+            "expected": "A floating pill tracks the cursor showing \"Assign Rule: <Name>\", the target heading highlights in accent, and releasing assigns the rule cleanly while clearing any custom folder or package overrides."
+          },
+          {
+            "id": "m-3",
+            "text": "Tick multiple eligible cards and drag one onto a matching Rule, Folder, or Package chapter in the left sidebar.",
+            "expected": "The floating pill displays the \"N links\" badge, the sidebar chapter highlights, and dropping reassigns all eligible selected links together."
+          }
+        ]
+      },
+      {
+        "header": "Folder & Package Drops",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Switch Group By to Folder and drag a card onto another Folder heading or onto a Package header card across List, Masonry, and Gallery views.",
+            "expected": "Drops update the folder or package cleanly without opening the Gallery details dock."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Edge Cases & Coexistence",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "When catch-all is off and a Download Folder group exists, drag a card onto the Download Folder group heading.",
+            "expected": "Explicit rule, folder, and package overrides are cleared."
+          },
+          {
+            "id": "s-2",
+            "text": "Drag a card near the list or sidebar bounds, then press Escape mid-drag.",
+            "expected": "Edge auto-scroll works near list and sidebar bounds, and pressing Escape cancels cleanly without modifying items."
+          },
+          {
+            "id": "s-3",
+            "text": "Drag from empty background padding in Pending.",
+            "expected": "A marquee selection box is still drawn as normal."
+          },
+          {
+            "id": "s-4",
+            "text": "Drag an external file from Explorer or a link from a browser into Tsundoku.",
+            "expected": "Tsundoku's normal external drop handler still triggers cleanly."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-101"
+  ],
+  "runs": [
+    {
+      "id": "57b0622c-2fec-4569-ad83-660e311ffcdf",
+      "result": "partial",
+      "evidence": "Verified full Scripts\\Check.cmd (cargo fmt, clippy -D warnings, 1575 core + 19 app + 28 libtorrent tests, tsc, eslint --max-warnings 0, 664 Vitest tests across 68 files including 9 new pendingDrag tests) with exit code 0, plus live Chromium verification on http://localhost:1420/ covering single-card drop onto Rule header, multi-select batch drop (\"2 links\" pill) onto Sidebar chapter, Folder group drop, Package header drop, Gallery tile drag without opening DetailsDock, and background-padding marquee coexistence (0 console errors). Real Tauri WebView2 external link/file drop coexistence awaits manual verification in the desktop app.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T02:33:55Z"
+    }
+  ],
+  "created_at": "2026-12-19T02:33:30Z",
+  "updated_at": "2026-12-26T01:12:05Z"
+}

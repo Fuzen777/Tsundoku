@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "id": "history-dual-size-totals-and-storage-insights",
+  "title": "History: Dual Size Totals and Storage Insights",
+  "sections": {
+    "main": [
+      {
+        "header": "Summary Totals",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.194 or later, open History with at least one present download and one missing or deleted download, then hover over the size summary readout.",
+            "expected": "The summary line shows both totals as \"X on disk · Y total\", and hovering reveals the present vs missing breakdown."
+          }
+        ]
+      },
+      {
+        "header": "Storage Insights Modal",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "Click the size summary readout or the Insights button beside \"Select All\".",
+            "expected": "Storage Insights opens scoped to the current History filters without toggling \"Select All\"."
+          },
+          {
+            "id": "m-3",
+            "text": "Switch between the \"By Site\" and \"By Folder\" tabs.",
+            "expected": "Entries appear sorted descending with item counts, On Disk vs Total Downloaded sizes, and two-tone relative bars."
+          },
+          {
+            "id": "m-4",
+            "text": "Click a site row or folder row.",
+            "expected": "The modal closes and filters History by that canonical site or destination folder, showing a removable active folder chip that clears cleanly."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "All Files Present",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Apply a History query or filter with zero missing files.",
+            "expected": "The summary line shows only \"X on disk\" without the total suffix."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-093"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T23:14:48Z",
+  "updated_at": "2026-12-26T01:12:03Z"
+}

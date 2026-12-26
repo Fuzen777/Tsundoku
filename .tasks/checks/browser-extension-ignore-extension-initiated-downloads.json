@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "browser-extension-ignore-extension-initiated-downloads",
+  "title": "Browser Extension: Ignore Extension-Initiated Downloads",
+  "steps": "0.2.214.\n1. Install the updated Tsundoku Extension (`0.5.9`) from Settings → Browser & Capture → Browser Extension in Zen or Firefox.\n2. With Take Browser Downloads turned On, trigger a download from another browser extension (for example a Pixiv or manga downloader extension that sets a custom filename).\n3. Check the browser's Downloads list and Tsundoku's Seen in the Browser → the extension-initiated download completes normally in the browser with its suggested filename intact, and Tsundoku never cancels it, adopts it, shows a failure toast, or records a failed take.",
+  "expected": "Downloads initiated by other browser extensions (downloadItem.byExtensionId) are ignored completely by Tsundoku's browser extension: never cancelled, never adopted, suggested filenames preserved, and no failure toast or failed take recorded.",
+  "tasks": [
+    "TSUN-128"
+  ],
+  "runs": [
+    {
+      "id": "d01cacd3-b349-455c-bd07-b7be74b9d7c8",
+      "result": "partial",
+      "evidence": "Verified via Vitest (extensionTwoPhase.test.ts 9/9 including byExtensionId truthy/falsy matrix and classifyBrowserDownload bypass leaving in_progress downloads untouched; full tsc/eslint/75 suites 704 tests passed). Rust browser::extension packaging check running against manifest 0.5.9. Real Zen/Firefox test with another downloader extension remains for manual verification.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T17:43:23Z"
+    },
+    {
+      "id": "61b6f93b-0dfe-45ca-82ea-5e2a3f00a2f9",
+      "result": "partial",
+      "evidence": "Tested with Powerful Pixiv Downloader, the download wasn’t seen by Tsundoku so couldn’t test. We’ll assume it works for now.",
+      "author": "Fuzen",
+      "author_type": "human",
+      "ran_at": "2026-12-25T06:51:46Z"
+    },
+    {
+      "id": "feb329a5-fc2b-4431-9451-faab3a5225eb",
+      "result": "passed",
+      "evidence": "Validated when marking the task Done.",
+      "author": "Fuzen",
+      "author_type": "human",
+      "ran_at": "2026-12-25T06:52:25Z"
+    }
+  ],
+  "created_at": "2026-12-19T17:43:23Z",
+  "updated_at": "2026-12-25T06:52:25Z"
+}

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-064",
+  "aliases": [],
+  "title": "Checksum Verification (SHA-256 / MD5) & Dynamic Mirror Fallback",
+  "description": "Verify downloaded direct files against user-supplied or sidecar SHA-256/MD5 checksums and automatically fail over across mirror URLs when a mirror stalls or fails, inspired by Prism.",
+  "type": "feature",
+  "status": "parked",
+  "priority": 4,
+  "labels": [
+    "later"
+  ],
+  "order": 47000.0,
+  "parent": "TSUN-006",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "9be22400-570f-4f71-a38a-e05efaa5213d",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "**Deferred**\n\n- **Why Deferred:** Deferred to Later during 2026-12-13 TSUN-006 Prism audit.\n- **Trigger:** Revisit when direct HTTP reliability or integrity checks on large archives/ISOs become a pain point.",
+      "created_at": "2026-12-13T15:39:21Z",
+      "updated_at": "2026-12-13T15:39:21Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "created_at": "2026-12-13T15:39:08Z",
+  "updated_at": "2026-12-13T15:39:21Z",
+  "closed_at": null
+}

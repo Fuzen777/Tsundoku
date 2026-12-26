@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-pending-tab",
+  "title": "Adding Links: Pending Tab",
+  "steps": "Was TESTING.md item 5 · 0.1.14.\n\n1. Copy three or more links at once (one per line) and click Paste Link → they go to Pending instead of the preview card. Each row fills in one at a time (thumbnail, title, site); one downloaded before is marked, with Download Again. The sidebar count matches.\n2. Quit and start again → the links are still there.\n3. Pick a preset in Videos Start As, then Start All → every link not downloaded before goes to the queue with it; a row's own preset picker wins. Ticking links gives Start Selected and Remove Selected.\n4. With Downloads at Once at 2, start two Instagram posts → the second waits until the first is done, while a YouTube video goes ahead.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:34Z",
+  "updated_at": "2026-12-10T04:56:34Z"
+}

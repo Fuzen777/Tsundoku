@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-clipboard-shortcut",
+  "title": "Adding Links: Clipboard Shortcut",
+  "steps": "Was TESTING.md item 7 · 0.1.17.\n\n1. Settings → Adding Links → Clipboard Shortcut: pick Ctrl+Alt+D. Copy two links in Notepad and press it with Tsundoku in the background → both are in Pending, even with Watch Clipboard off.\n2. If another app already uses one of the four choices, picking it is refused with a message, and the shortcut picked before stays.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:34Z",
+  "updated_at": "2026-12-10T04:56:34Z"
+}

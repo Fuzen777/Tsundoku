@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-110",
+  "aliases": [],
+  "title": "Improve Test Link in Rules",
+  "description": "## Current\n\n## Proposed\n\n- Paste and Test\n- Show where it’s saved and AS what.\n- Suggest more.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 37000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "db2c4b35-b48e-4c7d-a83e-b65d3c49b330",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Built all 7 in 0.2.176 (commit 8619665): core `rules::trial` (values per field, matching rules, file name incl. a yt-dlp output-template filler for videos), `rule_trial` command, RuleTester UI. Tested: Check.cmd all green; browser preview with stand-ins; debug test copy with a copy of Fuzen's data (YouTube link: Saves As from the preset, Read As values, Matching Rules with an applied rule, Recent Tests, Add Rule from Link opens a prefilled editor scrolled into view, link extracted from pasted text). Left for Fuzen: the Paste and Test button with the real clipboard (check added).",
+      "created_at": "2026-12-17T01:04:43Z",
+      "updated_at": "2026-12-17T01:04:43Z"
+    }
+  ],
+  "template": "improvement",
+  "review_since": "2026-12-17T01:04:43Z",
+  "changelog_entry": "Test a Link: Paste and Test, Saves As (the file name), Read As (what conditions compare), Matching Rules, Add Rule from Link…, Download… and Recent Tests.",
+  "created_at": "2026-12-17T00:37:10Z",
+  "updated_at": "2026-12-17T01:04:43Z",
+  "closed_at": null
+}

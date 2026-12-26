@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-086",
+  "aliases": [],
+  "title": "History: First-Class Origin Tabs, Collapsible Filter Bar, and Reworked Date/File Filters",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 16000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "dbdb8052-5f7a-4537-851f-fac2890d782b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-15)\n\n1. **First-Class Origin Tabs**: Promote download origin to a top-level `SegmentedControl` in the History view header/toolbar with 4 tabs: **`All`** | **`Tsundoku`** | **`Browser`** | **`Torrents`**.\n   - **`Browser`**: Covers downloads taken from the browser (browser hand-over), adopted browser downloads, and browser-captured video streams (`from_browser: true`).\n   - **`Tsundoku`**: Covers regular Tsundoku downloads (including yt-dlp / gallery-dl / pasted links and links sent via \"Send to Tsundoku\" / userscript Send buttons).\n   - **`Torrents`**: Covers finished torrent downloads (`kind = 'torrent'`).\n2. **SQLite Origin Persistence & Backfill**: Add an `origin` column (`'tsundoku' | 'browser' | 'torrent'`, default `'tsundoku'`) to the `downloads` table in `tsundoku/core/src/database.rs` and expose `HistoryOrigin` (`tsundoku` | `browser` | `torrent`) on `HistoryQuery` (regenerating `tsundoku/src/bindings/HistoryQuery.ts` and `HistoryOrigin.ts`).\n   - Migration backfills `origin = 'torrent'` for all existing `kind = 'torrent'` rows and best-effort `origin = 'browser'` for rows matching any `queue_items` entry with `json_extract(direct, '$.fromBrowser') = 1`; older historical rows default safely to `'tsundoku'`.\n   - Record `origin = Browser` in `downloads/mod.rs` whenever `item.direct.from_browser` or `item.video.direct.from_browser` is true, and `origin = Torrent` in `torrents/finishing.rs`.\n3. **Collapsible Filter Bar & 1-Click Clear Filters**: Collapse the secondary filter controls (`Site`, `Preset`, `Kind`, `Followed Source`, `Time Period`, `File State`) behind a compact **`Filters`** toggle/drawer (showing an active-filter count badge when any secondary filter is set), render active filters as removable chips inline, and provide a 1-click **`Clear Filters`** button whenever any filter or search is active. Keep `Kind` (`Videos`, `Audio`, `Posts`, `Shared Files`, `Torrents`) inside the Filters panel for finer filtering.\n4. **Reworked File State & Time Period Controls**:\n   - **File State**: Replace the 3-option dropdown with a crisp 3-choice `SegmentedControl` (**`All`** | **`On Disk`** | **`Missing`**).\n   - **Time Period**: Replace the dropdown + loose toolbar `<input type=\"date\">` inputs with a compact calendar-style **Date Range** popover combining quick presets (`Any Time`, `Today`, `Last 7 Days`, `Last 30 Days`, `This Year`) and inline From/To calendar date pickers.\n\n**Current state**: `tsundoku/src/views/HistoryView.tsx` (lines 506–626) currently renders 6 separate `<SelectInput>` dropdowns in a permanent second row with no Clear Filters button, and `FileState` + `DateRange` are plain selects (`historyDates.ts`). `tsundoku/core/src/history.rs` (`HistoryQuery`, lines 204–229) has `kind: Option<DownloadKind>` but no `origin` field; `downloads` table does not yet record `from_browser` (`downloads/mod.rs` lines 1439, 3088, 3385).\n\n**Assumed, not discussed**: Switching origin tabs resets pagination to the top and clears ticked selection (matching existing `queryKey` behavior). All UI text goes in `tsundoku/src/strings.ts` with Title Case labels.\n\n**Effort (`l`)**: Spans SQLite migration + backfill, Rust core `HistoryOrigin` + `HistoryQuery` + `downloads`/`torrents` recording, ts-rs binding regeneration, collapsible filter bar + active chips + Clear Filters + Date Range popover + 3-way File State `SegmentedControl`, and Rust + Vitest tests.",
+      "created_at": "2026-12-15T00:57:05Z",
+      "updated_at": "2026-12-15T00:57:05Z"
+    },
+    {
+      "id": "da2995e8-138b-4b46-a917-90fad0ad27c7",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-086 for v0.2.199:\n- Added SQLite migration 53 (`downloads.origin` with backfill from `kind`, `rule_details.fromBrowser`, and `queue_items`), live origin recording in queue & torrent finishers, `HistoryOrigin` TypeScript bindings, and `HistoryQuery.origin` SQLite filtering + CSV `Origin` export.\n- Reworked History header and filters: first-class **Origin** segmented control (`All` | `Tsundoku` | `Browser` | `Torrents`) beside Search, collapsible **Filters** drawer with active badge count, 3-way **File State** segmented control (`All` | `On Disk` | `Missing`), portaled calendar-style **Date Range** popover (`Any Time`, `Today`, `Last 7 Days`, `Last 30 Days`, `This Year`, plus `From`/`To` inputs and 6x7 interactive calendar), removable inline filter chips, and 1-click **Clear Filters**.\n- Verified with `Scripts\\Check.cmd` (19 `tsundoku_lib`, 1567 `tsundoku_core`, 20+8 `tsundoku-libtorrent`, `tsc -b`, `eslint --max-warnings 0`, 66/650 Vitest) and live Vite browser preview (`final_step_18.png`). Added manual Koma check for real SQLite upgrade & live download verification.",
+      "created_at": "2026-12-19T01:09:33Z",
+      "updated_at": "2026-12-19T01:09:33Z"
+    }
+  ],
+  "effort": "l",
+  "template": "improvement",
+  "review_since": "2026-12-19T01:09:33Z",
+  "changelog_entry": "History Origin Tabs, Collapsible Filter Bar, and Reworked Date/File Filters (TSUN-086)",
+  "created_at": "2026-12-15T00:39:04Z",
+  "updated_at": "2026-12-19T01:09:33Z",
+  "closed_at": null
+}

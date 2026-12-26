@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-010",
+  "aliases": [],
+  "title": "Watched: Disable Individual Sources & Whole Sites",
+  "description": "- For instance for a while, I may not want to pick through my Pixiv Followed, so I could disable it - it won’t be checked by Check All. (Individual check still works.) ",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 7000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "ffe54e1b-bee0-491e-b5cd-1408bb4225a6",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Placement & visual style**: Move disabled sources out of their site groups into a collapsible **`Disabled`** group at the bottom of `WatchedView`, dimmed with a `Disabled` pill (keeping active site groups clean). Toggle via `Disable` / `Enable` in the source card's ⋯ `Menu` and right-click `ContextMenu`.\n2. **Checking behavior**: Both `Check All` and `Check All Under <Site>` (plus future scheduled checks) skip disabled sources; individual `Check Now` on a disabled card still works. Filter disabled sources in both UI batch buttons and `WatchedSources::check_many` (`core/src/watched/mod.rs`).\n3. **Existing `newItems` & badge counts**: While a source is disabled, hide its unpicked `newItems` from `All New Items` and exclude them from the Watched tab badge count (and group counts). Those items stay intact and pickable on the source's own card, and reappear in `All New Items` / badge count if re-enabled.\n4. **Errors & non-check behavior**: A disabled source with an old `lastError` stays in `Disabled` rather than `Needs Attention`. Per-source `Unpack Archives` override (`WatchedChoices`) and Pending picker skip-sync remain active while disabled.\n\n**Current state**: `watched_sources` has no `disabled` column; `check_many(&ids)` checks every ID passed; `arrangeSources` groups `lastError !== null` under `Needs Attention` and the rest by site/Other Sources.\n\n**Effort (`m`)**: DB migration (`disabled` boolean on `watched_sources`), core toggle command + `check_many` filtering, regenerated TS bindings, `arrangeSources` + `All New Items` + badge filtering, and UI menu/pill updates with tests.",
+      "created_at": "2026-12-11T14:19:16Z",
+      "updated_at": "2026-12-11T14:19:16Z"
+    },
+    {
+      "id": "1c1a8723-24e4-43d7-8ca2-602578821709",
+      "author": "Fuzen",
+      "author_type": "human",
+      "body": "We should also have a per-source bulk toggle. (Independent from global) so if Pixiv is turned off and artist A is turned off for instance, turning Pixiv back on would leave artist A off.",
+      "created_at": "2026-12-13T02:07:02Z",
+      "updated_at": "2026-12-13T02:07:02Z"
+    },
+    {
+      "id": "17f38b0b-935f-4bd9-b79b-8760b6aa9369",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Paused and moved back to Design (`agent-ready` removed) due to unresolved UX questions introduced by the 2026-12-13 per-site bulk toggle requirement against the 2026-12-11 `Disabled` bottom-group spec:\n\n1. **Per-site toggle placement**: When **Group By** is set to **Site**, a disable/enable control fits naturally on each site group header — where should the user toggle an entire site when **Group By** is set to **None** (e.g., a toolbar menu, a site filter chip, or Settings → Watched)?\n2. **Card placement when a site is disabled**: Should sources belonging to a disabled site move into the bottom **Disabled** group alongside individually disabled sources (with what pill/status so the user can tell whether the site is off, the source itself is off, or both), OR should disabled sites remain in a dimmed/collapsed site group so the site-level Enable toggle remains right where it was clicked?\n3. **`All New Items`, badge counts, and `Other Sources`**: When a whole site is disabled, should its sources' existing `newItems` hide from **All New Items** and the Watched tab badge identically to individually disabled sources, and should `Other Sources` have a bulk site toggle too or only named sites?\n\nOnce those design points are confirmed, implementation can proceed cleanly (including hooking into `WatchedSources::is_source_eligible_for_schedule` added in v0.2.130).",
+      "created_at": "2026-12-13T07:05:30Z",
+      "updated_at": "2026-12-13T07:05:30Z"
+    },
+    {
+      "id": "aa8f6f1d-7f6b-4f78-b55d-5f325dd11dc9",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions Update (2026-12-13)\n\nResolving all three UX questions from the independent per-site bulk toggle requirement (2026-12-11 per-source decisions remain in force):\n\n1. **Independent per-site state**: Store disabled sites independently (e.g., `disabled_sites` in `WatchedSettings` or SQLite) separate from `watched_sources.disabled`, so toggling a site (e.g., Pixiv) off and back on leaves individually disabled sources (e.g., Artist A) still disabled.\n2. **Toggle placement**: Add an inline toggle + RMB action on each site group header when `Group By = Site`, **plus** a compact **`Sites`** checklist menu in the Watched toolbar (with a badge when any site is off) so toggling whole sites works cleanly when `Group By = None` as well.\n3. **Card placement & status pills**:\n   - When `Group By = Site`: move a disabled site's group to the bottom of `WatchedView`, dimmed and auto-collapsed (right beside the individually-disabled `Disabled` group), keeping its `Enable` button directly on the site heading.\n   - When `Group By = None`: place both individually disabled sources and sources from disabled sites in the bottom collapsible `Disabled` group with distinct pills (`Disabled`, `Site Disabled`, or `Disabled · Site Off` when both apply).\n4. **`All New Items`, badge counts, and checks**: Identical to per-source disable — hide existing `newItems` of disabled-site sources from `All New Items` and the Watched tab badge (still pickable on their own cards), skip `Check All`, `Check All Under <Site>`, and scheduled checks (hook into `WatchedSources::is_source_eligible_for_schedule` added in `v0.2.130`), while keeping individual `Check Now` working.\n\n**Note on `Other Sources`**: Every watched source has a `siteName` (`watchedSources.ts:60`); `Other Sources` only appears as a visual bucket under `Group By = None` when some sources are in `Needs Attention`, so per-site toggles apply cleanly to every actual site present in Watched.\n\n**Effort (`m`)**: DB migration (`watched_sources.disabled` + independent disabled-sites store), core toggle commands + `check_many`/`is_source_eligible_for_schedule` filtering, regenerated TS bindings, `watchedSources.ts` grouping/pills, toolbar `Sites` menu, and unit/UI tests.",
+      "created_at": "2026-12-13T15:39:08Z",
+      "updated_at": "2026-12-13T15:39:08Z"
+    },
+    {
+      "id": "a50ec24d-96af-41ed-8780-75d51ba521bd",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Shipped in commit `96915d3` and tag `v0.2.142`.\n\n- Core & DB (`database.rs`, `settings.rs`, `watched/store.rs`, `watched/mod.rs`, `watched/tests.rs`): added SQLite migration 45 (`watched_sources.disabled`) and `WatchedSettings.disabled_sites` (normalized, persisted in `settings.json`). Effectively disabled sources are skipped by scheduled checks, `check_many`, `new_count`, `download_new`, `skip_new`, `download_locked`, and `skip_locked_all`, while manual single-source `check`, per-source item picking, and `unpack` rules keep working.\n- UI (`WatchedView.tsx`, `watchedSources.ts`, `App.tsx`, `queueEvents.ts`, `WatchedSection.tsx`): added `Disable`/`Enable` in card `⋯` and right-click menus, `Disable <Site>`/`Enable <Site>` on site headings, toolbar **Sites** checklist popover with off-count badge, bottom `Disabled` & auto-collapsed `disabled-site:*` groups, dimmed cards with `Disabled` / `Site Disabled` / `Disabled · Site Off` badges, and Watched tab badge / auto-switch filtering.\n- Verification: `cmd /c Scripts\\Check.cmd` passed (exit 0: `cargo fmt`, clippy, `tsundoku-lib`, 1423 `tsundoku-core` tests, `tsundoku-libtorrent`, `tsc`, `eslint --max-warnings 0`, Vitest 54 files / 547 tests) plus Playwright UI verification (`verify_tsun010.py` passed with zero console/page errors). Created manual Koma check with partial agent run.",
+      "created_at": "2026-12-13T17:32:46Z",
+      "updated_at": "2026-12-13T17:32:46Z"
+    }
+  ],
+  "effort": "m",
+  "review_since": "2026-12-13T17:32:46Z",
+  "changelog_entry": "Added independent per-source and whole-site disable toggles in Watched (excluded from batch/scheduled checks and All New Items while keeping manual Check Now active).",
+  "created_at": "2026-11-30T03:35:11Z",
+  "updated_at": "2026-12-13T17:32:46Z",
+  "closed_at": null
+}

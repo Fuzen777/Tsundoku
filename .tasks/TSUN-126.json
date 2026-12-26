@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-126",
+  "aliases": [],
+  "title": "UI: Middle-Click Any Filter Control to Clear or Reset It",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 39000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "de426634-5181-4d6e-8ca5-64e55c0d0317",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **App-Wide Scope Across All Filter Controls**:\n   - **History (`tsundoku/src/views/HistoryView.tsx`)**:\n     - Active filter chips (`site`, `preset`, `kind`, `source`, `dates`, `files`, `folder`, lines 849–869): MMB anywhere on the chip removes that filter (`removeChip(chip.id)`).\n     - Individual filter controls inside the panel: Site / Preset / Kind / Source `<SelectInput>` (reset to `null` / All), Date Range trigger button (reset to `\"any\"`), File State `<SegmentedControl>` (reset to `null` / Any), and Origin `<SegmentedControl>` (reset to `null` / All).\n     - `Filters [N]` toggle button (lines 726–743): MMB clears active secondary filters without toggling the panel open/closed.\n     - History search `<TextInput>`: MMB clears the query when non-empty.\n   - **Torrents (`tsundoku/src/views/TorrentsView.tsx` & `Sidebar` filter chapters)**: MMB on an active non-`All` filter chapter resets the filter to `\"all\"`; MMB on the Torrents search input clears the search query.\n   - **Pickers, Feeds & Settings (`ListingPicker.tsx`, `WatchedView.tsx`, `SharedFilesList.tsx`, `SupportedSitesSection.tsx`)**: MMB on active `useTypeFilter` controls resets to `\"all\"`; MMB on file/site filter search inputs clears the text when non-empty.\n2. **Shared Helper & Windows Autoscroll Guard**:\n   - Extract a small reusable helper (e.g. `tsundoku/src/middleClickClear.ts`) providing `onMouseDown` (calling `event.preventDefault()` on `event.button === 1` so Windows WebView2 never activates the 4-way autoscroll wheel) and `onAuxClick` (on `event.button === 1`, calling `event.preventDefault()`, `event.stopPropagation()`, and `onClear()`).\n   - Keep existing middle-click-to-preview on download/history/torrent rows and tiles untouched.\n\n**Current state**: History active filter chips (`HistoryView.tsx:859`) only clear via clicking the `X` button; filter selects/toggles/date trigger/search boxes and Torrents/Picker filters have no middle-click clear handler (`onAuxClick` is currently used only for item file previews).\n\n**Assumed, not discussed**:\n- MMB on an already-default/empty filter control is a harmless no-op (still preventing autoscroll on interactive filter chips/buttons, while preserving native middle-click behavior only where not a filter).\n- On `<input type=\"search\">` / `<TextInput>` filter boxes, only prevent default / clear when the input is non-empty (or always clear safely without triggering autoscroll).\n- Add Vitest tests for the shared middle-click helper and regression tests covering History chips, filter dropdowns, `Filters [N]` button, Torrents filter chapter, and search box clearing via `auxclick` (`button: 1`).\n\n**Effort (`s`)**: Small shared `middleClickClear` helper wired across History, Torrents, Picker/Feeds, and search filter controls plus Vitest coverage.",
+      "created_at": "2026-12-19T11:58:53Z",
+      "updated_at": "2026-12-19T11:58:53Z"
+    },
+    {
+      "id": "72ffe843-45d7-4a79-9658-386233fd649a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.212. Added shared middleClickClearProps helper (tsundoku/src/middleClickClear.ts) suppressing autoscroll on mousedown/auxclick and wired across History (active chips, Site/Preset/Kind/Source selects, Date Range button, File State & Origin controls, Filters [N] clearing secondary filters without closing the panel, and search input), Torrents (active sidebar filter chapter resetting to All, and search), ItemTypeFilter & Hide Already Downloaded (ListingPicker & Feeds), SharedFilesList filter, Rules filter tabs & search, Settings search combobox, and SupportedSitesSection search. Verified with tsc/eslint/Vitest (74/74 suites, 699 tests including middleClickClear.test.ts) and live Chromium middle-click checks on every view (including direct <select> middle-click resetting without opening a native dropdown; 0 console/page errors). Note: Rust sources were untouched apart from Cargo.toml version bump.",
+      "created_at": "2026-12-19T17:07:55Z",
+      "updated_at": "2026-12-19T17:07:55Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-19T17:07:55Z",
+  "changelog_entry": "Allow middle-clicking filter controls across History, Torrents, Pickers, Feeds, Rules, and Settings to clear or reset them without triggering Windows autoscroll.",
+  "created_at": "2026-12-19T11:46:28Z",
+  "updated_at": "2026-12-19T17:07:55Z",
+  "closed_at": null
+}

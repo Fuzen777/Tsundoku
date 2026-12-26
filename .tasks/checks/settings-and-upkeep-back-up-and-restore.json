@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-back-up-and-restore",
+  "title": "Settings and Upkeep: Back Up and Restore",
+  "steps": "Was TESTING.md item 38 · 0.1.37.\n\n1. Settings → About → Back Up… saves `Tsundoku Backup 2026-11-07.zip` where you choose.\n2. Rename a preset, then Restore… that zip → it asks first, restarts, and the preset has its old name. The data folder's `backups` folder holds a \"(Before Restore)\" zip; the tools and Start with Windows are as they were.\n\nDo this in the portable copy, so your real data isn't involved.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:56Z",
+  "updated_at": "2026-12-10T04:56:56Z"
+}

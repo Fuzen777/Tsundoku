@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-extension-floating-video-download-button",
+  "title": "Adding Links: Extension Floating Video Download Button",
+  "sections": {
+    "main": [
+      {
+        "header": "Floating Button Playback & Drag",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.220 or newer, install Tsundoku Extension 0.5.10 in Zen or Firefox, open https://www.youtube.com/watch?v=dQw4w9WgXcQ (or an X post with video), hover the video, and click the floating pill.",
+            "expected": "Hovering shows the draggable Tsundoku pill; clicking sends the canonical video link to Tsundoku and shows \"Sent\" (or \"Already Here\" on repeat) before fading after 3 seconds idle."
+          },
+          {
+            "id": "m-2",
+            "text": "Open a page outside supported sites playing a blob: MSE/HLS or direct MP4 video at least 120×80 px, hover it, and click the pill.",
+            "expected": "Hovering shows the pill; clicking sends the attributed stream or direct video URL and shows \"Sent\", \"Already Here\", \"DRM\", or \"Play Video\" as appropriate."
+          },
+          {
+            "id": "m-3",
+            "text": "Drag the pill by more than 5 px to another corner of the video and reload the page (including inside an embedded cross-origin iframe if available).",
+            "expected": "The pill snaps to that corner and stays there for that domain across reloads."
+          }
+        ]
+      },
+      {
+        "header": "Per-Site Hide & Options",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Click the pill's × button, then open the extension popup.",
+            "expected": "The pill hides on that site, and the popup shows Hidden on This Site with the host and a Show button that restores it."
+          },
+          {
+            "id": "m-5",
+            "text": "Open Extension Options and test Show Floating Video Button, adding and removing host chips in Hidden Video Button Sites, and clicking Reset Button Positions.",
+            "expected": "Each option toggles or updates as expected, and Reset Button Positions clears saved positions with \"Positions reset\"."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Private Window Isolation",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Open a private window with a playing video.",
+            "expected": "The floating video button never appears and sends no requests."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-133"
+  ],
+  "runs": [
+    {
+      "id": "4e1d0951-5792-4d0a-8831-91296cd7c267",
+      "result": "partial",
+      "evidence": "Verified via Check.cmd (cargo fmt, clippy -D warnings, 19/19 app tests, 1,660/1,660 core tests incl. packs_the_extension_for_its_own_helper for 19 files & version 0.5.10 + standalone reruns for flaky pending burst & torrents open_file tests, no core/bindings), npm --prefix tsundoku run check (80/80 suites, 734/734 tests incl. 12 new extensionVideoButton tests), and live Chromium on http://localhost:1420/browser-extension/popup.html and options.html (0 errors, Extension 0.5.10, Show Floating Video Button checked, Hidden Video Button Sites add chip & Reset Button Positions verified, screenshot final_step_8.png inspected). Live Zen/Firefox playback, drag-across-reload, cross-origin iframe, and private-window checks remain for manual testing.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T20:14:23Z"
+    }
+  ],
+  "created_at": "2026-12-19T20:13:44Z",
+  "updated_at": "2026-12-26T01:12:02Z"
+}

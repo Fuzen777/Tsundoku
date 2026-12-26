@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-080",
+  "aliases": [],
+  "title": "Feeds: Rename Watched Tab to Feeds With Follow/Unfollow and RSS Icon",
+  "description": "## Goal\n\nRename the user-facing **Watched** tab to **Feeds** (with **Follow** / **Following** / **Unfollow** actions and an `Rss` icon) so every top-bar tab uses a clean noun/label rather than a past-tense action that can be misread as \"already-watched videos\", and remove the `Eye` icon overlap with built-in previews and source Enable/Disable controls.\n\n## Behavior\n\n- **View, section, and notification labels**:\n  - Top bar tab (`strings.nav.watched`): **Watched** → **Feeds**\n  - Settings → Downloads subsection (`strings.settings.watched`): **Watched** → **Feeds**\n  - Notification overlay target (`strings.notifications.targets.watched`): **Watched** → **Feeds** (`Open in Feeds`)\n  - Native Windows notification title (`tsundoku/src-tauri/src/background.rs`, `WATCHED`): **Watched** → **Feeds**\n  - Toast & actions: **Added to Watched** → **Added to Feeds**, **Open Watched** → **Open Feeds**\n- **Action and state labels**:\n  - **Watch** → **Follow**\n  - **Watch & Keep Picking** → **Follow & Keep Picking**\n  - **Watched** (picker checkmark status button) → **Following**\n  - **Watch This Source** → **Follow This Source**\n  - **Stop Watching** / **Stop Watching?** → **Unfollow** / **Unfollow?**\n  - **Date Watched** → **Date Followed**\n  - **All Watched Sources** (History filter) → **All Followed Sources**\n  - **Nothing Watched** (empty state title) → **No Followed Sources**\n  - Update user-facing hints, descriptions, and error sentences in `strings.ts` referencing \"Watched\" / \"watched source\" / \"watch a source\" to **Feeds** / **followed source** / **follow**.\n- **Icon**:\n  - Switch `tsundoku/src/navigation.ts` (`watched` nav item) and `tsundoku/src/views/WatchedView.tsx` (`EmptyState`) from `Eye` to `Rss` (`lucide-react`). Keep `Eye` / `EyeOff` for Enable/Disable and built-in Preview.\n- **Documentation**:\n  - Add the **Feeds** / **Follow** / **Unfollow** user-facing naming rule to `AGENTS.md` (alongside **Downloads** and **Pause**) and update `FEATURES.md` / `DESIGN.md`.\n\n## Out of Scope\n\n- Renaming individual followed entries away from **Sources** (the inner **Sources** | **All New Items** switcher stays **Sources**).\n- Changing **Watch Clipboard** or clipboard-watcher strings.\n- Renaming internal Rust, TypeScript, SQLite, IPC, or settings identifiers (`WatchedView`, `WatchedSource`, `watched_sources`, `strings.watched`, etc.).",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 11000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "39ba9adb-6943-40cb-adcf-0829e7750a7b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **Tab & Vocabulary**: Rename user-facing **Watched** → **Feeds**, with **Follow**, **Follow & Keep Picking**, **Following** (checkmark status button in `ListingPicker`), and **Unfollow** (replacing **Stop Watching**).\n2. **Keep \"Sources\" for Individual Entries**: Inside **Feeds**, keep the **Sources** | **All New Items** switcher and keep calling individual followed entries **Sources** (e.g., **Follow This Source**, **All Followed Sources**, **No Followed Sources**).\n3. **RSS Icon**: Replace `Eye` with `Rss` (`lucide-react`) on the top-bar **Feeds** tab (`tsundoku/src/navigation.ts`) and the empty state (`tsundoku/src/views/WatchedView.tsx`). Leave `Eye` / `EyeOff` untouched for Enable/Disable source controls and built-in media previews. Note: in `TSUN-077` (running check indicator), the top-bar `Rss` icon swaps to `Loader2` while any source is checking.\n4. **Leave Unrelated \"Watch\" Strings & Code Names Alone**: Do not touch **Watch Clipboard** / clipboard watcher strings, and do not rename internal Rust/TS/SQLite/IPC symbols (`WatchedView`, `WatchedSource`, `watched_sources`, `strings.watched`, etc.). Document this user-facing naming rule in `AGENTS.md` alongside the **Downloads** and **Pause** rules, and update `FEATURES.md` / `DESIGN.md` accordingly.\n\n**Current state**: User-facing strings live in `tsundoku/src/strings.ts` (`nav.watched`, `history.allSources`, `picker.videosStartAsWatchedHint`, `watched.*`, `rules.*` hints, `settings.watched` + hints, `notifications.targets.watched`) plus one native notification title constant in `tsundoku/src-tauri/src/background.rs` (`WATCHED`, line 112). Nav icon is in `tsundoku/src/navigation.ts` (line 32) and empty-state icon in `tsundoku/src/views/WatchedView.tsx` (line 261).\n\n**Assumed, not discussed**: `strings.pauseButton` already uses `\"Scheduled Checks\"` (neutral) and needs no change. Update any Vitest/Rust assertions matching the old `\"Watched\"` / `\"Watch\"` / `\"Stop Watching\"` UI labels and verify with `Scripts\\Check.cmd`.\n\n**Effort (`s`)**: Pure UI copy, icon swap (`Eye` → `Rss`), test string updates, and doc updates; no schema, IPC, or behavioral changes.",
+      "created_at": "2026-12-14T18:45:58Z",
+      "updated_at": "2026-12-14T18:45:58Z"
+    },
+    {
+      "id": "c9d50b41-0c04-4c29-a004-529a6285c908",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-080 in v0.2.162:\n- UI copy (`tsundoku/src/strings.ts`, `tsundoku/src-tauri/src/background.rs`, `tsundoku/src/settingsCatalog.ts`): renamed user-facing **Watched** → **Feeds** across top-bar tab, Settings → Downloads → Feeds, notifications, History filter (**All Followed Sources**), empty state (**No Followed Sources**), sort option (**Date Followed**), and `\"Added to Feeds\"` (**Go There**), plus **Follow**, **Follow & Keep Picking**, **Following**, **Follow This Source**, and **Unfollow**, keeping **Sources** / **All New Items** and **Watch Clipboard** untouched.\n- Icons (`tsundoku/src/navigation.ts`, `tsundoku/src/views/WatchedView.tsx`): swapped `Eye` → `Rss` on the top-bar tab and empty state while keeping `Eye`/`EyeOff` for source Enable/Disable and built-in Preview.\n- Updated docs (`AGENTS.md`, `FEATURES.md`, `DESIGN.md`, `CHANGELOG.md`) and unit tests (`toastOverlay.test.ts`, `watchedSchedule.test.ts`, `settingsCatalog.test.ts`).\n- Verified with `Scripts\\Check.cmd` (exit 0: `cargo fmt`, `clippy`, 1487 core + 18 tauri + 28 libtorrent tests, `tsc -b`, `eslint`, 597 Vitest tests) and live Vite browser run (`http://localhost:1420` and `/?empty`, 0 console errors).",
+      "created_at": "2026-12-14T19:08:31Z",
+      "updated_at": "2026-12-14T19:08:31Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-14T19:08:31Z",
+  "changelog_entry": "Renamed the user-facing Watched tab and related UI labels/notifications to Feeds with Follow, Following, Unfollow, and an RSS icon.",
+  "created_at": "2026-12-14T18:44:56Z",
+  "updated_at": "2026-12-14T19:08:31Z",
+  "closed_at": null
+}

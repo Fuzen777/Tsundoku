@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-157",
+  "aliases": [],
+  "title": "Rules: Auto-Collapse Open Rule When Opening Another",
+  "description": "## Current\n\nThe currently edited rule has to be manually closed first.\n\n## Proposed\n",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 38000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "d6d1c738-b68e-49b8-9c7e-3865272cc29c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Allow All Editor-Opening Actions While a Rule Is Open (Auto-Collapse Previous)**:\n   - Split `busy` in `tsundoku/src/views/RulesView.tsx` (line 431) into:\n     - `mutating = saving || finishing || skipFinishing` (disables all actions while an IPC save/close is actively in flight).\n     - `isEditing = editing !== null || editingSkip !== null` (keeps list-mutating actions — `Drag/Move`, `Delete`, `Turn On/Off`, `Move to Manual/Automatic`, and `SkipRuleCard`'s toggle — disabled while an editor is open).\n   - Keep every editor-opening action enabled whenever `!mutating`:\n     - `RuleRow` **Edit** and **Duplicate** (separate `editDisabled` vs row-mutation `disabled`).\n     - `SkipRuleCard` **Edit** (for **Skip Clipboard** and **Leave to Browser**).\n     - Top-right **Add Rule** button and `RuleTester`'s **Add Rule** callback.\n2. **Flush Autosave, Confirm on Invalid Draft, and Resolve Target Safely by ID**:\n   - Have `closeEditing()` and `closeEditingSkip()` return `Promise<boolean>` (`true` when closed cleanly, `false` if already finishing or if the user cancels the existing `text.closeUnsaved` confirmation dialog on an invalid/unsavable draft).\n   - Add a shared `closeOpenEditor(): Promise<boolean>` helper invoked before switching to any other rule (`Edit`, `Duplicate`, `Add Rule`, `RuleTester` → `Add Rule`, or `SkipRuleCard` **Edit**):\n     - Flushes pending autosave on the open rule (`editing` or `editingSkip`).\n     - If valid (or an untouched brand-new rule), saves/discards cleanly, collapses the previous editor, and opens the requested rule.\n     - If invalid/refused and touched, shows the existing `closeUnsaved` confirmation; if the user cancels, abort the switch and keep the current rule open.\n   - **Index-shift safety**: Never reuse a pre-close array `index` after awaiting `closeOpenEditor()` (saving or discarding an unsaved new rule shifts indices). Re-resolve the target regular rule by `rule.id` from the latest cached `FolderRule[]` list (and recompute `manualStart` for `Add Rule`) after the previous editor closes.\n   - Scroll the newly opened editor cleanly into view (`scrollWithin`) when collapsing a rule above it shifts viewport height.\n\n**Current state**:\n- `tsundoku/src/views/RulesView.tsx` line 431 sets `const busy = saving || editing !== null || editingSkip !== null` and passes `disabled={busy}` to every `RuleRow`, `SkipRuleCard`, the `Add Rule` button, and `RuleTester`'s `onAddRule`, forcing the user to manually close the open rule before opening another.\n\n**Assumed, not discussed**:\n- Reuse the existing `text.closeUnsaved` confirmation strings and autosave behavior with no new UI prompts.\n- Add Vitest coverage for switching between regular rules, switching between regular and built-in skip rules, switching via `Add Rule` / `Duplicate`, cancelling `closeUnsaved` on an invalid draft, and target resolution after discarding a new rule; pass `Scripts\\Check.cmd`.\n\n**Effort (`s`)**: Focused state-transition refactor in `RulesView.tsx` (splitting `busy`, async `closeOpenEditor` returning `boolean`, ID-based target lookup) plus Vitest coverage.",
+      "created_at": "2026-12-20T07:06:16Z",
+      "updated_at": "2026-12-20T07:06:16Z"
+    },
+    {
+      "id": "68b1f732-c811-48d5-9ee2-9a0e874f949e",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented TSUN-157 in v0.2.237:\n\n- Split `busy` in `RulesView.tsx` into `mutating` (`saving || finishing || skipFinishing`) vs `isEditing`, keeping editor-opening actions (`Edit`, `Duplicate`, `Add Rule`, `Add Manual Rule`, `RuleTester` → `Add Rule`, `SkipRuleCard` **Edit**) enabled while another rule is open while keeping list-mutating actions disabled.\n- Updated `closeEditing()` and `closeEditingSkip()` to return `Promise<boolean>` and added `closeOpenEditor()` + ID-based re-resolution helpers (`resolveRuleIndexById`, `insertIndexForNewRule`, `runAfterClosingEditor`) in `ruleEditing.ts`.\n- Added Vitest tests in `ruleEditing.test.ts` and updated `CHANGELOG.md` + `FEATURES.md`. Verified with `cargo check --workspace` and `npm run check` (85/85 files, 774/774 tests, 0 warnings).",
+      "created_at": "2026-12-20T15:30:52Z",
+      "updated_at": "2026-12-20T15:30:52Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "created_version": "0.2.234",
+  "done_version": "0.2.237",
+  "changelog_entry": "Clicking Edit, Duplicate, Add Rule, or Edit on built-in rules now automatically saves and collapses any open rule editor first (v0.2.237).",
+  "created_at": "2026-12-20T06:56:09Z",
+  "updated_at": "2026-12-20T15:30:52Z",
+  "closed_at": "2026-12-20T15:30:52Z"
+}

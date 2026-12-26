@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "waiting-and-retrying-hourly-limit-for-instagram",
+  "title": "Waiting and Retrying: Hourly Limit for Instagram",
+  "steps": "Was TESTING.md item 25 · 0.1.49.\n\n1. Settings → Pacing → Hourly Limit: set 3, then download Instagram posts → once the past hour holds 3 Instagram files, the next Instagram download waits, says so on its row, and starts by itself later. Set it back to none afterwards.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:50Z",
+  "updated_at": "2026-12-10T04:56:50Z"
+}

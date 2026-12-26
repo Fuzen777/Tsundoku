@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-watched-requires-subscription-for-locke",
+  "title": "Previews and Picking: Watched Requires Subscription for Locked Fanbox Posts",
+  "sections": {
+    "main": [
+      {
+        "header": "Locked Post Separation",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.105 or newer, watch a Fanbox creator you do not currently support, then run Check Now.",
+            "expected": "Locked posts land under Requires Subscription (folded above Skipped Before on the card, and in the Requires Subscription tab of All New Items), while the Watched tab badge and All New Items count leave them out."
+          },
+          {
+            "id": "m-2",
+            "text": "Open Requires Subscription, tick an unwanted locked post, and click Skip Selected.",
+            "expected": "Only that post moves to Skipped Before."
+          }
+        ]
+      },
+      {
+        "header": "Unlock & Promotion",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Subscribe to a plan that unlocks one of the remaining locked posts (or switch to a signed-in account that supports it), tick another locked post in Requires Subscription without re-checking, and click Download Selected.",
+            "expected": "The ticked post queues immediately and unticked locked posts stay in Requires Subscription."
+          },
+          {
+            "id": "m-4",
+            "text": "Run Check Now on the creator.",
+            "expected": "Remaining posts that are now accessible promote automatically out of Requires Subscription into New."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Isolation From New",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "In New (on the card or in All New Items), run Skip All or Download Selected.",
+            "expected": "Locked posts stay in Requires Subscription instead of moving to Skipped Before."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-025"
+  ],
+  "runs": [
+    {
+      "id": "1aed90c3-916d-43a1-b1fd-da7a5794d56c",
+      "result": "partial",
+      "evidence": "Automated checks passed on 0.2.105 (Scripts\\Check.cmd: cargo fmt --check, Clippy, workspace Rust tests including 6 new watched locked-state tests and DB migration 38 test, tsc, ESLint, and 422 Vitest tests including watchedSources and listingPicker locked tests; changelog tests re-verified after CHANGELOG polish). Live Fanbox sign-in and subscription state changes require Fuzen's account to verify end-to-end.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-11T22:56:39Z"
+    }
+  ],
+  "created_at": "2026-12-11T22:56:39Z",
+  "updated_at": "2026-12-26T01:12:09Z"
+}

@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "id": "running-in-the-background-notification-icon-shows-tsundoku-l",
+  "title": "Running in the Background: Notification Icon Shows Tsundoku Logo",
+  "sections": {
+    "main": [
+      {
+        "header": "Portable Setup & Registry",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "For Tsundoku 0.2.120 or newer, build and launch the portable copy using Scripts\\Tsundoku - Build-Portable.cmd, then inspect the data folder, registry key HKCU\\Software\\Classes\\AppUserModelId\\io.github.fuzen777.tsundoku, and any existing Start Menu Tsundoku.lnk.",
+            "expected": "data\\notification-icon.png is created, the registry key has DisplayName set to \"Tsundoku\" and IconUri pointing to notification-icon.png, and any stale Start Menu Tsundoku.lnk sharing that AUMID now points to the running Tsundoku.exe."
+          }
+        ]
+      },
+      {
+        "header": "Toast & Action Center Icon",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "With Watch Clipboard on, minimize or unfocus Tsundoku and copy https://www.youtube.com/watch?v=jNQXAC9IVRw.",
+            "expected": "The Windows toast notification and Action Center entry show Tsundoku's name and real indigo-on-dark icon cleanly with no broken image placeholder."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Download Toast Path",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Finish a download while Tsundoku is unfocused and inspect the notification toast and Action Center entry.",
+            "expected": "The Windows toast notification and Action Center entry show Tsundoku's name and real indigo-on-dark icon cleanly with no broken image placeholder."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-038"
+  ],
+  "runs": [
+    {
+      "id": "1d3f08b8-0e3f-4db2-812e-2adde6b9e44f",
+      "result": "partial",
+      "evidence": "0.2.120: Scripts\\Check.cmd passed cleanly (1312 core tests incl. 4 notifications AUMID registration/cleanup tests + 12 src-tauri lib tests incl. 2 live COM .lnk shortcut repair tests + 19 & 8 libtorrent tests + 459 Vitest tests + Clippy -D warnings). Live Windows toast & Action Center rendering remains to be visually verified in a published portable/installed copy.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T04:27:47Z"
+    }
+  ],
+  "created_at": "2026-12-13T04:27:47Z",
+  "updated_at": "2026-12-26T01:12:10Z"
+}

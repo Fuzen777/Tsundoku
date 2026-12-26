@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-018",
+  "aliases": [],
+  "title": "Add debug mode (opt-in)",
+  "description": "## Short Description\n\nLogs download links, what happened (e.g. failure, etc.) and anything else that could be useful.\n\n## Use Case\n\nSome of my links failed when adding as bulk, but succeeded individually, a log would help us locate these.\n",
+  "type": "feature",
+  "status": "done",
+  "priority": 9,
+  "labels": [],
+  "order": 13000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "e0acb57c-1251-4859-a77e-ed32e00a2316",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Shipped in 0.2.50 (4edfe7e on main, no tag). Settings → About → Debug Log: Off / On / Advanced, per Fuzen's picks (recommended design + Tsundoku's own web requests, three-state toggle).\n\n- On: one log for 7 days, then off. Advanced: a new log every 7 days counted from the first, keeping the one before. Logs in `logs\\debug\\Debug Log <first> to <last>.log`.\n- Records: links added and their origin, what was left out before Pending, each read and the tool's answer (Pending and the preview card), Pending's disposition (incl. links leaving without a word and why), downloads added/started/ended, watched checks, every tool run (args with passwords blanked, duration, exit, last stderr lines), Tsundoku's own web requests (hosts, file downloads, tool updates, short links, mirrors) and hidden-window reads (Patreon, Fanbox, Pixiv messages).\n- Likely cause of the bulk failures, now visible in the log: copied, file-dropped and Click'n'Load links are read with `--ies default,-generic` (sites the tools know only), and those answering \"nothing to download\" leave Pending silently; a pasted link is read with any page. Also, a copy holding any non-link word is left alone by the clipboard watcher.\n- Checks: fmt, Clippy, 966 Rust tests, tsc, ESLint, 248 Vitest. Tried in a test copy with Fuzen's data copied: modes, pasted and file links, preview card, restart line. TESTING item 85 covers his real bulk links and Open Log / Show in Folder.",
+      "created_at": "2026-12-06T14:22:02Z",
+      "updated_at": "2026-12-06T14:22:02Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-06T14:22:02Z",
+  "changelog_entry": "Settings → About → Debug Log (Off, On or Advanced) writes what happens to each link and download to a 7-day log, to find why a link failed among many.",
+  "created_at": "2026-12-06T13:38:22Z",
+  "updated_at": "2026-12-12T00:40:14Z",
+  "closed_at": "2026-12-12T00:40:14Z"
+}

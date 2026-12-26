@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-dropping-a-link-from-a-browser",
+  "title": "Previews and Picking: Dropping a Link from a Browser",
+  "steps": "Was in TODO.md's Testing list, under Previews and Picking.\n\nDropping a link from a browser. Drag a link, or the address bar's padlock, from Firefox, Chrome and Edge onto the window. The drop handler was tested with a synthetic drop, not a real drag between apps.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:57Z",
+  "updated_at": "2026-12-10T04:56:57Z"
+}

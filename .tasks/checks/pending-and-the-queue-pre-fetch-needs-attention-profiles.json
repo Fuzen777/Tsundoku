@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-pre-fetch-needs-attention-profiles",
+  "title": "Pending and the Queue: Pre-Fetch Needs Attention Profiles",
+  "sections": {
+    "main": [
+      {
+        "header": "Manual Pre-Fetch & Persistence",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.144 or later, confirm Settings → Adding Links → Pre-Fetch Profiles Automatically is unchecked, then add two channel or account links to Pending (for example https://www.youtube.com/@NASA and https://www.instagram.com/natgeo/).",
+            "expected": "Both links sit in Needs Attention without being fetched automatically."
+          },
+          {
+            "id": "m-2",
+            "text": "Right-click one row and choose Pre-Fetch, then right-click the Needs Attention heading once it finishes.",
+            "expected": "Live Pre-fetching… shows without blocking Pending, then updates to the saved title, avatar, and initial item count; the Needs Attention heading menu shows Pre-Fetch 1 Profile and Re-Fetch 1 Profile."
+          },
+          {
+            "id": "m-3",
+            "text": "Close and reopen Tsundoku, then click Pick What to Download on the pre-fetched row.",
+            "expected": "The saved listing opens immediately from disk without waiting on the network."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Batch Actions & Cancel",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Tick two Needs Attention rows and check the batch panel, then trigger Cancel Pre-Fetch during an active pre-fetch.",
+            "expected": "The batch panel shows Pre-Fetch / Re-Fetch (or Cancel Pre-Fetch while active), and a cancelled item stays in Needs Attention ready to retry."
+          }
+        ]
+      },
+      {
+        "header": "Auto Pre-Fetch Setting",
+        "items": [
+          {
+            "id": "s-2",
+            "text": "Turn on Settings → Adding Links → Pre-Fetch Profiles Automatically, check the earlier unfetched profile, then paste or copy a new playlist or channel link.",
+            "expected": "Earlier unfetched profiles stay untouched (forward-only), while the newly added playlist or channel link auto-prefetches."
+          },
+          {
+            "id": "s-3",
+            "text": "Enable Pause Everything to pause downloads, paste a new channel link, and then trigger manual Pre-Fetch on it.",
+            "expected": "Auto-prefetch does not run while downloads are paused, but manual Pre-Fetch still runs immediately."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-011"
+  ],
+  "runs": [
+    {
+      "id": "075ecdce-43dc-483f-91e8-29c342c1737b",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed cleanly (1431 tsundoku_core tests including 72 pending::tests with 4 new profile pre-fetch tests; 13 tsundoku_lib tests; 20 + 8 tsundoku_libtorrent tests; 548 Vitest tests; tsc & eslint --max-warnings 0); Playwright verify_tsun011.py passed single-row Pre-Fetch/Re-Fetch, Needs Attention heading menu, PendingBatchPanel Pre-Fetch/Re-Fetch, and Settings -> Adding Links -> Pre-Fetch Profiles Automatically toggle. Live YouTube/Instagram/X rate-limit & restart behavior still needs manual verification in the built app.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T18:48:47Z"
+    }
+  ],
+  "created_at": "2026-12-13T18:48:47Z",
+  "updated_at": "2026-12-26T01:12:05Z"
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-buttons-for-the-whole-queue-and-downlo",
+  "title": "Pending and the Queue: Buttons for the Whole Queue, and Download Next",
+  "steps": "Was TESTING.md item 22 · 0.1.35.\n\n1. With two long downloads running, Pause All stops them (and holds waiting ones), Resume All resumes them, and with a failed one, Retry Failed retries it. Each shows only while a download needs it.\n2. The tray menu has Pause All Downloads, which reads Resume All Downloads while every download is stopped.\n3. With Downloads at Once at 1, queue three videos. The third's ⋯ menu → Download Next → it starts right after the current one, before the second, also after a restart in between.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:43Z",
+  "updated_at": "2026-12-10T04:56:43Z"
+}

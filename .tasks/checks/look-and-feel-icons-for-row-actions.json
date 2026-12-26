@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-icons-for-row-actions",
+  "title": "Look and Feel: Icons for Row Actions",
+  "steps": "Was TESTING.md item 3 · 0.1.31.\n\n1. The actions on each row are icons in Pending, the Queue, Rules, Presets and under the preview card's \"already downloaded\" warning. Hovering each shows its name, even while it's greyed out.\n2. The preview card closes with its × at the top right, also while a link is being read and after it fails.\n3. In History, Open Source Page is an icon beside Open File and Show in Folder.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:33Z",
+  "updated_at": "2026-12-10T04:56:33Z"
+}

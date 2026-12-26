@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-pause-watching-the-clipboard",
+  "title": "Adding Links: Pause Watching the Clipboard",
+  "sections": {
+    "main": [
+      {
+        "header": "Clipboard Pause & Resume",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Run Tsundoku 0.2.91 or later with Watch Clipboard enabled, then right-click the title bar's Pause button and choose \"Pause Watching the Clipboard\".",
+            "expected": "The title bar button changes to an amber Play icon."
+          },
+          {
+            "id": "m-2",
+            "text": "Copy a YouTube link in your browser.",
+            "expected": "Nothing is added to Pending."
+          },
+          {
+            "id": "m-3",
+            "text": "Right-click the button and choose \"Resume Watching the Clipboard\", then copy another YouTube link.",
+            "expected": "The copied link is added to Pending."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Settings Reset",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Pause clipboard watching again, then turn Watch Clipboard off and back on in Settings > Adding Links.",
+            "expected": "Switching Watch Clipboard ends the pause and the title bar button shows Pause again."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-021"
+  ],
+  "runs": [
+    {
+      "id": "fc5d3c4b-c88f-4751-b7a2-5509b101cf32",
+      "result": "partial",
+      "evidence": "Not tried with real copies (would read Fuzen's clipboard). In a debug test copy of 0.2.91 with Watch Clipboard off, the menu rightly left out Watching the Clipboard and Pause Everything didn't set it; the core tests for the watcher's pause and Watch Clipboard ending it pass (Check.cmd).",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T17:29:53Z"
+    },
+    {
+      "id": "736823d3-103c-4a53-a515-4812c268e39a",
+      "result": "passed",
+      "evidence": "Working, but we need more granularity ; people most likely want to only pause transfers, not clipboard. So we’d need something like : pause everything, pause transfers | pause per transfer type | pause clipboard monitor ; those are different types of features.",
+      "author": "Fuzen",
+      "author_type": "human",
+      "ran_at": "2026-12-20T15:26:28Z"
+    }
+  ],
+  "created_at": "2026-12-10T17:29:53Z",
+  "updated_at": "2026-12-26T01:12:02Z"
+}

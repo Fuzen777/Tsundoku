@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-where-each-pending-link-goes-and-every",
+  "title": "Pending and the Queue: Where Each Pending Link Goes, and \"Everything Else\"",
+  "steps": "Was TESTING.md item 20 · 0.1.30.\n\n1. A read link's row shows the folder it will be saved in and what picked it (a rule, the preset's folder or the download folder). It follows the row's preset, and clicking it opens where that's set.\n2. With no other rules, a YouTube video goes to the download folder's YouTube folder by \"Everything else\". Turning that rule off sends it to the download folder itself.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:43Z",
+  "updated_at": "2026-12-10T04:56:43Z"
+}

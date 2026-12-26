@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-090",
+  "aliases": [],
+  "title": "Browser Extension: Redesign Popup, Options, and Toasts to Match Tsundoku Design",
+  "description": "## Current\n\n## Proposed\n\nMore in-line with Tsundoku’s own design.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 20000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "6319f7b7-1d67-4cc8-bba2-701c54125d29",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n1. **Full Extension UI Redesign (`DESIGN.md` Parity)**: Redesign all three extension surfaces — **Toolbar Popup** (`popup.html`), **Options Page** (`options.html`), and **In-Page Confirmation Toasts** (`page.js`) — using one shared Tsundoku design token stylesheet:\n   - Neutral layered surfaces (`--color-bg`, `--color-surface`, `--color-card`, `--color-input`, `--color-line`, `--color-line-strong`), Segoe UI Variable Text, 8px rounded cards, Title Case labels, and semantic status colors (`--color-success`, `--color-warning`, `--color-danger`).\n   - **Toolbar Popup**: Tsundoku icon + title header with live connection status pill, segmented `On` / `Off` mode control, crisp toggle switches (replacing bare checkboxes), grouped cards for Actions / Detected Videos / Controls / Page Restyling / Latest, and styled primary/secondary/ghost buttons.\n   - **Options Page**: Consistent card sections, accent radio/card tiles for presets, styled monospace Custom CSS editor, and clean paused-sites chips/list.\n   - **In-Page Toasts**: Shadow DOM toast cards matching Tsundoku's card surface, subtle border, icon tone, and crisp typography.\n2. **Live Theme & Accent Color Sync With Tsundoku**: Extend the existing native helper handshake (`tsundoku/core/src/browser/bridge.rs` + `browser-extension/handover.js`) to transmit Tsundoku's current `AppearanceSettings` (`theme`: `light` | `dark` | `auto`; `accent`: preset or custom hex), cached in `browser.storage.local` so the popup, options page, and toasts immediately match Tsundoku's chosen theme and accent when connected — falling back cleanly to browser light/dark + Ai-iro indigo (`#165e83` / `#6eb7ff`) when Tsundoku is closed.\n\n**Current state**: `tsundoku/browser-extension/popup.html` (lines 1–146) currently uses minimal unstyled browser controls (raw radios, checkboxes, flat background, no cards or Tsundoku accent), and `options.html` uses hardcoded ad-hoc colors unconnected to `DESIGN.md` tokens or `AppearanceSettings`.\n\n**Assumed, not discussed**: Keep popup width compact (~340–360px) with zero horizontal scroll and respect `prefers-reduced-motion`. Keep all extension assets bundled via `tsundoku/core/src/browser/extension.rs` and bump the extension manifest version when implemented so `TSUN-075`'s extension update banner prompts cleanly.\n\n**Effort (`m`)**: Shared token stylesheet + redesigned `popup.html`, `options.html`, and in-page toast UI + lightweight appearance payload in the native helper handshake + tests.",
+      "created_at": "2026-12-16T01:41:08Z",
+      "updated_at": "2026-12-16T01:41:08Z"
+    },
+    {
+      "id": "f2408ce7-1d78-45c3-bef6-090135c359d6",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-090 (v0.2.198, extension 0.5.8): created shared `tokens.css` & `theme.js` matching Tsundoku's `DESIGN.md` tokens, all 7 accent presets (+ custom `#rrggbb` `oklch()` shades), themes (`light`/`dark`/`auto`), segmented controls, toggle switches, cards, pills, and `prefers-reduced-motion`; redesigned `popup.html`/`popup.js`, `options.html`/`options.js`, and `page.js` Shadow DOM confirmation toasts (left accent bar + tinted tone circle); extended `Bridge` (`ExtensionAppearance` in `hello` + `config` broadcasts), `Browser::appearance_changed`, `save_appearance_options`, and `handover.js` (`tsundokuAppearance` storage sync); updated `manifest.json` (`0.5.8`), `extension.rs` (`16` bundled files + CSS token checks), and added `extensionTheme.test.ts` + Rust bridge test. Verified via `Scripts\\Check.cmd` (1564 core + 19 lib + 20+8 libtorrent + tsc/eslint + 645 Vitest) and live Vite preview across dark/indigo, light/rose popup and dark/teal options (`final_step_16.png`).",
+      "created_at": "2026-12-19T00:38:19Z",
+      "updated_at": "2026-12-19T00:38:19Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "subproject": "browser-extension",
+  "review_since": "2026-12-19T00:38:19Z",
+  "created_at": "2026-12-15T00:52:48Z",
+  "updated_at": "2026-12-19T00:38:19Z",
+  "closed_at": null
+}

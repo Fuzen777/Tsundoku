@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-096",
+  "aliases": [],
+  "title": "Torrents: Use Borderless Action Icons in Compact Mode",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 26000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "79a00c4c-0232-4d30-83c2-f40a17e83c7f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n1. **All Primary Action Icons Borderless in Compact Mode**: In Torrents **Compact** layout (`layout === \"compact\"`), render all primary row action `IconButton`s (`Pause`, `Resume`, `Start`, `Stop Seeding`, `Try Again`, `Locate Files…`) without the `variant=\"secondary\"` bordered box (using default `ghost` styling so every compact-row action icon sits cleanly alongside `Remove` and `More Actions`). Keep `variant=\"secondary\"` intact in **Slots** and **Rings** layouts.\n\n**Current state**: `tsundoku/src/views/TorrentsView.tsx` (lines 740–783, 1063–1074) sets `variant: \"secondary\"` on primary torrent `RowAction` buttons unconditionally and passes `action.variant` directly into `<IconButton>` inside `RowButtons`, which draws a tall square border box inside tight 40px compact rows (see attached screenshot).\n\n**Assumed, not discussed**: Keep hover background and focus-visible outlines from `IconButton`'s `ghost` variant unchanged. Update/add a Vitest test asserting compact rows omit the `secondary` box while Slots/Rings keep it.\n\n**Effort (`xs`)**: Small conditional in `TorrentsView.tsx` (`RowButtons` / `layout === \"compact\"`) plus a Vitest assertion.",
+      "created_at": "2026-12-16T01:40:49Z",
+      "updated_at": "2026-12-16T01:40:49Z"
+    },
+    {
+      "id": "9724da6e-2983-4441-8f40-1b99fae55d1a",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-096` (`v0.2.180`):\n- Extracted `torrentRowButtonVariant(layout, variant)` in `tsundoku/src/torrents.ts` (returning `\"ghost\"` in Compact layout and `variant` otherwise) and wired `RowButtons` in `tsundoku/src/views/TorrentsView.tsx`.\n- Added unit tests in `tsundoku/src/torrents.test.ts` and updated `DESIGN.md` and `CHANGELOG.md` (`0.2.180`).\n- Verified with `Scripts\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1537 `tsundoku_core` + 12 ignored, 20 + 8 `tsundoku_libtorrent`, 61 Vitest files / 612 tests, 0 warnings/errors) and live Vite browser verification across Compact, Slots, and Rings layouts (0 console/network errors).",
+      "created_at": "2026-12-18T18:49:02Z",
+      "updated_at": "2026-12-18T18:49:02Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "feature",
+  "subproject": "torrent",
+  "review_since": "2026-12-18T18:49:02Z",
+  "changelog_entry": "0.2.180: Render primary row action icons borderless in Torrents Compact layout.",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-096/Screenshot 2026-12-15 022316.png"
+    }
+  ],
+  "created_at": "2026-12-15T01:23:45Z",
+  "updated_at": "2026-12-18T18:49:02Z",
+  "closed_at": null
+}

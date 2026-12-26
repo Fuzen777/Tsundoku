@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-video-clip-time-range-trimmer",
+  "title": "Previews and Picking: Video Clip / Time-Range Trimmer",
+  "sections": {
+    "main": [
+      {
+        "header": "Trim Range Setup",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.218 or newer, add a short YouTube video link (for example https://www.youtube.com/watch?v=jNQXAC9IVRw) in the Preview Card.",
+            "expected": "A collapsed Trim Clip toggle appears below the destination and download controls."
+          },
+          {
+            "id": "m-2",
+            "text": "Expand Trim Clip and drag the slider or enter Start 00:00:03 and End 00:00:12.",
+            "expected": "Summary reads \"Clip length: 0:09\", chip shows \"0:03–0:12\", and Exact Cut (Re-encode) becomes enabled."
+          }
+        ]
+      },
+      {
+        "header": "Quality Picker & Output",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Click Choose Quality…, toggle Exact Cut (Re-encode) on, and click Download.",
+            "expected": "Quality Picker opens with Trim Clip expanded carrying 00:00:03–00:00:12, and the Downloads row displays \"Clip 0:03–0:12 · Exact\"."
+          },
+          {
+            "id": "m-4",
+            "text": "Let the download finish and inspect the output file.",
+            "expected": "The output file is trimmed to roughly 9 seconds with exact cut applied, saved with a Windows-safe clip suffix in its filename (e.g., [0-03-0-12]), and the full video is not overwritten."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Full Range Reset",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Repeat with the full range selected (or Reset clicked) and download.",
+            "expected": "Exact Cut stays disabled, no clip badge is shown in Downloads, and yt-dlp downloads the full video without --download-sections."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-131"
+  ],
+  "runs": [
+    {
+      "id": "51090fab-58d0-449e-aa7b-e271a0bcafb4",
+      "result": "partial",
+      "evidence": "0.2.218: All Rust checks passed (cargo fmt --check, Clippy -D warnings, tsundoku 19/19, tsundoku-core 1,648/1,648 incl. clip unit tests, migration 57, runner --download-sections/--force-keyframes-at-cuts test, and SQLite persistence round-trip). Frontend checks passed (tsc -b, eslint --max-warnings 0, Vitest 78/78 suites, 719 tests). Verified live in Chromium on http://localhost:1420/ (0 console/page errors): Preview Card Trim Clip collapsed/expanded, slider+text inputs, full-video Exact Cut disabled, 00:00:03–00:00:12 + Exact Cut carried into QualityPickerModal, and Downloads list row showed \"Audio · Opus · Clip 0:03–0:12 · Exact · Waiting\". Real yt-dlp/ffmpeg trim execution remains for manual confirmation.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T19:04:42Z"
+    }
+  ],
+  "created_at": "2026-12-19T19:04:28Z",
+  "updated_at": "2026-12-26T01:12:08Z"
+}

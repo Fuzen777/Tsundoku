@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-169",
+  "aliases": [],
+  "title": "Bandwidth Meter: Fix Under-Reported Runner Speeds and Include Wire and Background Traffic",
+  "description": "",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 39000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "7be303e1-a415-4af2-ad28-4dde8f00a818",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-22)\n\n1. **Confirmed repro (`gallery-dl` posts/images)**:\n   - Attached screenshot (`.tasks/files/TSUN-169/Screenshot 2026-12-22 014229.png`) shows Tsundoku's title bar reporting `212.9 KB/s ↓` (`0 B/s ↑`) while Argus reports `Tsundoku (19)` pulling `1.2 MB/s` network and writing `1.0 MB/s` to disk during active `gallery-dl` post/image downloads.\n   - Fix `PostMeter` (`tsundoku/core/src/downloads/post_runner.rs`) so it measures real live transfer throughput instead of stale Windows NTFS directory-entry sizes (`fs::read_dir` + `DirEntry::metadata().len()` reads cached `WIN32_FIND_DATA` that lags while `gallery-dl` holds open `.part` handles, causing `PostMeter` to decay `× 0.5` → `0 B/s` mid-download and under-report across `0.7/0.3` EMA + non-`.part`/`ytdl:`/`ffmpeg` writes):\n     - Query live file sizes via open-handle `GetFileSizeEx` (`FILE_READ_ATTRIBUTES`, shared read/write/delete) on Windows rather than cached `DirEntry::metadata()`, and/or track per-job Windows Job Object (`ProcessTree` in `tsundoku/core/src/process.rs`) `WriteTransferCount` delta as a fallback when `gallery-dl` delegates to `ytdl:`/`ffmpeg` or writes outside `temp_folder` (avoiding `OtherTransferCount`, which includes non-network IPC/ioctl noise).\n     - Replace the aggressive 1-second hard-decay + `0.7/0.3` EMA with a smooth ~1–2 s rolling byte-delta window so reported speed closely tracks Task Manager / Argus's 1 s window without lagging or collapsing mid-transfer.\n2. **Fix remaining download runners (`yt-dlp`, `direct_runner`, `file_runner`)**:\n   - **`yt-dlp`** (`tsundoku/core/src/downloads/runner.rs`, `progress.rs`): add a rolling byte-delta speed fallback when `yt-dlp` omits `speed` (HLS/DASH fragments), fall back to live `temp_folder` / Job Object write delta when `yt-dlp` delegates to `ffmpeg` (which emits no `download:` progress lines), clear `speed` on `status == \"finished\"` so finished streams do not linger while switching/merging, and use `process::run_events` (`RunEvent::Tick`) to decay stalled streams cleanly to `0 B/s`.\n   - **`direct_runner` / `file_runner`** (`Meter` in `tsundoku/core/src/downloads/file_runner.rs`): align smoothing to the same ~1–2 s rolling window and ensure stalled reads decay to `0 B/s` instead of freezing on the last chunk's speed.\n3. **Torrents: use total wire rate for title-bar monitor, keep payload rate for ETA**:\n   - In `tsundoku/libtorrent/src/shim.cc` (L1015–1016), `tsundoku/libtorrent/src/lib.rs`, and `tsundoku/core/src/torrents/downloading.rs`: expose total wire rates (`status.download_rate` / `status.upload_rate`, plus active magnet-metadata `Read` handle wire rates and/or libtorrent session wire counters covering DHT, tracker, and peer protocol traffic) alongside payload rates (`status.download_payload_rate` / `status.upload_payload_rate`).\n   - Feed total wire down/up rate into the title-bar `BandwidthMeter` (matching OS network monitors closely) while continuing to compute per-torrent `seconds_left` (`ETA`) from payload rate so time-left estimates remain accurate.\n4. **Include background Tsundoku network activity (no Admin privileges required)**:\n   - Add a lightweight core background bandwidth tracker (sliding ~1–2 s rolling window, emitting live down/up speeds on a dedicated Tauri event while non-zero and decaying to `0` when idle; zero Administrator/ETW elevation required):\n     - Wrap in-process `reqwest` HTTP response readers (and request body sizes where applicable) used for **Pending** metadata/host/mirror/remote-archive reads, **Feeds** checks, **thumbnail / preview / site-icon / creator-picture** fetches, and **tool / portable app updates** (`tools/*`, `portable_update.rs`).\n     - Meter background child tool runs (`yt-dlp` / `gallery-dl` invoked for Pending reads, Previews, and Feeds checks in `process.rs`) separately from Download Queue runs so nothing is double-counted.\n   - Include background down/up speeds in `BandwidthMeter` totals (`tsundoku/src/bandwidth.ts`, `tsundoku/src/queueEvents.ts`, `tsundoku/src/components/BandwidthMeter.tsx`), and add a **Background** breakdown line in the tooltip (`tsundoku/src/strings.ts`) whenever background traffic is active.\n\n**Current state**:\n- `PostMeter` (`tsundoku/core/src/downloads/post_runner.rs` L215–332) polls `fs::read_dir(&self.temp_folder)` + `entry.metadata().len()` every 500 ms with `0.7/0.3` EMA and drops speed to `0` after 2 idle ticks (`1 s`).\n- `progress.rs` (`tsundoku/core/src/downloads/progress.rs` L44–76) forwards raw `yt-dlp` `fields.speed` without delta fallback, `ffmpeg` fallback, `finished` speed clearing, or stall decay.\n- `tsundoku/libtorrent/src/shim.cc` L1015–1016 reports `status.download_payload_rate` and `status.upload_payload_rate` only, excluding protocol/DHT/tracker/magnet-metadata overhead.\n- `BandwidthMeter` (`tsundoku/src/bandwidth.ts`, `tsundoku/src/components/BandwidthMeter.tsx`, `tsundoku/src/queueEvents.ts`) sums only running `QueueItem` speeds + streaming `Torrent` payload speeds, ignoring all Pending, Feeds, thumbnail, and updater network activity.\n- External tools (`gallery-dl`, `yt-dlp`, `ffmpeg`, `deno`) already run inside Windows Job Objects (`process_tree::ProcessTree` in `tsundoku/core/src/process.rs` L450–520).\n\n**Assumed, not discussed**:\n- Keep Tsundoku's existing 1024-based `formatSpeed` units (`B/s`, `KB/s`, `MB/s`, `GB/s`) matching Argus/Windows.\n- When Downloads and Torrents are both idle, show live speeds in the title bar while background traffic is non-zero and return to the quiet `Gauge` icon once background traffic decays to `0`.\n- Regenerate and commit `tsundoku/src/bindings` if any `ts_rs::TS` struct (`TorrentProgress`, new background bandwidth payload, etc.) changes, update `FEATURES.md` if warranted, add Rust + Vitest tests covering rolling-window metering, `PostMeter` live size updates, `yt-dlp` fallback/decay, torrent wire vs payload separation, and `BandwidthMeter` background totals/tooltip, and verify with `Scripts\\Check.cmd`.\n\n**Effort (`l`)**: Spans `post_runner.rs` (Windows live size / job metering), `runner.rs`/`progress.rs`/`file_runner.rs` rolling-window meters, `libtorrent` C++/Rust wire vs payload rates, shared background HTTP/tool metering, Tauri event wiring, `ts_rs` bindings, `BandwidthMeter` UI/tooltip updates, and Rust + Vitest tests.",
+      "created_at": "2026-12-22T00:52:00Z",
+      "updated_at": "2026-12-22T00:52:00Z"
+    },
+    {
+      "id": "01687a52-766b-4ae8-b486-00ae8e7eb0e0",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.7. What changed vs the design:\n- Measured first (Python, GetProcessIoCounters): a 10 MB download lands in OtherTransferCount (~9.2 MB), not Read; disk writes in Write. So speeds come from the job's **Other** bytes, not Write as designed: Write would also count PyInstaller tools unpacking themselves at start (a fake spike per post) and ffmpeg merges.\n- `process::RunEvent::Tick(Option<JobIo>)` carries the job's counters; `rolling_rate::RollingRate` (1.5 s window) replaces the EMAs in PostMeter and file_runner's Meter.\n- PostMeter: live file sizes via `fs::metadata(path)` instead of the stale directory entry; speed from job Other bytes (files' growth where Windows can't tell).\n- yt-dlp: `YtDlpMeter` fills a missing speed mid-download and re-sends the last progress with the measured speed after 1.5 s of silence (ffmpeg hand-off); a finished format's speed is dropped; merging is never given a speed.\n- Torrents: `wire_download_speed`/`wire_upload_speed` from libtorrent's download_rate/upload_rate through shim → Status → EngineStatus → TorrentProgress; the title bar uses max(wire, payload); rows and ETA keep payload.\n- Background: tool runs not marked `.download()` add their Other bytes to a global counter; `background_traffic.rs` emits `background-traffic` when the speed changes; the UI adds it to the totals and a \"Background: …\" tooltip line.\n- **Left out**: Tsundoku's own in-process HTTP (thumbnails, site icons, API reads) isn't metered (no per-request body wrapper; content-length counting would spike), and file_runner's speed only updates when bytes arrive, so a fully stalled direct read doesn't decay. Novel downloads (gallery-dl) count as Background.\nCheck.cmd passed. Real-app pass still to do.",
+      "created_at": "2026-12-24T04:56:00Z",
+      "updated_at": "2026-12-24T04:56:00Z"
+    },
+    {
+      "id": "ee71dc06-8629-403e-b02c-09e251b12110",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Fuzen's decision (2026-12-24): no figure that merges up and down traffic, so measuring the whole app from Windows' per-process \"other\" I/O count is dropped (it can't tell sent from received, and ETW needs admin).\nKnown limit of 0.3.7: the job counter behind Background, gallery-dl posts and yt-dlp's fallback is that same combined count, shown as down. Asked Fuzen whether to remove Background and keep the other two, where what's sent should be negligible (not measured).",
+      "created_at": "2026-12-24T18:53:46Z",
+      "updated_at": "2026-12-24T18:53:46Z"
+    }
+  ],
+  "effort": "l",
+  "template": "bug",
+  "created_version": "0.3.4",
+  "review_since": "2026-12-24T04:56:00Z",
+  "changelog_entry": "**Accurate Bandwidth Meter** - The title bar's speeds now match what Windows shows: posts of images no longer under-report, torrents count their peer and tracker traffic, and reading links or checking feeds shows as Background.",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-169/Screenshot 2026-12-22 014229.png"
+    }
+  ],
+  "created_at": "2026-12-22T00:42:34Z",
+  "updated_at": "2026-12-24T18:53:46Z",
+  "closed_at": null
+}

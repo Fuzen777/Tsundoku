@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-035",
+  "aliases": [],
+  "title": "Reorganize Settings into Horizontal Tabs with Search",
+  "description": "## Current\n\nSettings are becoming a maze, with advanced features mixed with basic ones, info features mixed with the rest (e.g supported sites, about…) \n\nThe things user will want to set up (e.g. browser extension) are lost in the middle of everything.\n\n## Proposed\n\nUse horizontal tabs to further categorize the options, and review the whole menu so it \"makes sense\".\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 23000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "7750116a-2435-4532-b4f4-509077692824",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **7 Horizontal Tabs** pinned at the top of `SettingsView`:\n   - **General**: Appearance (Theme, Window Backdrop, Accent Color), Running in the Background (Keep in Tray, Start with Windows), **Notifications** *(unified card consolidating all 5 notification toggles: Custom Stacking Notifications, Copied/Sent Links, Failures, Finished Runs, Watched Scheduled New Items)*, and Interface & Behavior (`Double-Click Opens Built-In Previewer`, `Pick in Full Page`, and `@TSUN-011`'s `Pre-Fetch Profiles Automatically` once built).\n   - **Browser & Capture**: **Browser Extension** *(first at the top)*, Adding Links (Watch Clipboard, Clipboard Shortcut, Download Right Away, Browser Bookmark, Send Buttons Userscript, Click'n'Load).\n   - **Accounts**: Sign-Ins (Pixiv + warning check, Fanbox), Cookies, Passwords (archive/link passwords + Save Past Passwords).\n   - **Downloads**: Downloads (Download Folder, Concurrency, Default Preset, Speed Limit), Posts of Images, Archives, Watched (New Items Start, Check Automatically schedule — without the moved notification toggle).\n   - **Torrents**: Seeding & Archives, Speed & Queue, Folders & Open With, plus clearly separated/collapsible Advanced sub-groups (Health Colors, Connection / Port / DHT / LPD / Encryption / Peers, SOCKS5 Proxy).\n   - **Advanced**: Pacing, File Types, Performance (`Virtualize Lists Above`, moved out of Appearance), Tools (`yt-dlp`, `gallery-dl`, `ffmpeg`, `Deno`, channel, caches), Data & Maintenance (Data Folder, Backup & Restore, Debug Log — moved out of About).\n   - **Info**: About (Version, What's New, Check for Updates, libtorrent version), Keyboard Shortcuts, Supported Sites.\n2. **Sidebar sync**: Keep the horizontal tab bar pinned at the top of Settings, and dynamically populate the left sidebar's quick-jump chapters (`useChapters`) with **only the active tab's sections**.\n3. **Cross-tab Search Settings**: Add a lightweight **`Search Settings`** box at the top right of the Settings header that filters and jumps across all 7 tabs by section title, option labels, and common keywords (e.g., `\"proxy\"`, `\"pixiv\"`, `\"mica\"`, `\"cookies\"`).\n\n**Current state**: `SettingsView.tsx` stacks all 18 sections vertically on one page, burying `Browser` at #7, splitting notifications across `Adding Links` (4) and `Watched` (1), and mixing `Virtualize Lists Above` inside `Appearance` and `Data/Backup/Debug Log` inside `About`.\n\n**Assumed, not discussed**: Existing programmatic deep links (`navigate(\"settings\", place)`) automatically activate the target section's tab before scrolling/focusing; remember the last active tab in-session (defaulting to `General` on fresh launch); zero `settings.json` / Rust core schema changes; update `DESIGN.md`, `FEATURES.md`, and `strings.ts`.\n\n**Effort (`l`)**: Tabbed Settings layout & styling matching `DESIGN.md`, regrouping all 18 sections into 7 tabs (including new `Notifications`, `Interface & Behavior`, `Performance`, and `Data & Maintenance` cards), `useChapters` & deep-link tab syncing, cross-tab `Search Settings`, strings, and UI tests.",
+      "created_at": "2026-12-13T15:39:08Z",
+      "updated_at": "2026-12-13T15:39:08Z"
+    },
+    {
+      "id": "8341fd3b-b832-4b04-807e-209420b4ea50",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Shipped TSUN-035 in v0.2.145 (commit `c7e40b5`, tag `v0.2.145`).\n\n- Reorganized Settings into 7 pinned horizontal tabs (`General`, `Browser & Capture`, `Accounts`, `Downloads`, `Torrents`, `Advanced`, `Info`) with keyboard arrow/Home/End navigation, in-session active-tab memory, and sidebar quick-jump chapters (`useChapters`) syncing strictly to the active tab.\n- Promoted `Browser Extension` to the top of `Browser & Capture`, consolidated all 5 notification toggles under `General -> Notifications`, grouped `Double-Click Opens Built-In Previewer`, `Pick in Full Page`, and `Pre-Fetch Profiles Automatically` under `General -> Interface & Behavior`, moved `Virtualize Lists Above` into `Advanced -> Performance`, moved `Data Folder`, `Debug Log`, and `Back Up and Restore` into `Advanced -> Data & Maintenance`, and split `Torrents` into `Seeding & Archives`, `Speed & Queue`, `Folders & Open With`, and collapsed-by-default `Advanced` disclosures (`Health Colors`, `Connection`, `SOCKS5 Proxy`).\n- Added `settingsCatalog.ts` (`searchSettings`, `tabForSettingsPlace`, `sectionForSettingsPlace`), cross-tab `Search Settings` combobox in the Settings header, and updated deep links (`FailureFixes`, `RulesView`, `DestinationLine`).\n- Verified with `Scripts\\Check.cmd` (all Rust tests, `tsc -b`, `eslint --max-warnings 0`, 551 Vitest tests including `settingsCatalog.test.ts`) and Playwright UI verification (`verify_tsun035.py`). Created manual Koma check and moved task to Review.",
+      "created_at": "2026-12-13T19:11:54Z",
+      "updated_at": "2026-12-13T19:11:54Z"
+    }
+  ],
+  "effort": "l",
+  "template": "improvement",
+  "review_since": "2026-12-13T19:11:54Z",
+  "changelog_entry": "Reorganized Settings into seven horizontal category tabs with synced sidebar chapters, grouped Notifications / Interface & Behavior / Performance / Data & Maintenance cards, collapsible Torrents Advanced disclosures, and cross-tab Search Settings (TSUN-035).",
+  "created_at": "2026-12-13T01:33:32Z",
+  "updated_at": "2026-12-13T19:11:54Z",
+  "closed_at": null
+}

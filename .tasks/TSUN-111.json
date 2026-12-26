@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-111",
+  "aliases": [],
+  "title": "Downloads: Use Dedicated Partial Extension/Prefix for All In-Flight and Paused Downloads",
+  "description": "## Steps to Reproduce\n\n## Expected\n\nNot import unfinished downloads. So we need to make sure pending downloads use a dedicated extension/prefix.\n\n## Actual\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 38000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-116"
+  ],
+  "comments": [
+    {
+      "id": "d033a558-093d-40c1-aff2-601206a943b5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n1. **Immediate Partial Extension/Prefix Hardening Across All Runners**: Ensure every in-flight and paused regular download keeps an unambiguous incomplete extension (e.g. `.tsundoku.part`) and never carries a final media/archive extension until completion, when it is atomically renamed/moved to its final filename.\n2. **Scope Split**: Audit all 4 download runners — `tsundoku/core/src/downloads/mod.rs` (line 3199), `post_runner.rs` (line 146, `downloader.part-directory`), `direct_runner.rs` (line 177), and `file_runner.rs` (line 249, temp `.part` lifecycle) — so recursive watchers like Hydrus or media servers ignore incomplete and paused files. Dedicated physical staging outside the destination folder (multi-drive trade-offs) was split into @TSUN-116 (`parked` / `later`).\n\n**Current state**: `file_runner.rs` uses temp `.part` files and `post_runner.rs` configures `gallery-dl` `downloader.part-directory`, while runners can still differ or expose incomplete files / extensions across `yt-dlp`, `gallery-dl`, direct downloads, and file runners.\n\n**Assumed, not discussed**: Use a consistent `.tsundoku.part` suffix (and/or runner-specific temp flags like `yt-dlp` `--no-part` avoidance so `.part` stays enforced) verified by unit tests across all runners, plus clean cleanup/resume on restart/cancellation so paused partial files resume properly without losing progress.\n\n**Effort (`m`)**: Audit & standardize incomplete-file naming/atomicity across all 4 Rust download runners and add unit tests covering in-flight, paused, resumed, and completed renames.",
+      "created_at": "2026-12-18T17:33:44Z",
+      "updated_at": "2026-12-18T17:33:44Z"
+    },
+    {
+      "id": "0efba228-4147-497a-83e5-3f3718d7141d",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Fixed TSUN-111 in v0.2.179:\n\n- Shared Partial Lifecycle (`core/src/downloads/runner.rs`, `mod.rs`): standardized `PART_SUFFIX` (`.tsundoku.part`), `part_path`, `migrate_legacy_part`, `strip_part_suffix`, and recursive `shield_temp_files` / `unshield_temp_files`. On startup (`DownloadQueue::open`), stopped/failed items (including crashed `Running` -> `Stopped` items) shield leftover temp files in `.tsundoku-<id>`.\n- `yt-dlp` & Presets (`core/src/presets.rs`, `runner.rs`): banned `--no-part` in preset extra arguments, enforced `--part` after preset args, unshielded before resume, and shielded leftover temp files on cancel/failure.\n- `gallery-dl` (`core/src/downloads/post_runner.rs`): enforced `downloader.part=true` alongside `downloader.part-directory`, unshielding before resume and shielding leftover temp files on cancel/failure.\n- Direct HTTP, File Hosts, Check Window & Pixiv Novels (`direct_runner.rs`, `file_runner.rs`, `window_offer.rs`, `epub.rs`, `novel_runner.rs`): migrated `0.part`/`{index}.part` and check-window downloads to `.tsundoku.part` (migrating legacy `.part` files on resume and stripping `.tsundoku.part` before final filename placement), and wrote Pixiv EPUBs into `.tsundoku-<id>/novel.tsundoku.part` (`epub::write` using `.tsundoku.part`) before moving atomically to the destination folder.\n- Verified with `Scripts\\\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, `tsundoku_core` all passing, 20 + 8 `libtorrent`, `tsc -b`, `eslint --max-warnings 0`, and 61 Vitest files / 611 tests passing).",
+      "created_at": "2026-12-18T18:25:09Z",
+      "updated_at": "2026-12-18T18:25:09Z"
+    }
+  ],
+  "effort": "m",
+  "template": "bug",
+  "review_since": "2026-12-18T18:25:09Z",
+  "changelog_entry": "Enforced a dedicated .tsundoku.part suffix for all in-flight and paused download temp files across all runners so recursive folder watchers never import unfinished downloads (v0.2.179).",
+  "created_at": "2026-12-17T00:57:03Z",
+  "updated_at": "2026-12-18T18:25:09Z",
+  "closed_at": null
+}

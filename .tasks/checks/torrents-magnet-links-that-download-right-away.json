@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "torrents-magnet-links-that-download-right-away",
+  "title": "Torrents: Magnet Links That Download Right Away",
+  "steps": "Was TESTING.md item 91 · 0.2.58.\n\n1. With Watch Clipboard on and Settings → Adding Links → Download Right Away on, copy Ubuntu's magnet link from 87 → once its file list is read, it starts downloading by itself. Stop it, then Remove and Delete Files under More Actions (it's 2.9 GB).\n2. Do the same with the Clipboard Shortcut (Watch Clipboard off) → it starts too. With Download Right Away off, either only reads it.",
+  "expected": "",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [
+    {
+      "id": "6e949f9e-6b91-4398-9d6f-83ee3dd91e1b",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.58): Claude tried the rules' Tracker condition, `{tracker}` and the Torrent kind in a test copy on this PC, but couldn't copy to your clipboard.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:46Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:45Z",
+  "updated_at": "2026-12-10T04:56:46Z"
+}

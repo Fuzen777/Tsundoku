@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-153",
+  "aliases": [
+    "KOMA-137"
+  ],
+  "title": "Quality Picker: Two-Column Layout, Compact Resolution/Codec Selectors, and Clip Preview",
+  "description": "## Current\n\n- Every codec is shown together, making things hard to scan.\n- Trim clip, embed subtitles and converter are hidden all the way at the bottom\n- Possible to show actual preview for the trimmer ?\n\n## Proposed\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 43000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "0430923e-b4d6-4094-94f7-9b63ec8f954a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Two-Step Compact Video Selector (Resolution Pills + Codec Cards)**:\n   - Replace the flat mixed list of 18+ video format rows with two compact stacked pickers in the left column (grouped by resolution + fps key):\n     - **Resolution pills** (`2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `240p`, etc., with `Best` marker on the top option).\n     - **Codec & Format cards** for the currently selected resolution (e.g. `AV1 + AAC · MP4 · ~557.7 MB`, `VP9 + Opus · MKV · ~1.8 GB`, `H.264 + AAC · MP4 · ~277.6 MB`).\n   - Switching resolutions preserves the user's preferred codec when available at the new resolution, otherwise falls back to that resolution's first/best option.\n   - Keep `Audio Only` as its concise radio list.\n2. **Wider Two-Column Modal Layout (`max-w-4xl`)**:\n   - **Left column**: `Video + Audio` / `Audio Only` segmented control + Resolution pills + Codec cards (or Audio list), independently scrollable.\n   - **Right column (always visible without scrolling past formats)**:\n     - **Trim Clip** (with live preview, see #3).\n     - **Embed Subtitles** card (when `Video + Audio` is active).\n     - **Convert To** card (when `Audio Only` is active).\n     - **Advanced Format Selector** expandable toggle (showing the live `-f <format_selector>` string and raw stream overrides).\n   - **Footer**: Keep `Save as Preset…` and `Create Rule…` on the left, plus a compact live summary pill of the chosen quality/codec/container/size beside `Cancel` and `Download` on the right.\n   - Collapse cleanly to a single column on narrow windows.\n3. **Hybrid Visual Preview for `ClipTrimmer` (Shared Across Quality Picker & Preview Card)**:\n   - **Primary**: Real playable low-res `<video>` preview using yt-dlp's best browser-playable progressive stream (proxied through the app with the video's headers/cookies when needed so CORS/Referer/auth sites work safely), with Play/Pause, scrubbing playhead, and **Set Start Here** / **Set End Here** buttons alongside the dual-handle range slider, editable timestamps, live clip length readout, `Exact Cut (Re-encode)`, and `Reset`.\n   - **Fallback**: Extract yt-dlp storyboard metadata (currently filtered out in `tsundoku/core/src/formats.rs` line 297 — keep storyboard sprite sheets/fragments in a dedicated field instead of discarding them completely) to show scrubbed frame previews when no browser-playable stream is available (and static video thumbnail if neither exists).\n   - Keep preview data in the same `VideoFormats` / metadata response where possible without forcing extra slow yt-dlp invocations, and stop/clean up playback immediately when the modal closes.\n4. **Scope**:\n   - Keep all three improvements together in `TSUN-153` and share the enhanced `ClipTrimmer` preview across both `QualityPickerModal` and `PreviewCard`.\n\n**Current state**:\n- `tsundoku/src/components/QualityPickerModal.tsx` (`max-w-2xl`) currently stacks all `formats.videoOptions` linearly with mixed codecs, placing `Embed Subtitles`, `ClipTrimmer`, and `Advanced` below the full format list.\n- `tsundoku/core/src/formats.rs` (lines 295–300) currently discards storyboard entries (`ext == \"mhtml\"`, `vcodec == \"images\"`, `note.contains(\"storyboard\")`) when parsing `RawFormat` from `tsundoku/core/src/metadata.rs`.\n- `tsundoku/src/components/ClipTrimmer.tsx` is already shared between `QualityPickerModal.tsx` and `PreviewCard.tsx`, with no visual frame or video preview.\n- Interactive layout mockup created during grilling: `quality-picker-mockups.html` (user chose **Option 3: Compact Resolution pills + Codec cards**).\n\n**Assumed, not discussed**:\n- Follow `DESIGN.md` `@theme` `light-dark()` tokens only (no raw colors or `dark:` classes); all user-facing labels live in `tsundoku/src/strings.ts` using Title Case.\n- Export new Rust storyboard / preview-stream fields via `ts_rs::TS` and commit regenerated `tsundoku/src/bindings` files; update `FEATURES.md`.\n- Add Rust unit tests (storyboard parsing & preview-stream selection without polluting `video_options` / `audio_options`) and Vitest tests (resolution-pill grouping, codec preservation across resolution switches, trimmer preview fallback states), and pass `Scripts\\Check.cmd`.\n\n**Effort (`l`)**: Spans `core::formats` / `core::metadata` (storyboard retention + preview stream metadata + optional local proxy with headers/cookies), `src-tauri` command/protocol support, enhanced shared `ClipTrimmer` preview component, redesigned two-column `QualityPickerModal`, strings, docs, and Rust + Vitest tests.",
+      "created_at": "2026-12-20T05:58:21Z",
+      "updated_at": "2026-12-20T05:58:21Z"
+    },
+    {
+      "id": "c8120911-979f-4427-8109-49df853368be",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented TSUN-153 in v0.2.234:\n\n- Core: added bounded token proxy (`core/src/clip_preview.rs`) for `s-*` streams (forwarding yt-dlp headers/cookies and bounded HTTP `Range` chunks) and `sb-*` storyboard sprite sheets (cached in memory). Extracted highest-res storyboards (keeping them out of `video_options`/`video_streams`) and ranked browser-playable progressive/video-only HTTP preview streams in `core/src/formats.rs` and `core/src/metadata.rs`. Exported 5 updated TS bindings to `tsundoku/src/bindings/`.\n- Tauri: added `clippreview://` URI scheme handler in `src-tauri/src/file_preview.rs`, registered in `src-tauri/src/lib.rs`, and added `clippreview:` / `http://clippreview.localhost` to `img-src` and `media-src` in `tauri.conf.json`.\n- UI: redesigned `QualityPickerModal` into a wider two-column modal (`max-w-4xl`) with compact **Resolution** pills + **Codec & Format** cards (preserving preferred codec across switches), always-visible **Trim Clip**, **Embed Subtitles** / **Convert To**, expandable **Advanced Format Selector**, and live footer summary pill. Enhanced shared `ClipTrimmer` with hybrid `<video>` → storyboard → thumbnail preview, Play/Pause, scrubbing, **Set Start Here** / **Set End Here**, immediate cleanup on collapse/close, and lazy format loading in `PreviewCard`. Updated `CHANGELOG.md` and `FEATURES.md`.\n- Verified: Clippy 0 warnings, `tsundoku_lib` 19/19, `tsundoku_core` 1711/1712 (incl. loopback proxy & storyboard tests; `pending::tests::a_burst_of_changes_sends_a_few_notices_and_then_the_last` passed standalone 1/1 in 0.45s), `tsc -b` + ESLint 0 warnings + Vitest 85/85 (772 tests), and live Chromium verification at `1280x850` & `760x850` in Dark & Light themes (0 console/page errors). Caught and fixed inline `PreviewCard` Trim Clip vertical clipping (`sm:w-64` side-by-side layout with transport bar in right column when collapsed) and confirmed `allInsideCard: true` and single-row transport bar in `Choose Quality…`.\n- Moved to `review` with linked manual check for live real-site YouTube `<video>` proxy scrubbing and DASH/auth storyboard fallback in the desktop app.",
+      "created_at": "2026-12-20T06:34:34Z",
+      "updated_at": "2026-12-20T06:34:34Z"
+    }
+  ],
+  "effort": "l",
+  "template": "improvement",
+  "review_since": "2026-12-20T06:34:34Z",
+  "changelog_entry": "Redesigned Choose Quality into a two-column dialog with compact Resolution pills, Codec & Format cards, always-visible options, and hybrid clip preview (v0.2.234).",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-153/Screenshot 2026-12-20 063036.png"
+    }
+  ],
+  "created_at": "2026-12-20T05:30:37Z",
+  "updated_at": "2026-12-20T06:34:34Z",
+  "closed_at": null
+}

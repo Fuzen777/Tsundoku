@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "running-in-the-background-notifications",
+  "title": "Running in the Background: Notifications",
+  "steps": "Was TESTING.md item 35 · 0.1.17, 0.1.45.\n\n1. With the window hidden or behind Zen: a copied link says it was added to Pending (or started, with Download Right Away); the shortcut and the bookmark say what they added; Start All Pending in the tray says how many started. Clicking one opens Tsundoku.\n2. A failing download (the `Z:\\` rule) → \"Couldn't Download\" with its title; several failing together → \"Couldn't Download 3 Links\".\n3. Once every download started since the queue was idle has ended → \"All 3 downloads finished\", or \"2 of 3 downloads finished · 1 failed\". Cancelled ones don't count.\n4. Settings → Adding Links: Show Notifications, Notify When a Download Fails and Notify When Downloads Finish each turn theirs off.\n\nLinks: A download that fails on purpose (the `Z:\\` rule): add a rule \"When the title contains zoo\" with Save In set to a drive you don't have, such as `Z:\\Nowhere`. The short video then fails with \"Couldn't create the download folder.\" Turn the rule off when you're done.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:55Z",
+  "updated_at": "2026-12-10T04:56:55Z"
+}

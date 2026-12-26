@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-remote-7z-and-rar-peeking-and-selective",
+  "title": "Previews and Picking: Remote 7z and RAR Peeking and Selective Download",
+  "sections": {
+    "main": [
+      {
+        "header": "Labels & Hints",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.3.3 or newer, open Settings → Downloads → Archives and check the archive inspection toggle.",
+            "expected": "The toggle reads Inspect Remote Archives with .zip, .7z, and .rar in the hint."
+          },
+          {
+            "id": "m-2",
+            "text": "Open a rule in Rules → Advanced and check the archive inspection override.",
+            "expected": "The override reads Inspect Remote Archives with .zip, .7z, and .rar in the hint."
+          }
+        ]
+      },
+      {
+        "header": "Selective Download",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Add a real direct HTTP(S) non-solid or multi-block solid .7z link supporting Accept-Ranges: bytes, click Inspect Contents, untick one file, and click Download.",
+            "expected": "Only the needed block(s) download and extract."
+          },
+          {
+            "id": "m-4",
+            "text": "Add a non-solid single-volume .rar link (RAR4 or RAR5) and selectively download one entry.",
+            "expected": "Only that entry's byte span is fetched and extracted."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Solid & Unsupported Archives",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Add a single-block solid .7z or solid .rar link, click Inspect Contents, then click Download.",
+            "expected": "A read-only preview appears with no checkboxes, a neutral solid-archive note, and History marks kept; Download fetches the full archive."
+          },
+          {
+            "id": "s-2",
+            "text": "Add a multi-part .part1.rar, encrypted .7z/.rar, or non-Range server link.",
+            "expected": "Tsundoku falls back permanently to whole-archive download without re-probing."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-163"
+  ],
+  "runs": [
+    {
+      "id": "f2f86e48-4a63-4d74-9d60-a7075bce9217",
+      "result": "partial",
+      "evidence": "Verified locally with mock HTTP Range-server Rust tests (7z non-solid 2-request peek + selective block extract, multi-block solid skipping untouched block, single-block solid read-only + fallback to whole, encrypted header/content, no-Range, cross-origin credential stripping; RAR5/RAR4 non-solid peek + real unrar_sys extraction, solid read-only + fallback, real WinRAR multi-part/encrypted fixtures, hop cap, timeout, redirect credential stripping), Vitest 86/86 (772/772), and live Chromium UI check at 1280x850 Dark/Light (0 console/page errors). Remaining: real-world public host testing in the desktop build.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-20T23:35:40Z"
+    }
+  ],
+  "created_at": "2026-12-20T23:35:40Z",
+  "updated_at": "2026-12-26T01:12:08Z"
+}

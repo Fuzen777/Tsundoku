@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "history-export-urls-txt-and-csv-csv",
+  "title": "History: Export URLs (.txt) and CSV (.csv)",
+  "sections": {
+    "main": [
+      {
+        "header": "Export URLs & CSV",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.186 or later, open History with several downloads (including posts, torrents, and items with commas or quotes in titles), then click Export > \"Export URLs (.txt)…\".",
+            "expected": "The native Save File dialog suggests tsundoku-history-YYYY-MM-DD.txt and writes one deduplicated URL per line in UTF-8."
+          },
+          {
+            "id": "m-2",
+            "text": "Click Export > \"Export CSV (.csv)…\" and open the saved file in Excel.",
+            "expected": "A UTF-8 BOM CSV opens cleanly in Excel with Title, Uploader, Site, Origin, Kind, Preset, URL, Downloaded At (ISO 8601), File Size (Bytes), On Disk, and File Path columns."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Selected Rows Export",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Tick two items in History and click \"Export Selected (2)\" > \"Export CSV (.csv)…\".",
+            "expected": "Only the two selected rows are exported in the current sort order."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-094"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T20:54:12Z",
+  "updated_at": "2026-12-26T01:12:03Z"
+}

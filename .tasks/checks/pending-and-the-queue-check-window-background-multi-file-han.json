@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-check-window-background-multi-file-han",
+  "title": "Pending and the Queue: Check Window Background Multi-File Handoff",
+  "sections": {
+    "main": [
+      {
+        "header": "Background Check Handoff",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.3.20 or newer, queue a multi-file check-gated download (for example, a MediaFire shared folder with 2 or more files behind a check) and click Open Check on its row.",
+            "expected": "The check window opens for File 1."
+          },
+          {
+            "id": "m-2",
+            "text": "Pass the check for File 1 so the check window hides while saving File 1, immediately switch focus to another application (or minimize Tsundoku), and wait for File 1 to finish saving.",
+            "expected": "The check window does not pop up or steal focus over the other app, and Tsundoku sends a warning notification (Windows toast or Custom Stacking Notification) naming the site and remaining file count."
+          },
+          {
+            "id": "m-3",
+            "text": "Click the notification.",
+            "expected": "Tsundoku comes to the front on Downloads, where the row still waits with Open Check ready for File 2."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Foreground Behavior",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Repeat passing the check for File 1 while keeping Tsundoku focused in the foreground.",
+            "expected": "When File 1 finishes saving, the check window navigates directly to File 2 and focuses as before."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-173"
+  ],
+  "runs": [
+    {
+      "id": "a905ae27-a5ca-49c9-b11a-0ceabd856a76",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed including new Rust unit tests for handoff_after_window_download and check_next_file_body. Live multi-file site check requires human interaction.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-25T01:46:56Z"
+    }
+  ],
+  "created_at": "2026-12-25T01:46:56Z",
+  "updated_at": "2026-12-26T01:12:04Z"
+}

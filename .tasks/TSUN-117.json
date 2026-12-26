@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-117",
+  "aliases": [],
+  "title": "Browser Hand-Over: Support Two-Phase Late Take and Generous Timeouts on Slow Connections",
+  "description": "## Steps to Reproduce\n\nVery slow internet was the cause I think.\n\n## Expected\n\n## Actual\n\ngemini-chan-antigravity-pet-v2.0.0.zip: left to the browser (no answer in time)\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 43000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "f349d9a9-e959-49a0-bfad-dc8691af14c5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n1. **Two-Phase Hand-Over (Short Header Hold + Late Take While Browser Downloads)**:\n   - **Phase 1 (`onHeadersReceived` hold)**: Keep the blocking header hold short (`HOLD_MS = 3s` direct, `REDIRECT_HOLD_MS = 6s` redirected) so the browser never feels frozen on dead links, slow servers, or one-time refusals.\n   - **Phase 2 (Late Take instead of aborting)**: Do **not** abort `ask('offer')` when Phase 1 expires (`tsundoku/browser-extension/handover.js`, lines 1170–1332). Instead, start `ask('offer', { offer, mode: 'take' }, LATE_TAKE_MS)` with a generous deadline (e.g. `30_000` ms, also updating `ANSWER_MS` to match, comfortably covering slow connections and `helper.rs`'s `APP_START_WAIT = 10s` cold start), and race it against the Phase 1 hold timer:\n     - If Tsundoku answers within `holdMs`: cancel at headers directly (`{ cancel: true }`) exactly as today.\n     - If Phase 1 expires first: return `{}` immediately so the browser starts downloading cleanly, while keeping the `offer` request alive in the background.\n     - When Tsundoku's reply arrives within `LATE_TAKE_MS` with `take: true, match: true`: locate the browser download linked via `recentHeaders` / `offerByDownloadId` (waiting briefly if `downloads.onCreated` hasn't fired yet — handle that millisecond race cleanly, and extend `RECENT_HEADER_MS` to `>= 30_000` ms), then call `cancelBrowserDownload(downloadId)`:\n       - Still `in_progress` (and not saved to a custom picked folder) → cancel & erase the browser copy, send `decision { cancelled: true, answered: true, ... }`, and Tsundoku takes over using its already-opened stream.\n       - Already `complete` → send `decision { cancelled: false, browserFinished: true, path, bytes, downloadId }` so Tsundoku adopts it cleanly.\n       - Already cancelled by the user (`USER_CANCELED`) → do not take; send `decision { cancelled: false, ... }` so Tsundoku drops the held stream.\n2. **Automatic Generous Defaults Only (No Settings Clutter)**: Keep Settings → Browser clean without adding timeout knobs. Raise `tsundoku/core/src/browser/look.rs`'s `ANSWER_WAIT` from `15s` to `25s` (inside the extension's `30s` `LATE_TAKE_MS` window so server stalls report `LeftReason::NoAnswer` rather than silent `NoReply`).\n3. **Quiet Until Final Verdict + Honest Adopt Feedback**:\n   - Stay quiet when Phase 1 releases headers — do **not** flash a premature red `\"Left to the browser — no answer in time\"` toast while Tsundoku is still checking. Only emit a toast once the final outcome resolves (`Taken by Tsundoku`, `Adopted by Tsundoku`, duplicate, or final failure/timeout after `LATE_TAKE_MS`).\n   - Fix `handover.js` (`fromApp` `type === 'adopted'`, line 812) and `popup.js` so an earlier warning/timeout toast never suppresses a subsequent `\"Adopted by Tsundoku\"` confirmation toast (only suppress duplicate success toasts), and update popup `records` when an offer is later adopted instead of leaving a stale `\"left to the browser\"` line.\n\n**Current state**:\n- `tsundoku/browser-extension/handover.js` hard-aborts `ask('offer')` at `HOLD_MS = 3000` / `REDIRECT_HOLD_MS = 6000` on `via: \"headers\"` downloads (lines 46–48, 1177, 1320), even though `via: \"downloads\"` already supports `cancelBrowserDownload(id)` with `ANSWER_MS = 20_000` (line 1543).\n- `tsundoku/core/src/browser/look.rs` sets `connect_timeout(ANSWER_WAIT)` (15s) on `client()` and skips `request.timeout(ANSWER_WAIT)` when `keep_response == true` (line 181), leaving post-connect header stalls unbounded.\n- `tsundoku/core/src/browser/bridge.rs` (`looked()` line 874) still inserts a `PendingTake` holding an open HTTP `Response` for `PENDING_TAKE_TIMEOUT` (15s) even when `decision { answered: false }` already arrived before the slow probe finished.\n\n**Assumed, not discussed**:\n- Drop late `ProbeBody::Stream` immediately in `bridge.rs::looked()` if the offer was already decided/abandoned or the connection closed (no dangling 15s open socket).\n- Guard post-connect header stalls in `look.rs` with a sensible per-read idle timeout (e.g. `read_timeout` of 30s on `look::client()`, checking `direct_runner.rs` streaming so slow-speed downloads keep flowing as long as bytes arrive without falsely timing out mid-body).\n- Preserve `picked_folder` protection if the user chose a custom Save As folder after Phase 1 released headers.\n- Bump `tsundoku/browser-extension/manifest.json` version so Tsundoku repacks the `.xpi` and surfaces the update indicator.\n- Add Rust unit tests (`bridge.rs`, `look.rs`, `seen.rs`), extension Vitest tests (Phase 1 fast take, Phase 2 late take, `onCreated` race, late Adopt, user-cancelled browser download, non-suppressed Adopt toast), and a slow-response test case (>3s direct delay) in `Scripts\\Test-Browser.cmd`.\n\n**Effort (`m`)**: Self-contained two-phase hand-over refactor in `browser-extension` (`handover.js`, `popup.js`, `confirmations.js`, `manifest.json`) plus `core/src/browser/{bridge,look,seen}.rs` timeout/cleanup fixes and Rust/Vitest/Browser-E2E tests.",
+      "created_at": "2026-12-18T19:34:25Z",
+      "updated_at": "2026-12-18T19:34:25Z"
+    },
+    {
+      "id": "7e57be71-5a13-46c9-9a4d-da6d04cfceeb",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented and verified TSUN-117 (v0.2.188, extension 0.5.6).\n\n- `tsundoku/core/src/browser/look.rs`: raised `ANSWER_WAIT` from 15s to 25s (inside the extension's 30s `LATE_TAKE_MS` window) and configured blocking `connect_timeout` + `timeout` so post-connect header stalls during Take mode fail cleanly as `LeftReason::NoAnswer` while slow streaming bodies keep flowing. Added header-stall and slow-chunk streaming socket tests.\n- `tsundoku/core/src/browser/bridge.rs` & `seen.rs`: added `isPickedFolder` RPC, `pickedFolder` / `userCancelled` handling in `decision()`, and `closed_offers` / connection checks in `insert_pending_take()` so late probes for abandoned/disconnected offers drop immediately instead of holding open HTTP streams for 15s. Added Rust unit tests.\n- `tsundoku/browser-extension/{twoPhase.js,handover.js,confirmations.js,popup.js,manifest.json}` & `tsundoku/core/src/browser/extension.rs`: bumped extension to `0.5.6`, kept blocking `onHeadersReceived` at 3s/6s while keeping the `offer` query alive in Phase 2 up to 30s (`RECENT_HEADER_MS = 35_000`, `createHeaderDownloadTracker` closing the `downloads.onCreated` race), suppressed premature Phase 1 error toasts, fixed duplicate/warning suppression so delayed `Adopted by Tsundoku` toasts always appear after warnings, and updated popup `records` in place. Added Vitest tests in `tsundoku/src/extensionTwoPhase.test.ts` and `extensionConfirmations.test.ts`, and slow-direct coverage in `Scripts/browser-test/run.mjs`.\n- Verification: `node --check Scripts\\browser-test\\run.mjs` and `Scripts\\Check.cmd` both exited 0 (52 `browser::` Rust tests + all Vitest `62` files / `626` tests passed). Added Koma check for live slow-connection Zen verification.",
+      "created_at": "2026-12-18T21:23:16Z",
+      "updated_at": "2026-12-18T21:23:16Z"
+    }
+  ],
+  "effort": "m",
+  "template": "bug",
+  "review_since": "2026-12-18T21:23:16Z",
+  "changelog_entry": "Fixed two-phase browser hand-over on slow connections (TSUN-117, v0.2.188, extension 0.5.6): short 3s/6s Phase 1 header hold, quiet release into 30s Phase 2 late take/adopt (with 25s probe timeout), picked-folder and USER_CANCELED guards, non-suppressed Adopted toasts, and in-place popup record updates.",
+  "created_at": "2026-12-18T19:17:55Z",
+  "updated_at": "2026-12-18T21:23:16Z",
+  "closed_at": null
+}

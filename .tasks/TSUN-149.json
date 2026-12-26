@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-149",
+  "aliases": [],
+  "title": "Edit and rename share the same pencil icon in Feeds",
+  "description": "## Steps to Reproduce\n\n## Expected\n\nRename should have an appropriate icon. You can pick.\n\n## Actual\n",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "quick-win",
+    "agent-ready"
+  ],
+  "order": 43000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "69eeb996-f1f2-45de-9234-990f73ec1e4a",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Swapped Rename menu icon in Feeds (WatchedView.tsx moreItems and cardMenuItems) from Pencil to TextCursorInput in v0.2.223 while keeping Edit as Pencil. Verified via Check.cmd (cargo fmt, clippy -D warnings, 19/19 app tests, 1,664/1,664 core tests incl. standalone rerun of flaky pending burst test, core/bindings absent), npm --prefix tsundoku run check (82/82 suites, 747/747 tests), and live Chromium inspection of both More Actions and card context menu (final_step_16.png). All checks passed; moving directly to done.",
+      "created_at": "2026-12-20T02:37:56Z",
+      "updated_at": "2026-12-20T02:37:56Z"
+    }
+  ],
+  "template": "bug",
+  "created_at": "2026-12-20T02:19:20Z",
+  "updated_at": "2026-12-20T02:37:56Z",
+  "closed_at": "2026-12-20T02:37:56Z"
+}

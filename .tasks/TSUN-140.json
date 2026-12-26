@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-140",
+  "aliases": [],
+  "title": "Protocols & Accelerators: Extra Protocols and Specialized Site Helpers (FTP, eD2k, HuggingFace, arXiv)",
+  "description": "Evaluate and add support for additional protocols or specialized site helpers such as FTP/FTPS, eD2k, HuggingFace repo/model file-tree downloads, GitHub mirror acceleration, or arXiv paper + BibTeX helpers. Inspired by Ghost Downloader 3's protocol and site packs.",
+  "type": "feature",
+  "status": "parked",
+  "priority": 4,
+  "labels": [
+    "later"
+  ],
+  "order": 53000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "f80bdf10-347d-48b8-a19a-85a4b7bfbc2b",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "**Deferred**\n\n- **Why Deferred:** Deferred to Later during 2026-12-19 TSUN-098 Ghost Downloader 3 audit; HTTP, BitTorrent, yt-dlp, gallery-dl, and existing file hosts cover primary workflows.\n- **Trigger:** Revisit when downloading regularly from FTP/FTPS, HuggingFace repos, eD2k, or arXiv papers makes dedicated support worthwhile.",
+      "created_at": "2026-12-19T17:11:14Z",
+      "updated_at": "2026-12-19T17:11:14Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "created_at": "2026-12-19T17:10:59Z",
+  "updated_at": "2026-12-19T17:11:14Z",
+  "closed_at": null
+}

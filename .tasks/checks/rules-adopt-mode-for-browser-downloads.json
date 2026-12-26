@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "rules-adopt-mode-for-browser-downloads",
+  "title": "Rules: Adopt Mode for Browser Downloads",
+  "sections": {
+    "main": [
+      {
+        "header": "Rule Setup & Adoption",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.149 or newer, install or update the shipped Tsundoku browser extension (0.5.2) from Settings → Browser & Capture → Show Extension File into Zen/Firefox, then open Rules and inspect Small Browser Downloads (Source is Browser AND Size is under 5 MB).",
+            "expected": "Its sentence shows \"Adopts browser downloads once finished\", and untouched disabled starter copies from earlier versions show Adopt in Edit → Advanced → Take Browser Downloads (Leave as Is | Take | Adopt | Leave)."
+          },
+          {
+            "id": "m-2",
+            "text": "Enable Small Browser Downloads and download a fresh file under 5 MB in the browser, even with global Take Browser Downloads off.",
+            "expected": "The download completes uninterrupted directly in the browser (no hold/cancel probe toast while downloading), then Tsundoku adopts it automatically: moving and renaming by Rules, unpacking if configured, recording History, erasing the browser's download entry, updating Page Restyling to downloaded, and showing the \"Adopted by Tsundoku\" in-page toast."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Re-Downloads & Bypasses",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Re-download the same file under 5 MB normally.",
+            "expected": "Normal re-download is caught upfront locally and sent to Pending (Downloaded Before) before the browser downloads it."
+          },
+          {
+            "id": "s-2",
+            "text": "Re-download the same file under 5 MB with Shift+Alt+click.",
+            "expected": "Shift+Alt+click lets the download finish and re-adopts it."
+          },
+          {
+            "id": "s-3",
+            "text": "Start a file download under 5 MB using manual Save As… into another folder or Alt+click.",
+            "expected": "It remains untouched in the browser and is never adopted or intercepted."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-067"
+  ],
+  "runs": [
+    {
+      "id": "e518fd05-9ef7-4155-b4b6-bef74ad0fe36",
+      "result": "partial",
+      "evidence": "Verified in v0.2.149 (commit 6ed6101): Scripts\\Check.cmd exited 0 (cargo fmt, clippy -D warnings, cargo test --workspace [1431 core + 13 lib + 8 libtorrent passed], tsc -b, eslint --max-warnings 0, 55 Vitest files / 554 tests passed) plus Playwright UI smoke test (verify_tsun067.py) verifying Small Browser Downloads Adopt default, 4-way RuleEditor toggle, autosave, and updated row summaries with zero console/page errors. Live Zen/Firefox extension download + toast verification left for user check.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T20:39:42Z"
+    }
+  ],
+  "created_at": "2026-12-13T20:39:13Z",
+  "updated_at": "2026-12-26T01:12:09Z"
+}

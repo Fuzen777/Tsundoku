@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-013",
+  "aliases": [],
+  "title": "When pasting several links from different sources, they are read sequentially instead of concurrently",
+  "description": "",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 9000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "60f38a72-2c35-4c85-9ac0-d626ab8842a4",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Per-site concurrency**: Strictly **1 concurrent read per site** (`sites::site_of` key, matching `WatchedSources`), still respecting `paced_until` (Pacing pauses) and `site_waits()` (429 cooldowns and Pixiv warning holds).\n2. **Global concurrency**: Follow **`Settings → Downloads → Downloads at Once`** (`DownloadSettings::most_at_once()`, default 2, 1–10 or Unlimited) so concurrent pending reads across different sites match the user's configured concurrency budget without introducing a duplicate setting.\n3. **Core refactor**: Replace `PendingLinks::open`'s single `read_links` thread and `Contents.reading: Option<(i64, CancelToken)>` (`tsundoku/core/src/pending/mod.rs`) with a concurrent scheduler tracking `reading: HashMap<i64, CancelToken>` and active site keys, excluding sites currently reading in `readable()` and cancelling individual reads cleanly on `remove()`.\n\n**Current state**: `PendingLinks::open` spawns one worker thread processing one link at a time even across completely unrelated sites. Underlying helpers (`creator_pictures::noting`, `pixiv_account::gallery_dl_config`, `KeptReader`, `process::run`, `same_video` dedupe) are already thread-safe or mutex-guarded.\n\n**Assumed, not discussed**: Short links (`bit.ly`, `t.co`) and mirrors (`multiup.io`) resolve inside `preview::read_with_tools`, so at dispatch time they group by the shortener/mirror host; if `Downloads at Once` is set to Unlimited, apply a safe practical ceiling or follow `most_at_once()` cleanly while keeping 1-per-site intact so different domains still parallelize without crashing on huge bookmark drops.\n\n**Effort (`m`)**: Refactoring `PendingLinks` reader loop and state tracking in `core/src/pending/mod.rs` + concurrency/cancellation unit tests.",
+      "created_at": "2026-12-11T14:19:43Z",
+      "updated_at": "2026-12-11T14:19:43Z"
+    },
+    {
+      "id": "aa01f63a-76f9-45c8-8868-323726d144df",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented and verified in v0.2.124 (commit d59ee84, tag v0.2.124).\n\n- Replaced `Contents.reading: Option<(i64, CancelToken)>` with `HashMap<i64, ActiveRead>` keyed by canonical `sites::site_of` key in `tsundoku/core/src/pending/mod.rs`.\n- Replaced sequential `next_to_read` with `next_batch_to_read` + worker spawning in `read_links`, strictly limiting concurrency to 1 active read per canonical site and `Downloads at Once` globally (`clamped` at `downloads::MAX_AT_ONCE = 10` when Unlimited), with an RAII `FinishRead` guard that frees slots and wakes the scheduler on every exit path (and records `paced_until` atomically before releasing the slot).\n- Wired `PendingLinks::wake_reader` in `tsundoku/src-tauri/src/downloads.rs` (`save_download_options`) so concurrency increases wake waiting sites immediately.\n- Added 5 concurrency/cancellation/deduplication unit tests in `tsundoku/core/src/pending/tests.rs` and updated cross-site ordering assertions in existing pacing/429/copied-listing tests.\n- Stress-tested `pending::tests` (65/65 passed across 3 consecutive runs) and passed full `Scripts\\Check.cmd` (1,321 core tests: 1,309 passed, 12 ignored; 12 lib tests; 19+8 libtorrent tests; `tsc -b`; `eslint --max-warnings 0`; and 39 Vitest files / 470 tests).",
+      "created_at": "2026-12-13T05:17:20Z",
+      "updated_at": "2026-12-13T05:17:20Z"
+    }
+  ],
+  "effort": "m",
+  "review_since": "2026-12-13T05:17:20Z",
+  "changelog_entry": "Updated Pending's background reader to process links from distinct sites concurrently (1 per canonical site, up to Downloads at Once, capped at 10 when Unlimited) while preserving per-site pacing, 429 cooldown waits, Pixiv warning holds, single-link cancellation, and duplicate detection.",
+  "created_at": "2026-12-05T14:56:18Z",
+  "updated_at": "2026-12-13T05:17:20Z",
+  "closed_at": null
+}

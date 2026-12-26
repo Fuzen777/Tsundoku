@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-174",
+  "aliases": [],
+  "title": "Browser Extension: Discrete Icon-Only Floating Video Button",
+  "description": "## Current\n\nDrag Handle + Icon + Text + X\n\n## Proposed\n\nIcon only, dismissing happens in the extension settings, we can already drag from anywhere so the handle is purely informative.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 44000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "5e2fbdd8-43cc-48ed-9d23-9e91be147ea6",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Icon-only resting button with Tsundoku brand mark (`tsundoku/browser-extension/videoOverlay.js`)**:\n   - Remove the 6-dot drag grip (`.ts-grip`), resting `\"Tsundoku\"` text label, and `X` hide button (`.ts-hide`).\n   - Render the resting state as a compact circular **~28×28 px** glass button (`border-radius: 9999px`) with **subtle resting opacity (~0.65 → 1.0 on hover, focus, or drag)** using **Tsundoku's stack + down-arrow brand mark** (derived from `tsundoku/browser-extension/icon.svg`, constructed via `createElementNS` SVG using `currentColor` / `--accent` so it adapts to light/dark/accent themes).\n   - Keep drag-to-reposition from anywhere on the button (`DRAG_THRESHOLD_PX = 5`, saving per-host corner/offset placement) and update the tooltip to note dragging (e.g., `\"Send Video to Tsundoku · Drag to Reposition\"`).\n2. **Temporary pill expansion for click feedback**:\n   - Only while sending (`Sending…`) or showing a result (`Sent`, `Already Here`, `DRM`, `Play Video`, `Offline`, `Failed`) for ~2.4 s, briefly expand the circle into a compact pill showing the status icon (spinner / check / alert) + status text, then collapse back to the circular icon-only brand mark (respecting `prefers-reduced-motion`).\n   - Re-run `positionForActiveVideo()` on expand and collapse so right-anchored buttons expand leftward inside the video bounds without clipping or jumping off-screen.\n3. **Always-visible \"Hide on This Site\" toggle in extension popup (`popup.html`, `popup.js`)**:\n   - Replace the hidden-only `#floating-video-site-row` (*\"Hidden on This Site — [Show]\"*) with an always-visible **\"Hide on This Site\"** switch whenever the popup is open on an eligible `http(s)` site and **Show Floating Video Button** is enabled (matching **Page Restyling → Pause on This Site** directly below it).\n   - Keep the extension **Options** page's hidden-sites list and Reset Positions button in sync via `floatingVideoHiddenSites`.\n\n**Current state**:\n- `tsundoku/browser-extension/videoOverlay.js:322-605` builds `.ts-pill` with `.ts-grip`, `.ts-action` (`iconWrap` + `labelEl`), and `.ts-hide`, with `setStatus` toggling text/tone for 2400 ms and `positionForActiveVideo` clamping to the active `<video>` rect.\n- `tsundoku/browser-extension/icon.svg` defines the stack + down-arrow brand mark.\n- `tsundoku/browser-extension/popup.html:890-900` and `popup.js:751-762` currently hide `#floating-video-site-row` unless `isFloatingVideoHidden` is already true.\n\n**Assumed, not discussed**:\n- Bump the extension version in `tsundoku/browser-extension/manifest.json` so Tsundoku surfaces the updated `.xpi` for reinstall.\n- Update extension/Vitest tests covering `videoOverlay` / `popup` per-site hiding and icon-only layout, plus `FEATURES.md` if it describes the old pill layout or `X` button.\n\n**Effort (`s`)**: Focused UI/CSS/DOM update in `videoOverlay.js`, `popup.html`, `popup.js`, and `manifest.json` plus targeted Vitest updates.",
+      "created_at": "2026-12-24T02:00:09Z",
+      "updated_at": "2026-12-24T02:00:09Z"
+    },
+    {
+      "id": "c0ed0e8d-c5a0-4ced-a4f1-6a59e8a322f8",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Redesigned `tsundoku/browser-extension/videoOverlay.js` as a compact circular `28×28` glass button using Tsundoku's stack + down-arrow brand mark (`icon.svg` paths via `createElementNS`, no `innerHTML`), resting at `0.65` opacity (rising to `1` on hover/focus/drag/expanded), removing the drag grip, resting text label, and `×` hide button while keeping drag-from-anywhere and expanding briefly into a status pill on click feedback (re-running `positionForActiveVideo()` on expand/collapse). Replaced the hidden-only `Show` button row in `popup.html`/`popup.js` with an always-visible **Hide on This Site** switch when enabled on an eligible host. Bumped extension manifest/tests/preview strings to `0.5.16`, updated `FEATURES.md`, and added Vitest coverage in `tsundoku/src/extensionVideoButton.test.ts`.\n- **Verification**: `Scripts\\Check.cmd` passed on rerun after two unrelated flaky `tsundoku-core` timing/access-denied tests (`tools::install::tests::waits_for_the_old_copy_to_stop_running`, `watched::tests::scheduler_thread_runs_after_settle_and_stops_on_drop`) passed cleanly — `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tsc -b`, `eslint . --max-warnings 0`, and Vitest (89 files, 794 tests passed). Bumped version to `0.3.21`. Created manual check in Koma for live Zen/Firefox visual verification.",
+      "created_at": "2026-12-25T01:54:50Z",
+      "updated_at": "2026-12-25T01:54:50Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "subproject": "browser-extension",
+  "created_version": "0.3.4",
+  "review_since": "2026-12-25T01:54:50Z",
+  "changelog_entry": "**Browser Extension** - Redesigned the floating video button as a discrete circular icon-only Tsundoku button with brief pill feedback and an always-visible Hide on This Site switch in the popup.",
+  "created_at": "2026-12-24T01:40:45Z",
+  "updated_at": "2026-12-25T01:54:50Z",
+  "closed_at": null
+}

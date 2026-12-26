@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-023",
+  "aliases": [],
+  "title": "Pending ⇒ RMB Menu to change rule + RMB on a header for the same thing in bulk",
+  "description": "## Current\n\nMissing, details pane only.\n\n## Proposed\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 15000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-001",
+    "TSUN-005",
+    "TSUN-014"
+  ],
+  "comments": [
+    {
+      "id": "1be666e9-a038-48d5-8e2b-7be0f5f12dbf",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **List-view RMB menus across the app**: Add matching right-click `ContextMenu`s to List-view rows in **Pending (`PendingRow`), Downloads (`QueueRow`), and History (`HistoryRow`)** (not only Masonry/Gallery tiles) so RMB actions work consistently in every layout.\n2. **Pending item & group header RMB actions**:\n   - Add `Apply a Rule…` submenu (with Manual / Automatic group headers via `ContextMenu.tsx` — see `@TSUN-001`) + `Use the Matching Rules` (shown when the item, or any eligible item in the group, has a picked rule).\n   - Also include **`Change Folder…`** and **`Use the Usual Folder`** alongside Rules (matching `torrentMoves.ts` on Torrents).\n3. **Eligibility & bulk execution**:\n   - Omit Rules/Folder actions on `Needs Attention` (`NeedsPicking`) and `In Downloads` (`inQueue`) items and their group headers. Allow them on unread, `needsPassword`, and `failed` links.\n   - Group header actions apply to the whole group (`wholeGroups.get(path)`, even past the 200-item page) using the shared bulk commands (`set_pending_rules`, `set_pending_folders` — see `@TSUN-005`).\n\n**Current state**: `ContextMenu.tsx` already supports submenus (used by Torrents), `ItemTileProps.menuItems` needs widening from `MenuItem[]` to `ContextMenuItem[]`, and `HeadingAction` (`components/ArrangedList.tsx:146`) needs a non-inline submenu variant. `ContextMenu.tsx` also needs `item.group` section headers + index keys (`@TSUN-001`).\n\n**Effort (`m`)**: Submenu support on `HeadingAction` & `ItemTileProps`, `ContextMenu` group headers (if not yet done via `@TSUN-001`), bulk core commands (shared with `@TSUN-005`), and List-row RMB menus in Pending, Downloads, and History.",
+      "created_at": "2026-12-11T14:20:14Z",
+      "updated_at": "2026-12-11T14:20:14Z"
+    },
+    {
+      "id": "0f255c79-c88c-45f5-af47-a6104f204de7",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented and verified in v0.2.122 (commit 21350f3, tag v0.2.122).\n\n- Added non-inline submenu variant (`HeadingSubmenuAction` + `HeadingDirectAction`) to `HeadingAction` in `tsundoku/src/components/ArrangedList.tsx` and widened `ItemTileProps.menuItems` to `ContextMenuItem[]` in `tsundoku/src/components/ItemTiles.tsx`.\n- Added shared `pendingDestinationMenuItems` in `tsundoku/src/pendingBatch.ts` + counted batch labels in `tsundoku/src/strings.ts` and 5 new Vitest cases in `tsundoku/src/pendingBatch.test.ts`.\n- Wired single-item rule/folder menus (`PendingRow`, `PendingTile`) and bulk group-heading rule/folder menus (`groupActions` via `wholeGroups`, using `setPendingRules` / `setPendingFolders`) in `tsundoku/src/views/PendingView.tsx`, omitting `Needs Attention` and `In Downloads`.\n- Passed `Scripts\\Check.cmd` (1,316 core tests, 12 lib tests, 19+8 libtorrent tests, `tsc -b`, `eslint --max-warnings 0`, and 38 Vitest files / 464 tests) and Playwright verification across Pending List, Pending group headers, Masonry/Gallery tiles, Downloads List, and History List with 0 console/page errors.",
+      "created_at": "2026-12-13T04:52:15Z",
+      "updated_at": "2026-12-13T04:52:15Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-13T04:52:15Z",
+  "changelog_entry": "Added Apply a Rule… (with Manual/Automatic rule submenus), Use the Matching Rules, Change Folder…, and Use the Usual Folder to right-click menus on eligible Pending items (List, Masonry, Gallery) and Pending group headings (bulk across the full group).",
+  "created_at": "2026-12-11T00:14:30Z",
+  "updated_at": "2026-12-13T04:52:15Z",
+  "closed_at": null
+}

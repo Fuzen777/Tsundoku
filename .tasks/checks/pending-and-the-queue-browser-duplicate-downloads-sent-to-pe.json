@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-browser-duplicate-downloads-sent-to-pe",
+  "title": "Pending and the Queue: Browser Duplicate Downloads Sent to Pending",
+  "sections": {
+    "main": [
+      {
+        "header": "Duplicate Capture",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.143 or newer with browser extension 0.5.1 installed and Take Browser Downloads enabled, download a direct file from the browser and wait for it to finish into History, then trigger the exact same file download in the browser again.",
+            "expected": "The browser download is cancelled, an in-page toast shows \"Already downloaded — sent to Pending\", the extension popup lists \"downloaded before (sent to Pending)\", Seen in the Browser shows Downloaded Before (\"Previously downloaded on ... — sent to Pending.\"), and the Already Downloaded desktop/custom notification says \"sent to Pending\" and opens Pending when clicked."
+          },
+          {
+            "id": "m-2",
+            "text": "Open Pending and click Start All.",
+            "expected": "The duplicate direct download sits under Downloaded Before (Ready, showing when it was downloaded previously) and Start All skips it."
+          },
+          {
+            "id": "m-3",
+            "text": "Set a custom folder, rule, or rename on the Pending duplicate, then click Download Again in the same session.",
+            "expected": "It starts directly in Downloads (bypassing yt-dlp and gallery-dl), honors the chosen rule, folder, and rename, and re-downloads using the browser headers and cookies."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Deduplication & Restart",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "With a duplicate item already sitting in Pending and given a custom folder, rule, or rename, click the same download again in the browser.",
+            "expected": "Only one row remains in Pending, updated with the fresh link while preserving the chosen folder, rule, and rename."
+          },
+          {
+            "id": "s-2",
+            "text": "Trigger the duplicate again so it sits in Pending, restart Tsundoku, verify it still sits under Downloaded Before, and click Download Again.",
+            "expected": "It still downloads using live extension getCookies, or fails cleanly with Open Source Page if a one-time signed URL expired (after which holding Shift+Alt+click in the browser takes it straight to Downloads)."
+          }
+        ]
+      },
+      {
+        "header": "Torrent Routing",
+        "items": [
+          {
+            "id": "s-3",
+            "text": "Trigger a previously downloaded .torrent or magnet: link in the browser.",
+            "expected": "Duplicate torrent and magnet links continue routing directly to Torrents as before."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-056"
+  ],
+  "runs": [
+    {
+      "id": "52b9ce1f-917d-47bb-adfb-7e225c9988e4",
+      "result": "partial",
+      "evidence": "Passed `Scripts\\Check.cmd` (all 1426 `tsundoku-core` tests including new `pending::tests` covering `add_browser_duplicate`, `Start All` skip, repeat-click deduplication preserving overrides, `PendingLinks` SQLite persistence without cookies/headers, `direct_runner` dispatch with in-memory headers & `BrowserCookies` fallback, and `DirectLinkExpired` carrying referring webpage, plus `toast_stack` coalescing and `extensionConfirmations.test.ts`). Live Firefox/Zen extension toast, popup, notification click navigation, and real site cookie/expiry behavior remain for user verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T18:05:36Z"
+    }
+  ],
+  "created_at": "2026-12-13T18:05:36Z",
+  "updated_at": "2026-12-26T01:12:04Z"
+}

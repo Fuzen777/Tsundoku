@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "waiting-and-retrying-1fichier",
+  "title": "Waiting and Retrying: 1fichier",
+  "steps": "Was TESTING.md item 70 · 0.1.114.\n\n1. Paste a 1fichier file link and Download. While 1fichier makes the connection wait, the row says \"1fichier's download limit is used up. Continuing at …\" with its time; then it says Counting Down with the seconds left for about a minute, then downloads. Claude ran this whole path in a test copy on 2026-11-12 (the wait held it until its time, the countdown ran, the file arrived intact), but didn't see how the row looks.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:49Z",
+  "updated_at": "2026-12-10T04:56:49Z"
+}

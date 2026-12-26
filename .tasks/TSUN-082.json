@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-082",
+  "aliases": [],
+  "title": "Torrents: Compact Files Missing Cards and Move Missing Details to Details Panel / Locate",
+  "description": "## Current\n\nEvery finished torrent in the **Files Missing** state renders a full two-line warning `StatusMessage` block underneath its stats on every card (`TorrentsView.tsx:920`):\n- Line 1 repeats the same boilerplate warning on every card (*\"Some of its files are missing or changed since it finished. Locate Files… if they moved, or Restart to download it again.\"*).\n- Line 2 prints the missing filename (`error.detail`), which often duplicates the torrent title already shown at the top of the card.\n\nBecause each card already shows a **Files Missing** chip/stage and a **Locate Files…** button, this wastes substantial vertical space across Rings, Tiles, and especially Compact rows.\n\n## Proposed\n\n- **Remove the inline warning block from `Files Missing` cards**:\n  - Stop rendering the `missing` `StatusMessage` on `TorrentRow` (`TorrentsView.tsx`), restoring normal card/row height across **Rings**, **Tiles**, and **Compact** layouts.\n  - Give the **Files Missing** stage chip/label a subtle warning tint and place the guidance sentence (`strings.torrents.problems.filesMissing`) in its hover tooltip (`data-tooltip`) across all three layouts.\n- **Show missing file details only when inspecting or actively locating**:\n  - Render the missing-files `StatusMessage` (guidance + missing filename detail) inside **`TorrentDetailsPanel`** when the user clicks a `Files Missing` torrent card.\n  - Keep showing the missing filename during **`Locate Files…`**: surface the missing file context in the `Locate Files…` flow (folder picker title when applicable, and keep `actionError` rendering `TorrentError::NotLocated` with the missing filename right on the card if the chosen folder does not match).\n- **Keep `Needs Attention` (`filesGone`) unchanged**:\n  - Unfinished torrents whose partial files went missing (`state === \"needsAttention\"`, `problem.kind === \"filesGone\"`) keep their full inline danger `StatusMessage` on the card.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "design",
+    "quick-win"
+  ],
+  "order": 12000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "2329bb2f-4628-49f8-a0a4-8d31ef13274c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **Card Compactness (`TorrentsView.tsx`, `TorrentRowParts.tsx`)**: Remove the per-card inline `missing` `StatusMessage` block completely for `torrent.state === \"filesMissing\"` across all three layouts (**Rings**, **Tiles**, and **Compact**), restoring normal row height. Keep the existing **Files Missing** stage chip/label (giving it a subtle warning tone/tint so it stands out at a glance) with `strings.torrents.problems.filesMissing` in its hover `data-tooltip`, alongside the existing **Locate Files…** row button.\n2. **Where Missing Filename Details Appear (`TorrentDetailsPanel.tsx` & `Locate Files…`)**:\n   - In **`TorrentDetailsPanel`**, display the warning `StatusMessage` (`describeTorrentError(torrent.problem)` with the missing filename `detail`) when `torrent.state === \"filesMissing\"` so clicking a card reveals which file(s) are missing.\n   - In the **`Locate Files…`** flow, include the missing file hint in the folder picker title when a single/short detail is available (or keep the clear folder picker prompt), and keep `actionError` inline on the card when `locateTorrentFiles` returns `TorrentError::NotLocated` (which includes the expected/missing filename `detail`).\n3. **Scope Boundary (`filesMissing` vs `filesGone`)**: Apply this compact behavior **only** to finished torrents in `state === \"filesMissing\"`. Leave unfinished torrents under `Needs Attention` (`problem.kind === \"filesGone\"`) rendering their full inline danger alert unchanged, since missing partial download files is an active failure rather than user-moved finished files.\n\n**Current state**: `tsundoku/src/views/TorrentsView.tsx` (lines 889–892, 920) adds `missing` (`torrent.state === \"filesMissing\" ? torrent.problem : null`) to `hasMessages` and renders `<StatusMessage tone=\"warning\" {...describeTorrentError(missing)} />`, which also forces Compact rows (`line 1012`) to expand into multi-line cards. `tsundoku/src/components/TorrentRowParts.tsx` (`TorrentChips`, `TorrentStatSlots`, `TorrentColumnCells` / `TorrentProgressPill`) renders the `Files Missing` stage via `torrentSlots` / `torrentTone` (`tsundoku/src/torrents.ts`). `tsundoku/src/components/TorrentDetailsPanel.tsx` currently renders `error` and `moveError` only, not `torrent.problem` for `filesMissing`.\n\n**Assumed, not discussed**: Keep all UI strings in `tsundoku/src/strings.ts`, preserve `TorrentsView` unit/component test coverage (adding tests for compact `filesMissing` card rendering vs `filesGone` inline danger alert and `TorrentDetailsPanel` missing-files display), and verify with `Scripts\\Check.cmd`.\n\n**Effort (`s`)**: Pure frontend UI cleanup across `TorrentsView.tsx`, `TorrentRowParts.tsx`, `TorrentDetailsPanel.tsx`, `torrents.ts`, `strings.ts`, and Vitest tests; no Rust or binding changes.",
+      "created_at": "2026-12-14T22:45:25Z",
+      "updated_at": "2026-12-14T22:45:25Z"
+    },
+    {
+      "id": "c3bb2636-6f7c-4de5-ae10-0badf2740e50",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Superseded by `TSUN-084` (`v0.2.170`, commit `83ac477`), which removed finished `Files Missing` cards, group, filter, and row `Locate Files…` from the Torrents view altogether (finished/seeding torrents whose files go missing now leave for History immediately with History's own `Locate Files…`). Because `TSUN-082` explicitly excludes unfinished `Needs Attention` (`filesGone`) rows, parked and labeled `design` (with `agent-ready` removed) so Fuzen can close/cancel or rescope it if needed.",
+      "created_at": "2026-12-18T20:06:37Z",
+      "updated_at": "2026-12-18T20:06:37Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "created_at": "2026-12-14T22:44:31Z",
+  "updated_at": "2026-12-19T16:33:42Z",
+  "closed_at": "2026-12-19T16:33:42Z"
+}

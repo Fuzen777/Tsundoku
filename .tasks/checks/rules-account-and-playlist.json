@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-account-and-playlist",
+  "title": "Rules: {account} and {playlist}",
+  "steps": "Was TESTING.md item 30 · 0.1.63.\n\n1. A rule \"When the site is Instagram\" with the folder `{account}` → natgeo's posts go into a `natgeo` folder (the handle), where `{uploader}` gives National Geographic.\n2. \"Uploader is natgeo\" matches National Geographic's Instagram posts.\n3. A rule with `D:\\Channels\\{playlist}`, then videos picked from a channel or playlist → they go into a folder named after it; a link pasted on its own goes into No Playlist.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:53Z",
+  "updated_at": "2026-12-10T04:56:53Z"
+}

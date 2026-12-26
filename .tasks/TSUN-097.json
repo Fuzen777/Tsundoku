@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-097",
+  "aliases": [],
+  "title": "Open File: Smart Primary File Selection for Unpacked Archives and Multi-File Downloads",
+  "description": "## Current\n\nI downloaded an app archive from Github. Smart correctly extracted it. But when I tried to launch it through the app, it tried to pen a random .ico instead of the obvious exe.\n\n## Proposed\n\nBest effort smart open.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 27000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "c213a441-2bae-4c28-baf1-eb4901ac3e28",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n1. **Smart Primary File Priority Heuristic**: Build a shared pure file-picker helper in Rust core used whenever **Open File** (or double-click open) acts on an unpacked multi-file archive or multi-file download:\n   - **Priority tiers**: (1) primary executables (`.exe`, `.msi`, `.bat`, `.cmd`, deprioritizing obvious helpers/uninstallers/redistributables such as `unins*`, `uninstall*`, `crash*`, `update*`, `vc_redist*`), (2) video/audio media, (3) ebooks/comics/documents (`.epub`, `.pdf`, `.cbz`, `.cbr`), (4) images; explicitly deprioritize support/boilerplate files (`.ico`, `.dll`, `.so`, `.sys`, `.ini`, `.cfg`, `.json`, `.xml`, `.nfo`, `.log`, `.txt`, `README*`, `LICENSE*`, `CHANGELOG*`).\n   - **Tie-breaking within a tier**: Prefer shallower (root-level) paths, filenames closely matching the download/archive title, and larger file sizes.\n   - **Ambiguous fallback**: When genuinely ambiguous (e.g. multiple comparable top-level executables with no clear title-matching winner), open the extracted/download **folder** instead of launching an arbitrary file.\n2. **Unified Scope**: Apply across **Downloads (Queue)**, **History** (`open_download`), AND **Torrents** (`primary_file_path` — fixing both unpacked archives in Torrents and multi-file non-archive torrents whose first file is a `.txt`/`.nfo`/`.ico`). Explicit single-file open actions (`open_download_file`, `open_torrent_file`) and `Show in Folder` remain untouched.\n\n**Current state**: `tsundoku/core/src/downloads/mod.rs` (line 3069) stores `files.first()` as `downloads.file_path`, which `history.rs` (`download_path`, line 929) opens directly on `open_download`. `tsundoku/core/src/torrents/downloading.rs` (`primary_file_path`, lines 1147–1171) likewise opens `history.download_path` / first existing `history.files_of` entry (for unpacked archives) or the first picked file in torrent order.\n\n**Assumed, not discussed**: Keep `downloads.file_path` storing a real file path for existence/missing checks while running the smart-open chooser over the download's existing `download_files` (or torrent's picked/unpacked files) at open time (or choosing smart primary at record time + verifying existence at open time — prefer choosing over existing files at open time so previously downloaded histories benefit immediately without migration!). Add thorough Rust unit tests covering GitHub app archives (`.ico` + `.dll` + `README.txt` + `App.exe`), ambiguous multi-exe archives (folder fallback), media+text packs, and multi-file torrents.\n\n**Effort (`m`)**: Pure core heuristic module + wiring into `history::open_target` and `torrents::primary_open_target` + thorough unit tests.",
+      "created_at": "2026-12-16T01:40:49Z",
+      "updated_at": "2026-12-16T01:40:49Z"
+    },
+    {
+      "id": "bad2d013-8938-45e4-b858-12317fc347be",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented and verified TSUN-097 (v0.2.190).\n\n- `tsundoku/core/src/primary_file.rs` & `lib.rs`: added `CandidateFile` and `choose_open_target` ranking `PrimaryExecutable` (`.exe`/`.msi` over `.bat`/`.cmd`) > `Media` > `Document` > `Image` > `Other` > `HelperExecutable` > `Support` (`.ico`, `.dll`, `.nfo`, `README*`, uninstallers, updaters, crash reporters, redistributables, and helper subfolders), breaking ties by shallower relative depth, noise-filtered title match, and file size, and falling back to the extracted/common folder when multiple top-level executables or support-only files tie unambiguously.\n- `tsundoku/core/src/history.rs` & `tsundoku/src-tauri/src/history.rs`: added `History::open_target` (leaving `download_path` untouched for existence checks and `Show in Folder`) and wired `open_download` to it.\n- `tsundoku/core/src/torrents/downloading.rs` & `tsundoku/src-tauri/src/torrents.rs`: added `Torrents::primary_open_target` (covering both unpacked archive downloads via `history.open_target` and picked multi-file torrent files) and wired `open_torrent` to it while leaving `show_torrent_in_folder` and `open_torrent_file` untouched.\n- Docs, Version & Tests: added 6 unit tests in `primary_file.rs`, `open_target` test in `history.rs`, and `primary_open_target` test in `torrents/tests.rs`. Updated `FEATURES.md`, `CHANGELOG.md`, `Cargo.toml`, and `package.json` (`0.2.190`). `Scripts\\Check.cmd` exited 0 (`1556` core tests, `18` lib + `1` ignored, `20`+`8` libtorrent, `63` Vitest files / `630` tests). Added Koma check for live shell verification.",
+      "created_at": "2026-12-18T21:56:22Z",
+      "updated_at": "2026-12-18T21:56:22Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-18T21:56:22Z",
+  "changelog_entry": "Improved Open File smart primary file selection for unpacked archives and multi-file downloads/torrents (TSUN-097, v0.2.190): ranks executables (deprioritizing helpers/uninstallers/redistributables), media, documents, and images while falling back to the folder on ambiguous executables or support-only packs.",
+  "created_at": "2026-12-15T14:48:31Z",
+  "updated_at": "2026-12-18T21:56:22Z",
+  "closed_at": null
+}

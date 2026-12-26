@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-029",
+  "aliases": [],
+  "title": "Resize Gallery/Masonry card without images",
+  "description": "## Current\n\nCards without images are still square, even if the content (icon + title/link) doesn’t need that much room.\n\n## Proposed\n\nIn gallery mode, all cards in a row should be resized to take the lowest footprint. So if all cards on a row are icon + one line title, we don’t need a square card with a lot of padding above and below. \n\nIn masonry mode, same logic, but per card.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 21000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "5883e6e7-903c-4a1c-ac45-268d37056c3c",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Scope**: Apply content-sized shrinking to `ItemTile` (`tsundoku/src/components/ItemTiles.tsx` — Pending, Downloads, History) for **both**:\n   - **Imageless icon + title/link tiles** (`!pictured && !picture`, e.g. file-host links, unread Pending links, failed thumbnails).\n   - **Round-avatar `picture` tiles** (Needs Attention channels/accounts & locked Patreon/Fanbox creator avatars without a cover image), shrinking them to fit their avatar + padding rather than forcing a large empty square/16:9 box.\n   - Leave `MediaTiles` (`ListingPicker`, `WatchedView`, `PostFilesStrip`) at their uniform media ratio.\n2. **Gallery vs Masonry sizing**:\n   - Remove the forced `aspectRatio: ratio ?? (picture ? shape : 1)` on imageless and `picture`-avatar `ItemTile`s, giving them `h-full` with natural content height and compact vertical padding/min-height (enough to cleanly clear the top-left checkbox, top-right corner status label, and bottom progress bar; at tiny tile size `labels === \"hidden\"`, keep a clean compact box around the icon).\n   - **Gallery mode (`ul.grid` in `MediaTiles.tsx:118`)**:\n     - On a **mixed row** (both image cards and imageless cards), CSS Grid's default stretch makes imageless cards match the image cards' row height so rows remain aligned.\n     - On an **all-imageless row**, no card imposes a square/16:9 aspect ratio, so CSS Grid automatically collapses the entire row to the tallest text/icon card's compact height.\n   - **Masonry mode (`flex-col` columns)**: Each imageless or avatar card shrinks individually to its own content height.\n\n**Current state**: `ItemTiles.tsx:166` hardcodes `aspectRatio: ratio ?? (pictured ? (ownRatio ?? shape) : picture ? shape : 1)`, forcing full square/16:9 height on every imageless and avatar card. `HistoryView` virtualized tile blocks already measure block height via `ResizeObserver` (`useVirtualRows`), so shorter rows adapt automatically.\n\n**Effort (`s`)**: Small CSS/layout refinement in `ItemTiles.tsx` (and minor wrapper check in `PresentItem`/grid `li` so `h-full` stretches cleanly in Gallery) + Vitest / visual verification across Pending, Downloads, and History (Gallery + Masonry, all sizes).",
+      "created_at": "2026-12-11T18:50:20Z",
+      "updated_at": "2026-12-11T18:50:20Z"
+    },
+    {
+      "id": "b60f4b5d-465f-4440-be0f-3125cf1df065",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Shipped in 0.2.107 (commit d0817b7, tag v0.2.107 on origin/main).\n\n- Added `tileAspectRatio` in `tsundoku/src/pickerLayout.ts` (with unit tests in `tsundoku/src/pickerLayout.test.ts`) returning `undefined` when an `ItemTile` is not full-bleed pictured (`!pictured`) and `galleryRatio ?? ownRatio ?? fallbackShape` otherwise.\n- Updated `ItemTile` in `tsundoku/src/components/ItemTiles.tsx` so imageless icon + title/link cards and centered `picture` avatar cards omit forced `aspectRatio`, use `h-full` in Gallery (`inGallery = ratio !== null`) to stretch cleanly to match pictured neighbors on mixed rows while collapsing all-imageless rows, and shrink individually in Masonry with compact padding (`px-1 py-5` for `picture`, `min-h-11 px-2 py-3` for `labels === \"hidden\"`, `px-2 pt-6 pb-3` for imageless title cards).\n- Verified with `npm run check` (`tsc -b`, `eslint . --max-warnings 0`, `vitest run`: 35 test files, 430 tests passing), `cargo metadata --manifest-path tsundoku/Cargo.toml --locked --no-deps --format-version 1`, and headless Edge DOM geometry + screenshot inspection across Pending, Downloads, and History (Gallery + Masonry, tiny and large sizes). Note: `Scripts\\Check.cmd` stopped at `cargo fmt --check` due to another concurrent session's uncommitted Rust files in `tsundoku/core/` (left untouched; TSUN-029 made no Rust code changes).",
+      "created_at": "2026-12-12T00:37:19Z",
+      "updated_at": "2026-12-12T00:37:19Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "review_since": "2026-12-12T00:37:19Z",
+  "changelog_entry": "Cards without a picture of their own (site icon + title/link cards and centered avatar cards) in Pending, Downloads and History now shrink to fit their content in Masonry and collapse imageless rows in Gallery while matching pictured neighbors on mixed Gallery rows.",
+  "created_at": "2026-12-11T17:24:41Z",
+  "updated_at": "2026-12-12T00:37:19Z",
+  "closed_at": null
+}

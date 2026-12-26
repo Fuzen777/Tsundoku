@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-browser-prototype-your-own-downloads-in-zen",
+  "title": "Adding Links: Browser Prototype: Your Own Downloads in Zen",
+  "steps": "Was TESTING.md item 86 · prototype, not in the app.\n\n1. From a normal terminal (Windows Terminal or cmd, not one inside Claude's app), run `Scripts\\Browser-Prototype.cmd setup`, then `Scripts\\Browser-Prototype.cmd pack`: it names the file it wrote, `%LocalAppData%\\TsundokuBrowserPrototype\\tsundoku-browser-prototype.xpi`. In Zen, open `about:addons`, click the gear, Install Add-on From File… and pick it (it stays until you remove it; it needs `xpinstall.signatures.required` set to false in `about:config`, as Prism's unsigned one does). Turn Prism's extension off meanwhile, or both reach for the same downloads.\n2. Its toolbar button (Tsundoku Browser Prototype, under the extensions button) says \"The helper answers\", and the mode is Observe. If it says the helper doesn't answer, run `Scripts\\Browser-Prototype.cmd setup` and open it again.\n3. In Observe, download as you usually do, from the sites you use → every download goes exactly as before, and the button's Latest list says for each whether the helper could have taken it, or why not.\n4. Switch to Take and download a file you can get again → Zen shows no download for it, and the file is in `%LocalAppData%\\TsundokuBrowserPrototype\\taken`, whole. A download the helper can't get stays an ordinary Zen download.\n\nThen tell Claude which sites stayed with the browser and what the list said, or paste what `Scripts\\Browser-Prototype.cmd log` prints (addresses without their query values, and never a cookie).",
+  "expected": "",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [
+    {
+      "id": "5d0c8433-69bb-41f1-8041-c57bd33a5687",
+      "result": "partial",
+      "evidence": "From TESTING.md (prototype, not in the app): Claude ran its self-test in a second Zen without a window on this PC (15 cases against a test server of its own: files behind a cookie, a Referer and a container's cookie, a link that works once, a slow, a closed and a missing helper; all passed, and again with the packed file installed to stay); real sites with your sign-ins weren't tried. Fuzen's trial in his own Zen (2026-12-09 and 10, reported in TSUN-006's comments): Observe, 10 downloads from five sites, the helper's own request matched the browser's file all 10 times, cookie-gated sites included; Take, two small zips from a mod site, one taken by the helper and one finished by Zen first, as designed (one copy either way). Not yet: Take on the other sites.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:36Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:36Z",
+  "updated_at": "2026-12-10T04:56:36Z"
+}

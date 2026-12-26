@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-small-additions-from-the-open-decision",
+  "title": "Pending and the Queue: Small Additions from the Open Decisions",
+  "steps": "Was TESTING.md item 52 · 0.1.75.\n\n1. Settings → Downloads: Open Folder opens the download folder in File Explorer (made first if it wasn't there). The same button sits at the end of Rules.\n2. Settings: the links at the top (Downloads … About) each scroll to their section.\n3. With Deno not set up (rename `tools\\deno` with the app closed), a YouTube preview's warning has Set Up Deno → it installs, and the preview is read again without the warning.\n4. Downloads: a finished download's × (Remove from Downloads) removes it with \"Removed “…” from Downloads\" and Undo, which puts it back in its place. History still has it.\n5. Pending grouped by Folder: rows show \"Rule 3\" (or what else picked the folder) without the path; the box on a heading ticks every link in that group, part-ticked when only some are.\n6. Fold a group in Pending, go to Downloads and back → it's still folded. A restart unfolds it.\n\nSeen in the browser preview with stand-in data.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:43Z",
+  "updated_at": "2026-12-10T04:56:43Z"
+}

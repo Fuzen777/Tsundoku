@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "id": "torrents-separate-seeding-archives-and-post-seeding-cleanup",
+  "title": "Torrents: Separate Seeding Archives and Post-Seeding Cleanup",
+  "sections": {
+    "main": [
+      {
+        "header": "Setting & Defaults",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the built app (0.2.133 or later), open Settings → Torrents → After Seeding Extracted Archives.",
+            "expected": "Keep is selected by default alongside Recycle Bin and Delete."
+          },
+          {
+            "id": "m-2",
+            "text": "Set a short seeding limit (for example Ratio 0.01 or 0.01 Hours) and select Recycle Bin.",
+            "expected": "The short seeding limit and Recycle Bin cleanup option are saved."
+          }
+        ]
+      },
+      {
+        "header": "Split Seeding & Extraction",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Add a pure-archive torrent (such as a .zip or .part1.rar/.part2.rar set) whose rule sends it to subfolder X with auto-extract enabled, and let it finish downloading.",
+            "expected": "If enabled, it downloads into Unfinished Torrents first, moves the raw archive to Tsundoku's root Download Folder to seed, and extracts only the contents into folder X with no raw archive inside X."
+          },
+          {
+            "id": "m-4",
+            "text": "Open the Details panel for the extracted torrent.",
+            "expected": "Details shows folder X with the note \"Archive seeds from <root Download Folder>\"."
+          }
+        ]
+      },
+      {
+        "header": "Post-Seeding Cleanup",
+        "items": [
+          {
+            "id": "m-5",
+            "text": "Wait for the pure-archive torrent to hit its seeding quota.",
+            "expected": "The torrent moves to Finished, the raw archive moves to the Windows Recycle Bin, and any empty subfolder in the root Download Folder is removed."
+          },
+          {
+            "id": "m-6",
+            "text": "Inspect the torrent's Details panel and status after cleanup.",
+            "expected": "Details notes \"Archive removed after seeding.\", Resume Seeding is hidden, and Files Missing is never triggered."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Manual Stop & Non-Split Cases",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Add a second pure-archive torrent and press Stop Seeding manually before it reaches the quota.",
+            "expected": "The raw archive remains intact in the root Download Folder and Resume Seeding remains available and working."
+          },
+          {
+            "id": "s-2",
+            "text": "Add a mixed torrent containing both an archive and a non-archive file under an auto-extract rule sending it to destination X.",
+            "expected": "The torrent moves intact straight to destination X without splitting the archive."
+          },
+          {
+            "id": "s-3",
+            "text": "Add a pure-archive torrent matched to a rule with Unpack set to Skip sending it to destination X.",
+            "expected": "The torrent moves intact straight to destination X without splitting or extracting."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-044"
+  ],
+  "runs": [
+    {
+      "id": "5185c036-fb88-467d-9495-95473b1b5122",
+      "result": "partial",
+      "evidence": "Automated checks passed in Scripts\\Check.cmd (1,355 tsundoku-core tests including 9 new TSUN-044 torrent lifecycle tests and 2 new unpack tests, 19+8 libtorrent tests, tsc, ESLint, 512 Vitest tests) and Playwright browser verification of Settings → Torrents → After Seeding Extracted Archives; real Windows Recycle Bin + live libtorrent peer seeding/quota cleanup remains for Fuzen-PC verification.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T08:22:54Z"
+    }
+  ],
+  "created_at": "2026-12-13T08:22:54Z",
+  "updated_at": "2026-12-26T01:12:12Z"
+}

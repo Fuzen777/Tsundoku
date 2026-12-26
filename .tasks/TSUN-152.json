@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-152",
+  "aliases": [],
+  "title": "Fix README.md drift (Feeds, scheduled checks, Sign-Ins, Settings paths)",
+  "description": "Update Tsundoku's README.md to fix documentation drift: rename Watched to Feeds, note scheduled background checks and remove the obsolete Known Limitation, add the built-in Sign-Ins / cookies.txt workaround for Chromium browsers, and update Settings tab paths.",
+  "type": "docs",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "ba32dc55-6630-4adf-a3e0-7740b97d721e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Fixed README.md drift (Watched -> Feeds, scheduled background checks, Pause scope, Chromium Sign-Ins/cookies.txt workaround, and updated Settings tab paths) and pushed to origin/main. Rated XS as a small docs-only update.",
+      "created_at": "2026-12-20T04:48:41Z",
+      "updated_at": "2026-12-20T04:48:41Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "docs",
+  "created_at": "2026-12-20T04:48:21Z",
+  "updated_at": "2026-12-20T04:48:41Z",
+  "closed_at": "2026-12-20T04:48:41Z"
+}

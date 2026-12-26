@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-115",
+  "aliases": [],
+  "title": "Accounts: General-Purpose Built-In Site Sign-In (WebView2 Cookies) and cookies.txt Import",
+  "description": "## Goal\n\nE.g. exhentai is supported but without a way to log in, we can’t get anything from it. Would be great if we had a way for blanket support across supported links with yt-dlp/gallery-dl.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 2,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 42000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-088"
+  ],
+  "comments": [
+    {
+      "id": "c45b02ab-f9dc-4bc5-b494-cd49738dc46b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n1. **General-Purpose Built-In WebView2 Sign-In**: Generalize the dedicated WebView2 sign-in flow (`tsundoku/src-tauri/src/accounts.rs`, `WebviewWindowBuilder`, `accounts_browser_folder`) from Pixiv/Fanbox into a reusable **`Sign In to a Site…`** flow under **Settings → Sign-Ins** (domain/URL + recognizable profile label), plus a 1-click **`Sign In to <site>`** trigger directly on **`Needs an Account`** items.\n2. **HttpOnly Cookies + DPAPI Encrypted Store**: Extract full cookies (including `HttpOnly`) via WebView2's `CookieManager` (`GetCookiesAsync`) inside the sign-in window, store encrypted credentials using `core/src/protected.rs` (Windows DPAPI, matching Pixiv/proxy patterns), and feed both `yt-dlp` and `gallery-dl` via the unified `CookieAuth::NetscapeFile` mechanism (temp file created securely per run and cleaned up promptly).\n3. **`cookies.txt` Import Fallback**: Support importing a standard Netscape `cookies.txt` file per site inside **Settings → Sign-Ins** as a clean fallback for sites that block WebView2 login (or when importing from external browsers).\n4. **Source Precedence**: Built-in **Site Sign-Ins** take priority over automatic browser cookie detection (`core/src/browsers.rs`, lines 77–107), integrate cleanly with @TSUN-088's unified **Cookie Source** selector (so an explicit per-preset/rule/link Cookie Source override still wins when chosen), and migrate/display Pixiv/Fanbox seamlessly alongside generic sites.\n\n**Current state**: `accounts.rs`, `fanbox_account.rs`, and `pixiv_account.rs` handle dedicated Pixiv/Fanbox sign-ins, while all other sites rely exclusively on scraping local browser cookie stores (`browsers.rs`), which breaks when browsers lock/encrypt cookies or use separate profiles.\n\n**Assumed, not discussed**: Ephemeral Netscape cookie files generated from DPAPI storage are written with restrictive permissions and removed immediately after the tool run finishes (never persisted plaintext in logs or `settings.json`). Add Rust unit tests for Netscape cookie serialization, DPAPI round-trips, and Cookie Source precedence (`Explicit Cookie Source > Built-In Site Sign-In > Automatic Browser`), Vitest tests for Settings → Sign-Ins + `Needs an Account` action, plus a Koma manual check for live WebView2 login (`HttpOnly` extraction) against a real site.\n\n**Effort (`xl`)**: WebView2 `CookieManager` bridge, DPAPI multi-site cookie store, Netscape exporter, `cookies.txt` importer, precedence wiring with `TSUN-088`, Settings → Sign-Ins & Needs an Account UI, and Rust/Vitest tests.",
+      "created_at": "2026-12-18T17:33:44Z",
+      "updated_at": "2026-12-18T17:33:44Z"
+    },
+    {
+      "id": "989c002f-0406-425e-98aa-d07658fa4986",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-115` in `v0.2.206`:\n- Core credential store (`tsundoku/core/src/site_accounts.rs`): DPAPI-encrypted storage under `accounts/sites/<id>.json`, Netscape `cookies.txt` parser (`#HttpOnly_` supported) and plain-row exporter (compatible with both `yt-dlp` and `gallery-dl`), ephemeral temp cookie jars under `accounts/site-cookies-tmp/` deleted on drop + cleaned on startup, domain/alias matching, and zero secret logging.\n- Unified Cookie Source integration (`settings.rs`, `browsers.rs`, `supported_sites.rs`): added `CookiesBrowser::Tsundoku`, exposed built-in accounts in `available_cookie_sources` & `supported_sites`, implemented precedence (`Explicit > Rule > Per-Site > Built-In Site Sign-In > Automatic Browser`, active even when global browser cookies are `Off`), and updated `sign_in_state` checks.\n- WebView2 & Tauri IPC (`web_reader.rs`, `accounts.rs`, `lib.rs`): added Windows `ICoreWebView2CookieManager::GetCookies` (`HttpOnly` included) extractor, isolated per-session WebView2 sign-in windows supporting OAuth popups, live URL bar navigation, deadlock-safe `CloseRequested` buffering, and all 10 sign-in/import/management commands + events.\n- Frontend UI (`SignInsSection.tsx`, `FailureFixes.tsx`, `siteSignIns.ts`, `strings.ts`, `settingsCatalog.ts`, `api.ts`, `queries.ts`, `standIns.ts`, `main.tsx`, callers): built **Site Sign-Ins** card (`Sign In to a Site…`, `Import cookies.txt…`, `Refresh…`, `Replace…`, `Rename`, `Remove`) and 1-click **`Sign In to <site>`** retry triggers across **Pending**, **Downloads**, **Feeds**, and **Preview Card**.\n- Verified with full `.\\Scripts\\Check.cmd` (`0` warnings/errors across Rust `1,622 + 19 + 8` tests and `678` Vitest tests) and live Chromium UI test (`0` console errors). Added manual Koma check `settings-and-upkeep-built-in-site-sign-in-and-cookies-txt` and moved to `review`.",
+      "created_at": "2026-12-19T04:56:45Z",
+      "updated_at": "2026-12-19T04:56:45Z"
+    }
+  ],
+  "effort": "xl",
+  "template": "feature",
+  "review_since": "2026-12-19T04:56:45Z",
+  "changelog_entry": "Accounts: Added general-purpose built-in WebView2 site sign-in (with `HttpOnly` cookie capture and DPAPI encryption), Netscape `cookies.txt` import, Cookie Source integration with strict precedence, and 1-click `Sign In to <site>` triggers on **Needs an Account** failures.",
+  "created_at": "2026-12-18T10:43:38Z",
+  "updated_at": "2026-12-19T04:56:45Z",
+  "closed_at": null
+}

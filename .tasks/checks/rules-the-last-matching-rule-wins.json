@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-the-last-matching-rule-wins",
+  "title": "Rules: The Last Matching Rule Wins",
+  "steps": "Was TESTING.md item 60 · 0.1.86.\n\n1. With rules from before (at least two of your own), open Rules after updating: Everything Else is first with \"Always First\", and your rules are in reverse order. Test a Link on a link two of them match gives the same folder and rule as before (now numbered from the other end).\n2. Add Rule puts the new rule at the bottom. Two rules that match the same link: the lower one decides, and moving it up makes the other decide. Everything Else can't move, and the rule below it can't move up.\n3. Restart: the order stays, and isn't turned upside down again.\n\nNot tried in the app or the browser preview.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:52Z",
+  "updated_at": "2026-12-10T04:56:52Z"
+}

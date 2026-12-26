@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-test-a-link-against-the-rules",
+  "title": "Rules: Test a Link Against the Rules",
+  "steps": "Was TESTING.md item 53 · 0.1.76.\n\n1. Rules → paste a YouTube link in Test a Link → Test: after \"Reading the link…\", its title, then Saves In (the folder and \"· Rule N\" or \"· Download Folder\"), Starts As (the preset with its rule, or \"· The default preset\") and Copied Links (Download right away or Wait in Pending with the rule, else \"As Settings → Adding Links says\"). Nothing is added to the queue.\n2. Clicking a \"Rule N\" scrolls to that rule. Editing and saving a rule changes the answers without testing again.\n3. An Instagram post shows \"No preset\" under Starts As; a channel link says to test one of its videos instead; a broken link shows why, as the preview card would.\n\nSeen in the browser preview with stand-in data.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:52Z",
+  "updated_at": "2026-12-10T04:56:52Z"
+}

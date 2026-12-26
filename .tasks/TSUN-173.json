@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-173",
+  "aliases": [],
+  "title": "Check Window: Notify Instead of Stealing Focus on Multi-File Handoff",
+  "description": "When a multi-file Check Window hides to save file 1 and finishes downloading later while the user is in another app, Tsundoku currently restores and focuses the Check Window unprompted to show file 2. If Tsundoku is not in the foreground, it should stay out of the way and notify instead.",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 43000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "d0d4c295-1893-4f95-a99c-4bc4c1693ad4",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Foreground-aware multi-file handoff after a hidden window download (`window_download_finished` in `tsundoku/src-tauri/src/check_window.rs`)**:\n   - When `window_download_finished` completes saving a file and more check pages remain in `visit.left`:\n     - **Tsundoku's main window IS in front** (`background::window_in_front(app)` is true — visible, not minimized, and focused): keep current behavior — navigate the check window to the next page, update its title, and call `bring_forward(&window)`.\n     - **Tsundoku's main window is NOT in front**: do **not** show or focus the check window. Take/clear the `CheckWindow` visit state (`current.take()` so `WindowEvent::Destroyed` → `closed()` is a clean no-op and never withdraws/fails the download), call `passed_check(id, vec![link])` so the download transitions back to `Hold::BrowserCheck` with **Open Check** ready on its row, close/destroy the hidden check window, and send a background notification.\n2. **Background notification**:\n   - Add a small helper in `tsundoku/src-tauri/src/background.rs` (e.g. `check_next_file(app, &site, remaining)`) using `NotificationKind::DownloadCheck`, `NotificationTone::Warning`, `NotificationTarget::Queue` via `tell`, gated on `notify_failures` (matching existing `NeedsCheck` / `pixiv_warned` notifications) and supporting both Custom Stacking Notifications and Windows toasts.\n   - Clicking the notification brings Tsundoku to the front on **Downloads**, where the row already offers **Open Check** for the remaining files.\n3. **Keep active `WindowAnswer::Fetching` handoff unchanged**:\n   - When Tsundoku fetches file 1 directly (`answered` → `WindowAnswer::Fetching`), the check window was never hidden and the user is actively interacting with it, so `move_on` continues navigating directly to file 2 in place.\n\n**Current state**:\n- `tsundoku/src-tauri/src/check_window.rs:285-296` (`answered` / `WindowAnswer::Fetching` calls `move_on`), `463-485` (`move_on` unconditionally calls `bring_forward(&window)`), `515-556` (`window_download_finished` calls `move_on` then `passed_check`), `559-575` (`closed`).\n- `tsundoku/core/src/downloads/holds.rs:404-416` (`passed_check` removes the passed page from `item.recovery.check` and keeps the download in `Hold::BrowserCheck` while pages remain).\n- `tsundoku/src-tauri/src/background.rs:1119-1138` (`tell`), `1178-1195` (`NotificationKind::DownloadCheck` / `NotificationTarget::Queue`), `1199-1205` (`window_in_front`).\n\n**Assumed, not discussed**:\n- Reuse the existing `NeedsCheck` notification setting (`notify_failures`) and click target (`NotificationTarget::Queue` → **Downloads**).\n- Keep dev test mode (`visit.item == None`) safe when closing/notifying.\n- No subproject needed (core Downloads / Check Window flow).\n\n**Effort (`s`)**: Small, self-contained change across `check_window.rs` and `background.rs` (expose `window_in_front` + `check_next_file`, branch hidden-download completion on foreground state, and add unit tests for the handoff/notification logic).",
+      "created_at": "2026-12-24T01:34:01Z",
+      "updated_at": "2026-12-24T01:34:01Z"
+    },
+    {
+      "id": "3d5fd34a-6987-4585-91fb-6eb54b8b9b00",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Exposed `window_in_front` and added `check_next_file` (gated on `notify_failures`, using `NotificationKind::DownloadCheck`, `NotificationTone::Warning`, `NotificationTarget::Queue`) in `tsundoku/src-tauri/src/background.rs`. Added `HandoffAction` / `handoff_after_window_download` in `tsundoku/src-tauri/src/check_window.rs` and updated `window_download_finished` so when remaining check pages exist while Tsundoku is not in front, the visit state is cleared before destroying the hidden check window (making `closed()` a clean no-op), `passed_check` keeps **Open Check** ready in Downloads, and `check_next_file` notifies without stealing focus. Foreground handoff and `WindowAnswer::Fetching` stay unchanged. Updated `FEATURES.md` and added Rust unit tests in both modules.\n- **Verification**: `cargo fmt` and `Scripts\\Check.cmd` passed (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` — including 2 new tests in `tsundoku_lib`, `tsc -b`, `eslint . --max-warnings 0`, and Vitest — 89 files, 792 tests passed). Bumped version to `0.3.20`. Created manual check in Koma for live multi-file check verification (requires human CAPTCHA/anti-bot interaction).",
+      "created_at": "2026-12-25T01:46:58Z",
+      "updated_at": "2026-12-25T01:46:58Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "created_version": "0.3.4",
+  "review_since": "2026-12-25T01:46:58Z",
+  "changelog_entry": "**Check Window** - Notifies instead of stealing focus when a hidden multi-file check finishes saving a file while Tsundoku is in the background.",
+  "created_at": "2026-12-24T01:33:51Z",
+  "updated_at": "2026-12-25T01:46:58Z",
+  "closed_at": null
+}

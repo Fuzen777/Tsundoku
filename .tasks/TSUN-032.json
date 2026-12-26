@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-032",
+  "aliases": [],
+  "title": "Show Granular Progress While Listing Accounts, Channels, and Playlists",
+  "description": "## Current\n\nThis is what it says - it says vaguely what’s happening.\n\n## Proposed\n\nActually says what the app is doing. Something like listing (x/y) so there is granular progress instead of just a spinner and the same message that repeats what the spinner already conveys.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 21000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-011"
+  ],
+  "comments": [
+    {
+      "id": "fba92b21-9447-4eff-a87f-ae1434434629",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-12)\n\n1. **Surfaces covered**: Show live granular listing progress **everywhere listings are read**:\n   - **Preview Card**: initial paste / `Pick What to Download` (`fetch_preview`) and `Refresh` (`refresh_pending_listing`).\n   - **Watched source cards**: replace the static `\"Checking…\"` text during `Check Now`, `Check All`, and `Check All Under <Site>` with live progress (streamed via `liveStore` / Tauri events).\n   - **Shared core callback**: Design a core `ListingProgress` struct + callback so future Pre-Fetch (`@TSUN-011`) reuses it directly.\n2. **UI presentation**: Show **both** a live granular status text line (`tabular-nums`) **and** a thin `ProgressBar` (determinate when `x / y` or `page / totalPages` is known, indeterminate otherwise):\n   - **Fanbox (`listing/fanbox.rs`)**: Emit stages (`Reading creator info…`, `Listing posts (20 / 50)…`, waiting between pages).\n   - **X (`listing/x_media.rs`)**: Emit live post counts read across Photos & Videos lists plus rate-limit wait countdowns (extending the existing `on_pause` callback).\n   - **Instagram & Pixiv (`gallery-dl --dump-json --verbose`, `listing.rs:621`)**: Parse `gallery::run_watched`'s live `--verbose` stderr lines to report page progress (`Reading page 3 of ~5…`) and active sleep countdowns (`Waiting 8s between Instagram pages…`).\n   - **YouTube channels & playlists (`yt-dlp`)**: Stream `yt-dlp` stderr/stdout (`[youtube:tab]` / `[download] Downloading item X of Y`) to report page or item counts.\n\n**Current state**: `PreviewCard.tsx:84` displays static `strings.preview.listing[kind]` (`\"Listing the account's newest posts… This can take a minute.\"`) because `fetch_preview` (`src-tauri/src/history.rs:33`) has no IPC `Channel` (unlike `load_more_of_listing`, which already streams `Channel<MoreEvent>`), and `WatchedView.tsx:477` only shows `\"Checking…\"`.\n\n**Assumed, not discussed**: Fall back cleanly to a clear stage label (e.g. `\"Connecting to site…\"` / `\"Reading listing…\"`) before the first page or item count arrives, and keep `Cancel` on `PreviewCard` working identically.\n\n**Effort (`m`)**: Core `ListingProgress` model + per-reader instrumentation (Fanbox, X, `gallery-dl` verbose parser, `yt-dlp` line parser), IPC `Channel` on `fetch_preview` / `refresh_pending_listing` + Watched progress event in `liveStore`, and UI updates in `PreviewCard` and `WatchedView` with Rust + Vitest tests.",
+      "created_at": "2026-12-12T13:52:40Z",
+      "updated_at": "2026-12-12T13:52:40Z"
+    },
+    {
+      "id": "900d64d1-643f-46bb-a377-433adaa23038",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented granular listing progress in v0.2.129 (commit 4b2a1fb, tag v0.2.129):\n\n- **Core (`tsundoku-core`)**: Added exported `ListingProgress` variants (`Connecting`, `ReadingProfile`, `ReadingPage`, `ReadingItems`, `Waiting`) in `listing/progress.rs`, streaming stderr trackers for `yt-dlp` and `gallery-dl`, per-page Fanbox (`listing/fanbox.rs`) and X Media (`listing/x_media.rs`) progress + wait emitters, Instagram inter-page pauses in `listing.rs`, Channel-wired preview & pending-refresh reads in `preview.rs`, and `WatchedProgressEvent` emissions from `watched::run_check`.\n- **Tauri & Bindings (`src-tauri`, `src/bindings`)**: Added `Channel<ListingProgress>` on `fetch_preview` and `refresh_pending_listing` (`history.rs`) and `watched-progress` event forwarding (`watched.rs`), with generated TS bindings `ListingProgress.ts` and `WatchedProgressEvent.ts`.\n- **Frontend (`tsundoku/src`)**: Added `listingProgress.ts` (`listingProgressFraction`, `describeListingProgress`, `useListingProgressDisplay` with 1s sleep & rate-limit countdowns), `watchedProgress` live store in `queueEvents.ts`, and live text + `ProgressBar` across `PreviewCard`, `ListingPicker` (Refresh), and `WatchedView` source cards.\n- **Verification**: `Scripts\\Check.cmd` passed (12 lib tests, 1,346 core tests, 19+8 libtorrent tests, `tsc -b`, `eslint --max-warnings 0`, 43 Vitest suites / 492 tests), and Playwright verified PreviewCard loading + countdown + Cancel, ListingPicker Refresh progress, and WatchedView `watched-progress` / `watched-changed` rendering and cleanup (`PLAYWRIGHT_TSUN032_OK`).",
+      "created_at": "2026-12-13T06:44:53Z",
+      "updated_at": "2026-12-13T06:44:53Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-13T06:44:53Z",
+  "changelog_entry": "Show granular step, page, item, and wait progress while reading channels, playlists, accounts, and checking watched sources.",
+  "created_at": "2026-12-12T02:32:07Z",
+  "updated_at": "2026-12-13T06:44:53Z",
+  "closed_at": null
+}

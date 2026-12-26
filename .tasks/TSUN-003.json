@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-003",
+  "aliases": [],
+  "title": "Share the full page picker from Pending with Watched so it has feature parity",
+  "description": "Especially the tabs system so unticked items move here. Start unticked profiles should have a dedicated tab so ticked → Unticked don’t get mixed up with \"not yet ticked\" ; warn the user if trying to confirm when there are items in the start unticked tab and they haven’t been there yet.",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 3000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-025"
+  ],
+  "comments": [
+    {
+      "id": "be6f8fec-5206-42d7-8d04-818666b2315e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Full-page layout**: `All New Items` already fills the view, so no portal full-page overlay is needed there; focus on sharing `ListingPicker`'s filter, `Hide Downloaded`, `Undo`, and tabs system with Watched's pickers (`All New Items` and per-source `New Items`).\n2. **Three-tab split (`Selected` / `Unreviewed` / `Discarded`)**:\n   - **Selected**: main tab holding items that will download. Unticking moves an item to `Discarded`.\n   - **Unreviewed**: dedicated tab for items from start-unticked sources (`NewItemsStart::Unticked`), shown only when start-unticked items exist so they never mix with purposefully deselected items. Ticking an item moves it to `Selected`.\n   - **Discarded**: purposefully deselected items (plus already downloaded / in-queue / skipped). Ticking moves an item back to `Selected`.\n3. **Keep `Unreviewed` simple**: No separate \"Discard\" button inside `Unreviewed`; only tick to move to `Selected` (unwanted items remain in `Unreviewed` and are skipped on confirm).\n4. **Initial active tab**: Start on `Selected` when `Selected` has items; start directly on `Unreviewed` when `Selected` is empty.\n5. **Unvisited-tab warning**: Warn via `confirmWithUser` on **both** `Download Selected` and `Skip All` whenever `Unreviewed` still has items and the user hasn't visited the `Unreviewed` tab yet.\n6. **`Select All` scope**: Acts on the **active tab only** (align `ListingPicker` if sharing the same picker state module).\n\n**Current state**: Watched's `ItemPicker` (`tsundoku/src/views/WatchedView.tsx:690-769`) already shares `ListedItems`, `ItemTypeFilter`, and `PickerViewControls`, but lacks `ListingPicker`'s tabs (`splitByTicks` in `listingPicker.ts`), `UndoButton`, and `Hide Downloaded`. `All New Items` can combine start-ticked and start-unticked sources simultaneously.\n\n**Assumed, not discussed**: Bring `Undo` and `Hide Downloaded` over for full parity; keep `Skipped Before` (`SkippedItems`) as a plain opt-in list without the 3-tab split. Coordinates with `@TSUN-025` (which adds a `Requires Subscription` tab alongside these in `All New Items`).\n\n**Effort (`l`)**: Extracting shared picker state/tabs/undo/filter logic between `ListingPicker.tsx` and `WatchedView.tsx`, adding the 3rd `Unreviewed` tab + visited tracking + confirmation dialog + Vitest coverage.",
+      "created_at": "2026-12-11T14:18:29Z",
+      "updated_at": "2026-12-11T14:18:29Z"
+    },
+    {
+      "id": "08dfe0d0-7e3c-467e-b564-7e28741deb8a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in `c2bb599` (`v0.2.111`):\n\n- **Pure 3-tab picker state (`tsundoku/src/pickerTabs.ts`)**: Added `itemStartsUnreviewed`, `itemBucket`, `splitByTabs`, `withTabTicks`, `undoneTabTicks` (exact multi-step `OverrideDelta` restoration back to `Unreviewed`, `Selected`, or `Discarded`), `resolveActiveTab` (opening on `Selected` when non-empty, else `Unreviewed` when start-unticked items exist, else `Requires Subscription` in `All New Items` when only locked items exist), `tabSelectAllState`, `unseenUnreviewed`, and `watchedSkipTargets`.\n- **Shared toolbar & active-tab Select All (`tsundoku/src/components/PickerToolbar.tsx`, `ListingPicker.tsx`)**: Extracted `UndoButton` and `PickerToolbar` shared across Pending's `ListingPicker` and Watched's `TabbedWatchedPicker` / `PlainItemPicker`, and scoped `Select All` to the active tab only (`Deselect All`, `Select All Unreviewed`, `Select All Discarded`).\n- **Watched parity (`tsundoku/src/views/WatchedView.tsx`, `tsundoku/src/strings.ts`)**: Replaced `ItemPicker` with `TabbedWatchedPicker` (for `New Items` and `All New Items`) and `PlainItemPicker` (for `Requires Subscription` and `Skipped Before` card toggles), bringing `Hide Downloaded`, multi-step `Undo`, 3-tab split, and unified `Selected | Unreviewed | Discarded | Requires Subscription` tab bar in `All New Items`, plus `confirmWithUser` warnings on both `Download Selected` and `Skip All` when unseen `Unreviewed` items remain.\n- **Verification**: `npm run check` (`tsc -b`, `eslint . --max-warnings 0`, and 444 Vitest tests across 36 files including 11 new tests in `pickerTabs.test.ts`) and `npm run build` (`vite build`) passed cleanly on `0.2.111`. `cargo test -p tsundoku-core changelog::tests` could not compile due to unrelated concurrent WIP in `tsundoku/core/src/` (left untouched; `TSUN-003` made no Rust changes). Added manual Koma check `previews-and-picking-watched-tabbed-picker-and-unreviewed-wa`.",
+      "created_at": "2026-12-12T14:30:11Z",
+      "updated_at": "2026-12-12T14:30:11Z"
+    }
+  ],
+  "effort": "l",
+  "review_since": "2026-12-12T14:30:11Z",
+  "changelog_entry": "Watched's All New Items and per-source New Items now share Pending's tabbed picker toolbar (Selected / Unreviewed / Discarded, Hide Downloaded, Undo, and unified Requires Subscription tab in All New Items), warn before skipping unseen Unreviewed items, and scope Select All to the active tab across Pending and Watched.",
+  "created_at": "2026-11-29T03:06:44Z",
+  "updated_at": "2026-12-12T14:30:11Z",
+  "closed_at": null
+}

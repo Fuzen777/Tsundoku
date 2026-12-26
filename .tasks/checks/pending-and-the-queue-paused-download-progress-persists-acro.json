@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-paused-download-progress-persists-acro",
+  "title": "Pending and the Queue: Paused Download Progress Persists Across Restarts",
+  "sections": {
+    "main": [
+      {
+        "header": "Pause & Restart Persistence",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.204 or later, start downloading a large video or multi-file share (for example a 1080p YouTube video) and click Pause once progress passes roughly 20%.",
+            "expected": "List view shows a muted gray progress bar with frozen transferred bytes, file counts if applicable, and percentage (no speed or ETA), and Gallery view shows the corner percentage and muted bottom bar."
+          },
+          {
+            "id": "m-2",
+            "text": "Close Tsundoku completely and relaunch it.",
+            "expected": "The paused download still shows the exact same frozen progress, percentage, and muted bar across the restart."
+          },
+          {
+            "id": "m-3",
+            "text": "Click Resume on the paused download and wait for completion.",
+            "expected": "Progress stays at the saved snapshot without flashing to 0% before fresh progress arrives, then finishes cleanly with progress cleared in Done."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Zero-Progress & Folder Move Cases",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Pause an item while it is still Waiting before any bytes transfer.",
+            "expected": "It shows plain Paused with no empty 0% bar."
+          },
+          {
+            "id": "s-2",
+            "text": "Move a halfway-paused download to another folder via Change Folder….",
+            "expected": "Its progress resets and it shows plain Paused with no empty 0% bar."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-120"
+  ],
+  "runs": [
+    {
+      "id": "f48e3fc7-1567-4596-9ffd-eb5f151f7802",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (exit 0: cargo fmt --check, Clippy -D warnings, 1610 core + 19 lib + 8 libtorrent Rust tests including 6 new migration/lifecycle tests, tsc -b, ESLint --max-warnings 0, 69 Vitest files / 673 tests) plus live browser check in List and Gallery views (final_step_20.png, 0 console errors). Real yt-dlp/gallery-dl live pause and full desktop close/relaunch left for manual check.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T04:03:07Z"
+    }
+  ],
+  "created_at": "2026-12-19T04:03:07Z",
+  "updated_at": "2026-12-26T01:12:05Z"
+}

@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-125",
+  "aliases": [],
+  "title": "UI: Ensure Site Icons Stay Legible in Dark and Light Modes",
+  "description": "## Steps to Reproduce\n\n## Expected\n\nUnsure. We could add a disk behind the icon that’s the opposite color if the contrast is too low or something like that ?\n\n## Actual\n\nFor instance, GitHub’s icon in dark mode is hardly visible.\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "quick-win",
+    "agent-ready"
+  ],
+  "order": 38000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "d942aa33-0876-4ea3-96ae-272921ab40d9",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Hybrid Contrast Treatment (Dark Mode & Light Mode)**:\n   - Inspect each loaded site icon's rendered pixels once per `siteIconUrl` via a small offscreen `<canvas>` (e.g. `32x32`), caching the pixel stats in memory (`tsundoku/src/siteIconContrast.ts`) and evaluating treatment dynamically against the active resolved theme (`dark` vs `light`, reacting live when the user switches Light / Dark / Auto theme).\n   - **Already legible** (good contrast against current background, or opaque full-bleed tiles like `DL` / YouTube / Pixiv or black-on-white squares): render untouched.\n   - **Low contrast + near-monochrome transparent glyph** (e.g. GitHub's `#1f2328` Octocat or X's black logo in Dark Mode; pure white glyphs in Light Mode): apply CSS inversion (`invert` / dark-or-light monochrome flip) so the glyph renders cleanly directly on the surface with no unnecessary circle behind it.\n   - **Low contrast + colored logo** (where inverting would distort brand hue, e.g. dark navy in Dark Mode or pale yellow in Light Mode): render a soft contrasting backing disk/pill (`bg-white/90` in Dark Mode, `bg-black/75` in Light Mode) with tight proportional padding that preserves the icon's outer box dimensions without shifting layout.\n2. **Apply Everywhere `SiteIcon` Renders**:\n   - Implement directly inside `tsundoku/src/components/SiteIcon.tsx` so every surface benefits automatically: `SiteThumbnail.tsx` (24px icons in Pending, Downloads, History list rows — as shown in the attached screenshots), Masonry/Gallery tiles (`ItemTiles.tsx`), `ListingPicker.tsx`, `TorrentRowParts.tsx` (12px tracker icons), `SignInsSection.tsx`, and `StorageInsightsDialog.tsx`.\n3. **Required WebView2 CORS Header (`serve_site_icon`)**:\n   - Add `.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, \"*\")` in `tsundoku/src-tauri/src/history.rs` (`serve_site_icon`, line 782) and set `crossOrigin=\"anonymous\"` on `SiteIcon.tsx`'s `<img>` so `ctx.getImageData(...)` on `http://siteicon.localhost/...` never throws a tainted-canvas `SecurityError`.\n\n**Current state**:\n- `tsundoku/src/components/SiteIcon.tsx` renders a bare `<img src=\"siteicon://...\" />` with no theme-contrast handling, and `SiteThumbnail.tsx` centers it inside `bg-input` (`rgb(255 255 255 / 0.075)` in Dark Mode), making dark transparent favicons like GitHub's Octocat nearly invisible (confirmed in attached screenshots `Screenshot 2026-12-19 124125.png` vs `124159.png`).\n- `tsundoku/src-tauri/src/history.rs` (`serve_site_icon`, lines 770–794) does not yet emit `Access-Control-Allow-Origin`.\n\n**Assumed, not discussed**:\n- Degrade gracefully to untouched rendering (`none`) if canvas pixel extraction fails (e.g. in JSDOM or malformed images) so icons never break.\n- Keep transparency detection calibrated so opaque square icons with their own light/colored background are never inverted, while transparent monochrome silhouettes cleanly trigger inversion.\n- Re-evaluate cached pixel stats when Tsundoku's theme (`data-theme` / `prefers-color-scheme`) changes so switching themes live updates all visible icons immediately.\n- Add Vitest tests for `siteIconContrast.ts` (dark monochrome, white monochrome, dark colored, light colored, opaque colored tile, black-on-white square across both themes) and `SiteIcon.tsx` live theme reactivity, plus verify light/dark visuals in the real app (or add a Koma check if needed).\n\n**Effort (`s`)**: Small CORS header addition in `history.rs`, pure pixel-contrast analyzer + cache (`siteIconContrast.ts`), integration in `SiteIcon.tsx`, and Vitest coverage.",
+      "created_at": "2026-12-19T11:48:33Z",
+      "updated_at": "2026-12-19T11:48:33Z"
+    },
+    {
+      "id": "3f584dac-c055-4c68-a726-c8f712addb7a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.211 (commit c732cd1, tag v0.2.211). Added CORS headers to serve_site_icon, --color-icon-backing token, resolveTheme/useResolvedTheme, pixel-contrast analyzer + cache (siteIconContrast.ts), live treatment in SiteIcon.tsx, browser-preview stand-in SVG favicons + saveAppearanceOptions persistence. Verified with cargo fmt/clippy/test (tsundoku 19/19, tsundoku-core 1628/1628 after rerunning 1 flaky burst timeout), tsc/eslint/73 Vitest suites (691 tests), and live Chromium Dark↔Light toggle on Pending (0 console/page errors). Created Koma check look-and-feel-site-icons-stay-legible-in-dark-and-light-mode with partial agent run.",
+      "created_at": "2026-12-19T16:58:01Z",
+      "updated_at": "2026-12-19T16:58:01Z"
+    },
+    {
+      "id": "467eaf56-a1e2-4bd6-95cc-bdd7eb97b10b",
+      "author": "Fuzen",
+      "author_type": "human",
+      "body": "**Sent Back by Check:** Look and Feel: Site Icons Stay Legible in Dark and Light Modes (Partial)\n\nMostly works, but for torrents (and possibly other surfaces where the icon is small) this causes the actual icon to be hard to distinguish (see linked screenshots)",
+      "created_at": "2026-12-20T02:07:12Z",
+      "updated_at": "2026-12-20T02:07:12Z"
+    },
+    {
+      "id": "62e74d6a-5a9f-4cb6-8a67-0a6c56f5d41a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20 — Follow-Up on Check Send-Back)\n\n1. **Preserve Full Glyph Size on Small Icons (`<= 14px`) & Avoid Crushing Backing Disk**:\n   - **Small icons (`<= 14px`, e.g. `size-3` / `12px` in `TorrentRowParts.tsx`'s `TrackerIcon` and any `size-3.5` / `14px` call sites)**: Do NOT apply inward padding (`p-0.5`) or a padded white backing circle inside the `<img>`'s box. Keep the glyph at its full requested size and use a subtle contrast treatment that preserves crisp recognizability (e.g. a tight contrasting outline/glow via `drop-shadow` using semantic theme tokens or a subtle luminance/brightness lift for dark colored glyphs in Dark Mode and dim for pale colored glyphs in Light Mode) so small colored icons like `ehtracker.org`'s `E-H` remain legible and distinguishable.\n   - **Standard and larger icons (`>= 16px`, e.g. `size-4`, `size-5`, `size-6` in `SiteThumbnail`, `PendingView`, `HistoryView`, `QueueTiles`, `ListingPicker`, `MirrorsPill`, `SignInsSection`, `StorageInsightsDialog`)**: Move the `\"backing\"` treatment onto a tight outer wrapper/ring rather than inward padding on the `<img>`, so the glyph keeps its full size inside the contrasting backing disk without shrinking or washing out.\n   - **Unchanged treatments**: Keep `\"none\"` (already legible icons) and `\"invert\"` (transparent monochrome glyphs like GitHub/X) working live across Dark/Light/Auto theme switches.\n\n**Current state**:\n- Attached send-back screenshots (`Screenshot 2026-12-20 030734.png` vs `030749.png`) show `tsundoku/src/components/SiteIcon.tsx` line 47 applying `\"rounded-full bg-icon-backing p-0.5\"` directly to the `<img>`. At `size-3` (`12px` in `TorrentRowParts.tsx` line 364), `p-0.5` (`2px` per side) crushes `ehtracker.org`'s dark maroon `E-H` glyph down to `8px × 8px` inside a glaring `12px` bright white circle.\n\n**Assumed, not discussed**:\n- Use `@theme` `light-dark()` tokens only (no raw colors or `dark:` classes).\n- Add/update Vitest unit tests in `tsundoku/src/siteIconContrast.test.ts` (and `SiteIcon` component test) verifying that small icons (`<= 14px`) never receive inward padding shrinkage and that `>= 16px` backing keeps the glyph unshrunk; run `Scripts\\Check.cmd` and visually verify `12px`, `16px`, and `24px` icons in Dark and Light modes before updating/re-running check `look-and-feel-site-icons-stay-legible-in-dark-and-light-mode`.\n\n**Effort (`s`)**: Small focused refinement to `SiteIcon.tsx` (size-aware wrapper/small-icon treatment), `index.css` tokens if needed, and Vitest tests.",
+      "created_at": "2026-12-20T02:26:35Z",
+      "updated_at": "2026-12-20T02:26:35Z"
+    },
+    {
+      "id": "d5492b20-ed10-430e-9414-b164a6d37ce4",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.225. Added size-aware contrast helpers (`SMALL_ICON_MAX_PX = 14`, `parseSiteIconSizePx`, `splitSiteIconClassName`, `siteIconPresentation`) in `tsundoku/src/siteIconContrast.ts`, `--color-icon-halo` + `.site-icon-outline` theme-aware rules in `tsundoku/src/index.css`, updated `tsundoku/src/components/SiteIcon.tsx` to keep `<= 14px` glyphs unpadded with a tight halo/luminance adjustment and `>= 16px` backing disks on an outer wrapper (`p-0.5 -m-0.5` / `p-1 -m-1`), and added a maroon `E·H` stand-in icon for `torrent.example.org`. Verified with `Scripts\\Check.cmd` (19/19 lib, 1662/1664 core + 2/2 flaky standalone rerun in 0.53s, `core/bindings` absent), `npm run check` (`tsc`, `eslint --max-warnings 0`, 82/82 Vitest / 750 tests including 9/9 `siteIconContrast.test.ts`), and live Chromium Dark↔Light verification on Torrents (`12px` `torrent.example.org`) and Pending (`24px` `1fichier.com`, `gofile.io`, `x.com`, `mediafire.com`, `mega.nz`, 0 console/page errors, visually inspected screenshots). Recorded partial agent run on `look-and-feel-site-icons-stay-legible-in-dark-and-light-mode` and moved to `review` for live WebView2 verification of real `ehtracker.org`.",
+      "created_at": "2026-12-20T03:03:02Z",
+      "updated_at": "2026-12-20T03:03:02Z"
+    }
+  ],
+  "effort": "s",
+  "template": "bug",
+  "review_since": "2026-12-20T03:03:02Z",
+  "changelog_entry": "Preserve full glyph size on small (<= 14px) site icons with a subtle halo/luminance treatment instead of a padded backing circle, and move >= 16px backing disks onto an outer wrapper with zero glyph shrinkage or layout shift.",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-125/Screenshot 2026-12-19 124125.png"
+    },
+    {
+      "path": ".tasks/files/TSUN-125/Screenshot 2026-12-19 124159.png"
+    },
+    {
+      "path": ".tasks/files/TSUN-125/Screenshot 2026-12-20 030734.png"
+    },
+    {
+      "path": ".tasks/files/TSUN-125/Screenshot 2026-12-20 030749.png"
+    }
+  ],
+  "created_at": "2026-12-19T11:44:34Z",
+  "updated_at": "2026-12-20T03:03:02Z",
+  "closed_at": null
+}

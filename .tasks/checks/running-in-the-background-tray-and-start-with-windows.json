@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "running-in-the-background-tray-and-start-with-windows",
+  "title": "Running in the Background: Tray and Start with Windows",
+  "steps": "Was TESTING.md item 34 · 0.1.17.\n\n1. Settings → Running in the Background → Keep Running in the Tray: closing the window leaves Tsundoku in the tray, still downloading. Clicking the icon opens the window; right-clicking gives Open Tsundoku, Watch Clipboard, Start All Pending (with how many), Pause All Downloads and Quit Tsundoku, which asks first while downloads run.\n2. Start with Windows → Task Manager's Startup apps lists \"Tsundoku (Portable)\"; signing out and in starts it in the tray without its window. Turn it off afterwards if you don't want the portable copy starting.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:55Z",
+  "updated_at": "2026-12-10T04:56:55Z"
+}

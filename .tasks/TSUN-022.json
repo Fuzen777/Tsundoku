@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-022",
+  "aliases": [],
+  "title": "For \"Ready to Start\" and similar posts where we fetch a preview, do we save it or fetch it each time ?",
+  "description": "## Current\n\nIf it’s the former, it’s fine - it should be saved and only deleted once the link itself is deleted.\n\n## Proposed\n\nIf it’s the latter, we want to save it so we don’t consume a request each time to refetch the previews we already fetched previously.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 14000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-009"
+  ],
+  "comments": [
+    {
+      "id": "d683778d-084b-484a-a41c-08dd2bc03ce5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Finding (metadata vs images)**: Metadata JSON (`VideoInfo`) is **already persisted** in SQLite (`pending_links.video`) and never re-runs yt-dlp/gallery-dl across restarts. However, **preview images** (`thumbnailUrl`, `postFiles[].thumbnailUrl`, locked Fanbox `creator.coverUrl`) are **NOT saved on disk** — Pending and Downloads load remote CDN URLs (or uncached `sitepicture://` for Pixiv), causing refetches on cache eviction and broken previews when signed CDN URLs (Instagram, Patreon) expire.\n2. **Disk caching scope**: Persist preview images to disk (e.g. a dedicated `preview-thumbnails` folder + scoped URI protocol) for **Pending links**, keeping them through **Downloads (Queue)** until History generates/takes over its own thumbnail, and deleting cached images automatically once the link is deleted/cleared (following `creator_pictures`'s prune-on-change pattern).\n3. **Aspect ratio & multi-image lazy caching**:\n   - Preserve image aspect ratio (don't hard-crop to 16:9 like History's 224×126 thumbnails) so Masonry tiles render accurately.\n   - Save the **primary thumbnail** (plus locked Fanbox cover) automatically when read.\n   - Save extra multi-image **`postFiles` thumbnails lazily on demand** the first time the user previews/expands them (aligning with `@TSUN-009`), then keep them on disk until the link is deleted/cleared.\n\n**Current state**: Only History thumbnails (`thumbnails\\`), creator avatars (`creator-pictures\\`), site icons (`site-icons\\`), and Watched custom pictures (`pictures\\`) are stored on disk today.\n\n**Effort (`m`)**: New Rust thumbnail cache + protocol for Pending/Queue (handling Pixiv Referer & preserving aspect ratio), lazy on-demand caching endpoint for `postFiles`, automatic pruning on removal/clear/startup, and UI URL wiring.",
+      "created_at": "2026-12-11T14:20:14Z",
+      "updated_at": "2026-12-11T14:20:14Z"
+    },
+    {
+      "id": "02d7fd65-a438-4e54-960d-235e10d6dec2",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented disk-cached preview thumbnails for Pending and Downloads in `0.2.128` (commit `4635c0d`, tag `v0.2.128`).\n\n- Added `tsundoku/core/src/preview_thumbnails.rs` and `DataPaths::preview_thumbnails_folder()` (`preview-thumbnails\\`), preserving aspect ratios via `force_original_aspect_ratio=decrease` (saving `<= 128 KB` images raw without spawning ffmpeg and scaling larger ones cleanly with raw fallback), handling Pixiv/Fanbox `Referer` headers, deduplicating concurrent requests via `Condvar` + drop guard, guarding protocol fetches against unreferenced URLs via SQLite JSON checks (`pending_links` / `queue_items`), and pruning unreferenced images automatically (10s debounce + startup settle/backfill).\n- Hooked `PendingLinks` (`read_one`, `restore_removed`, `notify`) and `DownloadQueue` (`insert_video`, `insert_post`, `restore_cleared`, `notify`).\n- Registered the asynchronous `previewthumbnail://` URI protocol in `tsundoku/src-tauri/src/{history,lib}.rs` and added `previewthumbnail: http://previewthumbnail.localhost` to `tauri.conf.json` CSP `img-src`.\n- Wired `previewThumbnailUrl`, `cachedPreviewSource`, and shared `useImageSource` live fallback into `Thumbnail`, `ItemTile`, `MediaTiles`, `PostFilesStrip` (lazy caching enabled only for persisted Pending posts), `PendingView`, `QueueRow`, and `QueueTiles`.\n- Verified via `Scripts\\Check.cmd` (1,336 `tsundoku_core` tests including 7 new `preview_thumbnails` unit tests, 12 `tsundoku_lib` tests, 19+8 `tsundoku_libtorrent` tests, `tsc -b`, `eslint --max-warnings 0`, and 42 Vitest suites / 488 tests) and Playwright mocked-Tauri UI verification (`PLAYWRIGHT_TSUN022_OK`).",
+      "created_at": "2026-12-13T06:19:00Z",
+      "updated_at": "2026-12-13T06:19:00Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-13T06:19:00Z",
+  "changelog_entry": "Persist Pending and Queue preview thumbnails (primary images, locked Fanbox covers, and lazily cached multi-image postFiles) on disk in preview-thumbnails\\ with aspect-ratio preservation, Pixiv/Fanbox Referer headers, live URL fallback, and automatic pruning.",
+  "created_at": "2026-12-10T15:47:20Z",
+  "updated_at": "2026-12-13T06:19:00Z",
+  "closed_at": null
+}

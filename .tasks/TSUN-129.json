@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-129",
+  "aliases": [],
+  "title": "Downloads: Mid-Download URL Refresh (Relink) Preserving Partial Progress",
+  "description": "Allow replacing an expired or broken download URL (and optional request headers) on a paused or failed direct HTTP or single-file host download, verifying exact byte size and HTTP Range support so Tsundoku resumes from the bytes already on disk instead of restarting from 0%. Inspired by Ghost Downloader 3's relink.",
+  "type": "feature",
+  "status": "review",
+  "priority": 6,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 42000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "related": [
+    "TSUN-121"
+  ],
+  "comments": [
+    {
+      "id": "1a858315-6032-414e-8da0-92fd51fb04f8",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Scope**: Support both direct HTTP downloads (`direct_runner`) and single-file host downloads (`file_runner`), since both already implement `Range: bytes=<offset>-` resume. Multi-file posts/folders, `yt-dlp`/`gallery-dl` jobs, and torrents are out of scope for relink.\n2. **Integrity validation**: Probe the replacement URL (routing through existing single-file host readers when applicable, or direct HTTP probe). Require both: (a) server advertises/accepts `Range` requests, and (b) known `file_size > 0` matches the existing download's exact expected byte size. Reject mismatches or non-Range URLs with a plain-English error without touching the partial file on disk.\n3. **UI entry points**: Expose **Update Download Link…** in the Downloads row/tile right-click context menu (when paused or failed and eligible) and inline inside `FailureFixes` (`tsundoku/src/components/FailureFixes.tsx`) on expired/forbidden/gone errors (`403`, `410`, expired host links). Opens a compact modal with URL input (auto-focused + Paste button) and optional header/cookie refresh; on success, swaps the active download URL while keeping the partial file intact, records the old URL as a history alias upon completion (`TSUN-121`), and resumes/requeues.\n4. **Privacy**: Keep any captured/entered request headers or cookies in memory only — never persist them to SQLite, settings, backups, or debug logs (matching `direct_runner.rs` rules).\n\n**Current state**: `tsundoku/core/src/downloads/direct_runner.rs` and `file_runner.rs` both support `Range: bytes={offset}-` resume. `TSUN-121`'s `Switch Mirror` clears partial files and restarts from 0% using only pre-attached mirrors.\n\n**Assumed, not discussed**: Relinking is offered only while paused or failed (not mid-stream while running); all UI strings go in `tsundoku/src/strings.ts` with Title Case labels.\n\n**Effort (`m`)**: Core relink probe/validation + URL swap in `tsundoku-core`, Tauri command + regenerated `ts-rs` bindings, modal + context menu + `FailureFixes` UI wiring, and Rust/Vitest tests.",
+      "created_at": "2026-12-19T17:10:40Z",
+      "updated_at": "2026-12-19T17:10:40Z"
+    },
+    {
+      "id": "6a9911b0-591e-455d-ac33-6fb566a64f93",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.217:\n\n- Added `tsundoku/core/src/downloads/relink.rs` (`RelinkOptions`, eligibility check, secret-redacted `Debug`, strict header parsing/validation, `Content-Range` parsing, `Range: bytes=0-0` probe for direct HTTP and built-in single-file hosts with cross-origin credential stripping).\n- Extended `direct_runner.rs` with in-memory `preserve_headers` support (skipping extension cookie overwrite when Relink supplies an explicit `Cookie`, preserving non-hop-by-hop custom headers, redacting secrets in `Debug`/logs, stripping credentials on cross-origin redirects).\n- Added `DownloadQueue::relink` and progress total-byte capture in `downloads/mod.rs` plus `relink_download` Tauri command (`src-tauri/src/downloads.rs`, `lib.rs`) and regenerated `ts-rs` bindings (`RelinkOptions.ts`, `DownloadError.ts`). Preserves partial bytes on disk, rejects mismatches/non-Range/HTML/ineligible items cleanly, and records old URLs into `item.mirrors` → History `download_aliases` on completion.\n- Added frontend `relink.ts`, `relink.test.ts`, `RelinkDialog.tsx`, strings, error descriptions, `api.ts`/`standIns.ts`, and entry points in `FailureFixes.tsx`, `QueueRow.tsx` (context menu + `⋯` menu + inline), `QueueTiles.tsx`, and `QueueView.tsx`.\n- Verified:\n  - Rust: `cargo fmt --check`, `cargo clippy -- -D warnings`, `tsundoku` app tests (19/19), `tsundoku-core` (1,641/1,641 including `downloads::relink::tests` 4/4, `downloads::tests::relink_*` 2/2, and flaky `pending::tests::a_burst_of_changes_sends_a_few_notices_and_then_the_last` standalone in 0.60s).\n  - Frontend: `npm --prefix tsundoku run check` (`tsc -b`, `eslint --max-warnings 0`, Vitest 77/77 suites / 715 tests).\n  - Live Chromium (`http://localhost:1420/`): verified inline button visibility (`DirectArchive_2026.zip`, `MirrorPack_v4.zip`, excluded from video & unpack failure), `RelinkDialog` focus/Paste/headers privacy note, size-mismatch & Range-unsupported errors, successful relink transitioning to Waiting, paused `LinuxISO_2026.iso` context menu + partial resume summary, 0 console/page errors.\n- Added Koma check for live real-site/expired-token verification on Fuzen-PC.",
+      "created_at": "2026-12-19T18:37:57Z",
+      "updated_at": "2026-12-19T18:37:57Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-19T18:37:57Z",
+  "created_at": "2026-12-19T17:10:16Z",
+  "updated_at": "2026-12-19T18:37:57Z",
+  "closed_at": null
+}

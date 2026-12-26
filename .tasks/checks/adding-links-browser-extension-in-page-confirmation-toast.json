@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-browser-extension-in-page-confirmation-toast",
+  "title": "Adding Links: Browser Extension In-Page Confirmation Toast",
+  "sections": {
+    "main": [
+      {
+        "header": "Setup & Download Toasts",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Open Settings → Browser in Tsundoku 0.2.127 or newer, install or update to Tsundoku Extension 0.4.0, turn Take Browser Downloads On, and inspect the extension popup.",
+            "expected": "Show In-Page Confirmations starts checked in the popup."
+          },
+          {
+            "id": "m-2",
+            "text": "Download a regular file from any web page, including a download that initially opens an empty tab that auto-closes.",
+            "expected": "A compact bottom-right toast pill shows \"Taken by Tsundoku\" with the file name, fades away after about 2.6 seconds, pauses when hovered, and dismisses when clicked."
+          },
+          {
+            "id": "m-3",
+            "text": "Trigger the same already-downloaded file again.",
+            "expected": "The in-page pill shows \"Already downloaded — paused in Downloads\" in amber."
+          }
+        ]
+      },
+      {
+        "header": "Magnets & Context Menus",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Click a magnet: link or trigger a 3xx magnet: redirect.",
+            "expected": "The in-page pill shows \"Sent to Torrents\"."
+          },
+          {
+            "id": "m-5",
+            "text": "Right-click a link, media item, or page and choose Send Link, Send Media, or Send Page to Tsundoku.",
+            "expected": "The pill shows \"Sent to Pending\", \"Sent to Torrents\", \"Already in Tsundoku\", or \"Nothing to download\" as appropriate."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Fallbacks & Silence Modes",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Switch to a restricted page (such as an about: page or add-on store) and trigger Send Link from a frame or start a download.",
+            "expected": "The toolbar icon briefly flashes ✓ or !."
+          },
+          {
+            "id": "s-2",
+            "text": "Trigger a hand-over while in Look mode and bypass a download using Alt+click.",
+            "expected": "Neither action shows an in-page toast."
+          },
+          {
+            "id": "s-3",
+            "text": "Uncheck Show In-Page Confirmations in the extension popup and trigger another hand-over.",
+            "expected": "Subsequent hand-overs stay silent with no in-page toast."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-041"
+  ],
+  "runs": [
+    {
+      "id": "cfc9df21-f464-4d69-b6a3-ca6cede12083",
+      "result": "partial",
+      "evidence": "Verified via Scripts\\Check.cmd (cargo fmt, clippy, 1317 core tests including browser::extension XPI packing & no-innerHTML check, 12 lib tests, 19+8 libtorrent tests, tsc -b, eslint --max-warnings 0 on all browser-extension/*.js and TS, 41 Vitest files / 482 tests including extensionConfirmations.test.ts) plus Playwright verification of page.js closed Shadow DOM toast stack (max 4 pills, auto-dismiss + DOM cleanup) and popup.html/popup.js Show In-Page Confirmations toggle with 0 console/page errors. Live Zen/Firefox extension installation & restricted tab fallback require user browser verification.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T05:57:26Z"
+    }
+  ],
+  "created_at": "2026-12-13T05:57:10Z",
+  "updated_at": "2026-12-26T01:12:01Z"
+}

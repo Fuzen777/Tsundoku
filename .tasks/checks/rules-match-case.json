@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-match-case",
+  "title": "Rules: Match Case",
+  "steps": "Was TESTING.md item 64 · 0.1.90.\n\n1. Rules → Edit a rule: each condition on the site, uploader, title or link has an Aa button before ×, with \"Match Case\" as its tooltip; the kind and the preset have none. Click it: it lights up and its tooltip says \"Ignore Case\". Save → the sentence ends with \"(matching case)\".\n2. A rule \"title contains Zoo\" with Match Case on: Test a Link with \"Me at the zoo\" (`jNQXAC9IVRw`) → the rule doesn't decide; turn Match Case off → it does. Same with a Matches pattern.\n3. Conditions saved before this version still ignore case.\n\nSeen in the browser preview (the button switches); not tried in the app.\n\nLinks: The short video: `https://www.youtube.com/watch?v=jNQXAC9IVRw` (\"Me at the zoo\", 19 s).",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:51Z",
+  "updated_at": "2026-12-10T04:56:51Z"
+}

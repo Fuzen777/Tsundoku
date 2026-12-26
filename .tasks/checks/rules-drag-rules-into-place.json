@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-drag-rules-into-place",
+  "title": "Rules: Drag Rules Into Place",
+  "steps": "Was TESTING.md item 61 · 0.1.87.\n\n1. Rules → hover a rule's grip (left of its number): the cursor is a hand and \"Drag to Move\" shows. Drag it up or down: the whole row follows the pointer and a line shows where it will go. Dropping saves the new order at once, numbers follow, and the rule that decides changes accordingly.\n2. Dragging above Everything Else puts the rule just under it; Everything Else has no grip. Dropping a rule where it already is changes nothing. While a rule is being edited, the grips are dimmed and don't drag.\n3. Dragging a link from a browser onto the Rules view still opens its preview, as anywhere else.\n\nSeen in the browser preview with simulated drag events (the line shows, a drop saves); not dragged by hand.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:51Z",
+  "updated_at": "2026-12-10T04:56:51Z"
+}

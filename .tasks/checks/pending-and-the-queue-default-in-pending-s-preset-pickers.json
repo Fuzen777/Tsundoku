@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-default-in-pending-s-preset-pickers",
+  "title": "Pending and the Queue: Default in Pending's Preset Pickers",
+  "steps": "Was TESTING.md item 45 · 0.1.67.\n\n1. Pending, with a video link no rule picks a preset for: its picker shows Default, and hovering it says \"Follows Videos Start As: <preset>\". Changing Videos Start As changes what it starts with, still showing Default.\n2. Pick another preset on that row, then Default again → it follows Videos Start As once more. A row whose own preset is the one Videos Start As then gets also shows Default. A row a rule picks for shows the preset's name with the rule's link, and no Default.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:42Z",
+  "updated_at": "2026-12-10T04:56:42Z"
+}

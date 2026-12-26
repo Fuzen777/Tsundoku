@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-171",
+  "aliases": [],
+  "title": "Start Page: Support Fixed Tab, Last Visited, and Smart Active View",
+  "description": "## Goal\n\nSelect a page vs back where I left off. Other options ? Dedicated landing page/control center ?\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 41000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-175"
+  ],
+  "comments": [
+    {
+      "id": "f6412928-ce1e-4587-aa28-8f8e451833fc",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Start Page options (no dedicated Home/Control Center)**:\n   - Support three modes under **Settings → General → Interface & Behavior** (`InterfaceSection.tsx`):\n     - **Last Visited** (default): reopens the last visited main working tab across restarts.\n     - **Fixed Tab**: user picks a specific tab (**Downloads**, **Pending**, **Torrents**, **Feeds**, **History**, **Presets**, or **Rules**).\n     - **Smart (Active View)**: on launch, picks the first tab with active/waiting work in priority order: **Downloads** (unfinished/failed items) → **Torrents** (active/checking/needs-attention, excluding completed/seeding-only) → **Pending** (waiting items) → **Feeds** (new items) → fallback **Downloads**.\n   - A dedicated Home / Control Center dashboard tab is explicitly out of scope for this task.\n2. **Default**: **Last Visited** (so Tsundoku remembers where you left off by default; fresh installs with no recorded last tab fall back to **Downloads**).\n3. **Last Visited tracking scope**:\n   - Remember only the five main working tabs (**Downloads**, **Pending**, **Torrents**, **Feeds**, **History**).\n   - Opening **Presets**, **Rules**, or **Settings** must not overwrite the saved last visited tab, so restarting never drops the user back inside Settings.\n4. **Startup hydration & precedence**:\n   - Read the resolved initial view before first render in `tsundoku/src/main.tsx` (alongside `appearance` and `foldedHeaders`) so the window paints directly on the target tab with zero flash of **Downloads**.\n   - Explicit launch/navigation targets (clicking a notification, deep links that navigate, or cold-started torrent open when not staying in tray) override Start Page; initial data hydration must not let `TSUN-175` override Start Page.\n\n**Current state**:\n- `tsundoku/src/App.tsx:108` hardcodes `useState<ViewId>(\"queue\")`.\n- `tsundoku/src/main.tsx:59-75` already pre-fetches `appInfo`, `appearance`, `needsSetup`, and `foldedHeaders` before rendering `<App />`.\n- `tsundoku/src/views/settings/InterfaceSection.tsx` hosts general UI behavior controls under **Settings → General → Interface & Behavior**.\n\n**Assumed, not discussed**:\n- Smart mode priority order: unfinished **Downloads** → active/attention **Torrents** → waiting **Pending** → new **Feeds** → fallback **Downloads**.\n- Persist the Start Page setting and last visited working tab in `settings.json` (via `tsundoku-core` Rust types deriving `ts_rs::TS`, regenerating `tsundoku/src/bindings/`).\n- Update `FEATURES.md` to document the Start Page setting.\n\n**Effort (`m`)**: Adds Rust settings types (`StartPage` + last visited working view) with `ts_rs` bindings, pre-render hydration in `main.tsx`, tab persistence in `App.tsx`, Smart view resolution, **Settings → General → Interface & Behavior** UI + `strings.ts`, and unit tests.",
+      "created_at": "2026-12-24T02:00:08Z",
+      "updated_at": "2026-12-24T02:00:08Z"
+    },
+    {
+      "id": "5a347341-38b2-47e0-9681-c8047272ee9a",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.10 as designed. Core: `NavigationSettings { startPage, fixedView, lastVisited }` (+ `StartPage`, `StartView` with `is_working`), commands `navigation_options`, `save_navigation_options` (keeps lastVisited), `save_visited_view` (working views only). UI: `startPage.ts` (`startView`, `smartStartView`, Vitest), main.tsx resolves before first render (Smart also prefetches queue/torrents/pending/watched into the query cache), App saves each working view visited. Settings: segmented Last Visited | Fixed Tab | Smart, with a tab select under Fixed; screenshot-checked in the browser UI. Check.cmd passed apart from the timing-based `scheduler_thread_runs_after_settle_and_stops_on_drop`, which passes alone.",
+      "created_at": "2026-12-24T05:23:47Z",
+      "updated_at": "2026-12-24T05:23:47Z"
+    },
+    {
+      "id": "73b3799a-2214-48df-9605-7d7298929a23",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Real app (0.3.12 test copy): opened Torrents then Rules → settings.json kept lastVisited \"torrents\"; after a restart the window opened on Torrents.",
+      "created_at": "2026-12-24T06:00:35Z",
+      "updated_at": "2026-12-24T06:00:35Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "created_version": "0.3.4",
+  "done_version": "0.3.12",
+  "review_since": "2026-12-24T05:23:47Z",
+  "changelog_entry": "**Start Page** - Choose which tab Tsundoku opens on in Settings → Interface & Behavior: the one you left it on, a fixed tab, or Smart, which opens the first tab with something waiting.",
+  "created_at": "2026-12-24T01:22:34Z",
+  "updated_at": "2026-12-24T06:00:35Z",
+  "closed_at": "2026-12-24T06:00:35Z"
+}

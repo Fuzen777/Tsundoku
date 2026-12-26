@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "id": "running-in-the-background-title-bar-speeds-match-task-manage",
+  "title": "Running in the Background: Title Bar Speeds Match Task Manager for Posts and Torrents",
+  "sections": {
+    "main": [
+      {
+        "header": "Post & Torrent Speeds",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.3.7 or newer, start downloading a multi-image post on a signed-in site (such as Instagram or X) and compare the title bar download speed with Task Manager (or Argus).",
+            "expected": "The title bar download speed tracks close to Task Manager's value for Tsundoku within a second or two, instead of showing a fraction of it."
+          },
+          {
+            "id": "m-2",
+            "text": "Download a popular public torrent and compare the title bar speed with the torrent row and Task Manager.",
+            "expected": "Title bar speeds sit slightly above the torrent row's own speeds (including peer and tracker traffic) and track close to Task Manager's within a second or two."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Pacing & Background Reads",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Wait while a post pauses between files under Pacing in Settings.",
+            "expected": "The title bar speed drops to 0 B/s within about 2 seconds and returns when the next file starts."
+          },
+          {
+            "id": "s-2",
+            "text": "Add a channel to Pending or check a feed, and hover over the title bar speed indicator during and after the read.",
+            "expected": "While reading, the title bar shows speeds with a Background line in the hover text, then reverts to the gauge icon a moment after finishing."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-169"
+  ],
+  "runs": [
+    {
+      "id": "f51ce114-6947-4b7f-9a65-3faaed4688e2",
+      "result": "partial",
+      "evidence": "Test copy of 0.3.12 on Fuzen-PC: a YouTube download (aqz-KE-bpKQ, 1080p) showed Downloads: ~840 KB/s steadily; reading two YouTube links showed Background: 20-156 KB/s and fell back after. gallery-dl posts (need your sign-ins) and real torrents weren't tried.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-24T06:00:20Z"
+    }
+  ],
+  "created_at": "2026-12-24T06:00:20Z",
+  "updated_at": "2026-12-26T01:12:10Z"
+}

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-079",
+  "aliases": [],
+  "title": "Persist Collapsed/Expanded Group Headers Across Launches",
+  "description": "## Goal\n\nMainly so Needs an Account or Can’t read remain collapsed across launches.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 10000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "cbd0e260-ea54-4785-b20f-d2c43b484b21",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **All 5 Grouped Views**: Persist collapsed header state across launches for every `GroupedView` managed by `foldedGroups.ts`: **Pending** (`pending`), **Downloads** (`queue`), **Feeds** (`watched`), **Torrents** (`torrents`), and **History** (`history`).\n2. **Header Levels Included**: Persist all heading keys handled by `foldedGroups.ts` — top-level group headers (`/<group>`), nested subgroup headers (`/<group>/<subgroup>`), and package/source bundle headers (`/<path>/bundle:<key>`). Leave individual Feed source cards (`watchedMemory.expansion` in `WatchedView.tsx`) untouched on their existing auto-expand-when-new behavior.\n3. **Keep Collapsed State Across Temporary Empties**: Do not prune or reset a collapsed header key when its group temporarily becomes empty (so e.g. **Needs an Account** `/needsAccount` and **Can't Read** `/failed` in Pending stay collapsed across launches and when new links arrive later, until explicitly expanded by the user).\n4. **Disabled-Site Auto-Collapse Interaction (`WatchedView.tsx`)**: Update `WatchedView.tsx`'s `autoFoldedDisabledSites` effect (lines 171–183) so `disabled-site:*` groups are auto-folded only when the user newly disables a site (`toggleSite(siteName, true)`), not unconditionally on every app launch — otherwise manually expanding a disabled site group would be re-collapsed on restart.\n\n**Current state**: `tsundoku/src/foldedGroups.ts` stores `collapsedByView` in memory only (`useFoldedGroups` called by `PendingView`, `QueueView`, `WatchedView`, `TorrentsView`, `HistoryView`, and `GroupedList` / `VirtualGroupedList`). Persistent view settings (`lists: ListArrangements`, `pickers: PickerLayouts`, `appearance: AppearanceSettings`) live in `settings.json` (`tsundoku/core/src/settings.rs`) with `#[serde(default, deserialize_with = \"default_if_unreadable\")]` and are synced via Tauri commands + React Query hooks (`api.ts`, `queries.ts`).\n\n**Assumed, not discussed**: Persist folded headers in `settings.json` (sorted, deduplicated per-view key arrays) rather than WebView `localStorage` so state travels cleanly with portable copies and Settings Backup/Restore. Hydrate `foldedGroups.ts` at startup without overwriting any toggle made before hydration completes.\n\n**Effort (`s`)**: Small, self-contained persistence plumbing (`settings.rs` field + ts-rs binding + Tauri get/set command + `foldedGroups.ts` hydration/save + `WatchedView.tsx` disabled-site fix + Rust/Vitest tests).",
+      "created_at": "2026-12-14T22:12:12Z",
+      "updated_at": "2026-12-14T22:12:12Z"
+    },
+    {
+      "id": "6cb82a13-a5cf-4d15-a55f-1ae7c95776ec",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Completed TSUN-079 (`v0.2.166`):\n- Added `FoldedHeaders` to `Settings` (`tsundoku/core/src/settings.rs`) with `normalized()` sorting/deduping and `default_if_unreadable` fallback, exported `tsundoku/src/bindings/FoldedHeaders.ts`, added `folded_headers` / `save_folded_headers` Tauri commands (`tsundoku/src-tauri/src/downloads.rs`, `lib.rs`), and added `getFoldedHeaders` / `saveFoldedHeaders` in `tsundoku/src/api.ts` + `standIns.ts`.\n- Upgraded `tsundoku/src/foldedGroups.ts` to a `useSyncExternalStore`-backed store with pre-hydration dirty-view protection and serialized persistence, hydrated in `tsundoku/src/main.tsx` before first render so collapsed headers never flicker.\n- Updated `tsundoku/src/views/WatchedView.tsx` so `disabled-site:*` groups auto-fold only when a site is newly disabled (`toggleSite(siteName, true)`) rather than overriding manually expanded groups on every launch.\n- Verified with full `Scripts\\Check.cmd` pass (18 `tsundoku_lib` + 1478 `tsundoku_core` + 28 `libtorrent` tests, `tsc -b`, `eslint --max-warnings 0`, 60 Vitest files / 602 tests incl. `foldedGroups.test.ts` and `ipcContract.test.ts`) and live Vite UI verification across all five views (0 console/page errors). Added linked Koma check for full process-restart verification.",
+      "created_at": "2026-12-14T22:36:28Z",
+      "updated_at": "2026-12-14T22:36:28Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-14T22:36:28Z",
+  "changelog_entry": "Collapsed group, subgroup, and bundle headers across Pending, Downloads, Feeds, Torrents, and History now persist across launches in settings.json without resetting when a group temporarily empties.",
+  "created_at": "2026-12-14T18:32:36Z",
+  "updated_at": "2026-12-14T22:36:28Z",
+  "closed_at": null
+}

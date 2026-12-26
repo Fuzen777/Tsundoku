@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "torrents-a-link-to-a-torrent-file-copied",
+  "title": "Torrents: A Link to a .torrent File Copied",
+  "steps": "Was TESTING.md item 96 · 0.2.66.\n\n1. With Watch Clipboard on and Tsundoku's window hidden, copy `https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-live-server-amd64.iso.torrent` in Zen → a notification says \"Added to Torrents\" with `ubuntu-26.04.1-live-server-amd64.iso`, and it's in Torrents, Ready, without going through Pending. Remove it.\n2. Copy it again and press the Clipboard Shortcut instead (Watch Clipboard off) → \"Added to Torrents: A torrent from the clipboard.\" Remove it.",
+  "expected": "",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [
+    {
+      "id": "a4da9bcf-3ee4-41c9-8b17-e0b00ccd48c9",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.66): Claude tried links to .torrent files pasted, dropped and sent through `tsundoku://` in a test copy on this PC (Ubuntu's from releases.ubuntu.com, and torrents and pages from a server on this PC), but couldn't copy to your clipboard.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:48Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:47Z",
+  "updated_at": "2026-12-10T04:56:48Z"
+}

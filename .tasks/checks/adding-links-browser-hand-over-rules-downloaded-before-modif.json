@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-browser-hand-over-rules-downloaded-before-modif",
+  "title": "Adding Links: Browser Hand-Over Rules, Downloaded Before, Modifiers, and Send Link in Zen",
+  "sections": {
+    "main": [
+      {
+        "header": "Setup & Hand-Over Rules",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.112 or newer, open Settings → Browser, install or update Tsundoku Extension 0.3.0 in your live Zen via about:addons → Install Add-on From File…, and click Clear on Seen in the Browser.",
+            "expected": "Status shows Zen with extension 0.3.0 (connected now), no update banner appears, and Seen in the Browser clears cleanly."
+          },
+          {
+            "id": "m-2",
+            "text": "Open Rules, temporarily enable the disabled starter rule Small Browser Downloads (Source is Browser AND Size is under 5 MB → Leave to Browser), and download both a small archive under 5 MB and a .torrent file from Zen.",
+            "expected": "The small archive stays in Zen (Left to the Browser — Small Browser Downloads), while the .torrent file still routes to Torrents."
+          },
+          {
+            "id": "m-3",
+            "text": "Create and test a Leave to Browser rule matching Page while global Take is on, then a Take Browser Downloads rule while global Take is off, and finally toggle the extension popup Off.",
+            "expected": "Rules override global Take in both directions, while turning the extension popup Off pauses all taking."
+          }
+        ]
+      },
+      {
+        "header": "Duplicates & Context Menus",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "With Tsundoku not in front, re-download a regular file in Zen that was previously downloaded cleanly.",
+            "expected": "Zen's copy cancels, Downloads shows a paused row with the amber Already Downloaded banner (Open File, Show in Folder, Download Again, Cancel), a Windows \"Already Downloaded\" notification fires, Seen in the Browser shows Downloaded Before, Resume All leaves it paused, and Download Again clears the banner and downloads."
+          },
+          {
+            "id": "m-5",
+            "text": "Right-click a link, image or video, and page in Zen to pick Send Link, Send Media, or Send Page to Tsundoku, and also open the toolbar popup and click Send This Page.",
+            "expected": "magnet: and .torrent links route to Torrents, web pages go to Pending, and Seen in the Browser records Sent."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Modifiers, AltGr & Direct Paste",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Hold Alt and click a regular download link and a magnet: link in Zen; then use Shift+Alt+click on an already-downloaded file link.",
+            "expected": "Alt+click leaves the downloads to Zen (Left to the Browser — Bypassed), while Shift+Alt+click downloads even though it was downloaded before (Taken)."
+          },
+          {
+            "id": "s-2",
+            "text": "Type accented or AltGr characters on an AZERTY or BÉPO keyboard layout without clicking.",
+            "expected": "AltGr typing triggers no download bypass."
+          },
+          {
+            "id": "s-3",
+            "text": "Paste a direct HTTP(S) file URL from an unsupported host (such as a .zip or .exe attachment) into Paste Link.",
+            "expected": "The preview shows the file name and size and downloads into Downloads without yt-dlp errors."
+          },
+          {
+            "id": "s-4",
+            "text": "Confirm the Settings → Browser repair and Clear Seen controls work cleanly in your own Zen profile.",
+            "expected": "Connection status recovers cleanly and Seen in the Browser clears without errors."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-028"
+  ],
+  "runs": [
+    {
+      "id": "7804d87e-ed58-4ea9-87c5-1296a35d5c50",
+      "result": "partial",
+      "evidence": "Verified in headless isolated Zen (Firefox 162.0) via Scripts\\Test-Browser.cmd against debug binary io.github.fuzen777.tsundoku.browsertest: 43/43 E2E checks passed (0 stray processes, 7 privacy log checks clean) and Scripts\\Check.cmd passed on commit f6a82c2 / v0.2.112. Live signed-in Zen profile, AltGr typing, Windows toast notifications, and real sites remain for user verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T00:15:52Z"
+    }
+  ],
+  "created_at": "2026-12-13T00:15:52Z",
+  "updated_at": "2026-12-26T01:12:02Z"
+}

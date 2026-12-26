@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "history-folders-in-your-folder-app",
+  "title": "History: Folders in Your Folder App",
+  "steps": "Was TESTING.md item 75 · 0.1.144.\n\n1. Once Windows opens folders properly again (the leftover \"Open in Directory Opus\" setting removed): Show in Folder and the Open Folder buttons open the folder as a double-click on a folder would, and History → tick a post of several files (or two videos in one folder) → Show Selected in Folder → every one of them is selected, not only the first.\n\nTried in a test copy with the leftover setting still there: every Show in Folder and Open Folder opened File Explorer on the right folder with the file selected, with no message, Tsundoku answering within 11 ms, and its output saying each time that the folder app is gone. With Windows' own folder setting (for a test process only, the registry unchanged), the same code selected both files of a folder and opened another, with no message. Not tried in the app itself with a working folder setting, which this PC doesn't have yet.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:53Z",
+  "updated_at": "2026-12-10T04:56:53Z"
+}

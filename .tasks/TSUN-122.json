@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-122",
+  "aliases": [],
+  "title": "Center Settings and its Tabs",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "quick-win",
+    "agent-ready"
+  ],
+  "order": 36000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "9a76b601-03de-4438-a999-e8ce27ea574b",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-122` in `v0.2.208`:\n- Centered the `role=\"tabpanel\"` container (`mx-auto flex w-full max-w-3xl flex-col gap-6 pt-2`) and `SettingsTabBar` (`justify-center`) in `tsundoku/src/views/SettingsView.tsx` while keeping the `Settings` title and `Search Settings` combobox anchored at the header edges.\n- Verified with full `.\\Scripts\\Check.cmd` (`0` errors/warnings across Rust and `679` Vitest tests) and live Chromium verification on `http://localhost:1420` at `1280×900` across `General`, `Accounts`, and `Advanced` (tab bar centered within `0.67 px`, content cards centered to `0.00 px` inside the scrollable area, zero clipping/overflow, `0` console errors). Moved directly to `review`.",
+      "created_at": "2026-12-19T11:52:32Z",
+      "updated_at": "2026-12-19T11:52:32Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "review_since": "2026-12-19T11:52:32Z",
+  "changelog_entry": "Settings: Centered the horizontal tab bar (`General` through `Info`) and Settings content pane within the view.",
+  "created_at": "2026-12-19T10:37:36Z",
+  "updated_at": "2026-12-19T11:52:32Z",
+  "closed_at": null
+}

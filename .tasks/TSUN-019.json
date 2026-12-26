@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-019",
+  "aliases": [],
+  "title": "Dark/Light/Auto mode in the title bar",
+  "description": "## Goal\n\n## Behavior\n\nLMB = Alternate between dark and light\nRMB = Auto\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 12000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "67838455-e9a9-43f5-9525-61d8652c64df",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.2.51 (commit 2d30499 on main).\n\n- A ghost icon button in the title bar, between Settings and Minimize: `Sun` (Light), `Moon` (Dark) or `SunMoon` (Auto) for the theme picked.\n- Left-click switches between light and dark from the theme on screen (under Auto, Windows' own). Right-click (or the menu key) sets Auto.\n- Tooltip and aria-label: what a click does (\"Switch to Light/Dark Theme\"), then \"Right-Click to Follow Windows\", or \"Following Windows\" under Auto.\n- It saves the same `appearance.theme` as Settings → Appearance, which follows it.\n- The button took 40 px from the tabs, so at the default 1200 px window they lost their names; the default window is now 1240 px (saved window sizes are kept).\n- Tested in a debug test copy over DevTools: click, click again, right-click, right-click on Auto, tooltip text, settings.json and Settings → Appearance after each, tab names at the default size. Check.cmd passed.",
+      "created_at": "2026-12-07T13:04:08Z",
+      "updated_at": "2026-12-07T13:04:08Z"
+    }
+  ],
+  "template": "feature",
+  "review_since": "2026-12-07T13:04:08Z",
+  "changelog_entry": "A theme button in the title bar: click switches between light and dark, right-click goes back to Auto.",
+  "created_at": "2026-12-07T12:48:09Z",
+  "updated_at": "2026-12-07T13:04:08Z",
+  "closed_at": null
+}

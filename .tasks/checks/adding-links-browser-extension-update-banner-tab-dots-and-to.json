@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-browser-extension-update-banner-tab-dots-and-to",
+  "title": "Adding Links: Browser Extension Update Banner, Tab Dots, and Toolbar Badge",
+  "sections": {
+    "main": [
+      {
+        "header": "In-App Update Indicators",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Run Tsundoku 0.2.164 (shipping extension 0.5.5) with an older extension installed (such as 0.5.4) connected.",
+            "expected": "Tsundoku shows the top-level \"Browser extension 0.5.5 is available.\" banner with Later, Browser Settings, and Show Extension File, plus subtle amber dots on both the top-bar Settings tab and the Settings → Browser & Capture tab."
+          },
+          {
+            "id": "m-2",
+            "text": "Click Browser Settings, then return and click Later on the banner.",
+            "expected": "Browser Settings opens Settings → Browser & Capture, and Later dismisses the banner for the session while both amber dots remain visible."
+          },
+          {
+            "id": "m-3",
+            "text": "Click Show Extension File, then install or update Tsundoku Extension 0.5.5.xpi in Zen via about:addons → Install Add-on From File….",
+            "expected": "File Explorer opens with Tsundoku Extension 0.5.5.xpi selected, and once installed and reconnected the banner and both amber dots disappear immediately."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Extension Badge & Popup Callout",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Once on extension 0.5.5 or newer, connect to a future Tsundoku build that ships a newer extension version and leave the tab idle.",
+            "expected": "The browser extension displays a persistent amber ↑ toolbar badge when idle, and opening the popup shows the prominent amber Extension Update Available callout at the top."
+          },
+          {
+            "id": "s-2",
+            "text": "Observe the ↑ toolbar badge on a tab with detected streams and while a confirmation flash triggers.",
+            "expected": "The ↑ badge yields temporarily to the active tab stream count and confirmation flash, then restores once they clear."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-075"
+  ],
+  "runs": [
+    {
+      "id": "0c333d91-bdcb-40df-a443-633070d3e5e5",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed at v0.2.164 (18 tsundoku_lib + 1476 tsundoku_core + 28 libtorrent tests, cargo fmt --check, clippy -D warnings, tsc -b, eslint --max-warnings 0 on TS and browser-extension JS, 59 Vitest files / 599 tests including isOlderVersion and resolveActionBadge + extension.rs XPI packing) and live Vite browser UI verification passed with 0 console/page errors across wide (1280x800) and narrow (900x800) layouts. Live Zen/Firefox extension handshake, Show Extension File Explorer reveal, popup callout, and live browser toolbar ↑ badge remain for desktop/Zen verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T19:44:00Z"
+    }
+  ],
+  "created_at": "2026-12-14T19:44:00Z",
+  "updated_at": "2026-12-26T01:12:01Z"
+}

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-058",
+  "aliases": [],
+  "title": "Torrents: Sticky Column & Category Headers",
+  "description": "## Current\n\n## Proposed\n\n- Compact mode should have sticky column headers\n- All modes should have sticky category headers (i.e. Status + grouping)\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 41000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-065"
+  ],
+  "comments": [
+    {
+      "id": "34f54162-efa1-4889-b389-435b9d3a162a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **What sticks**:\n   - In **Compact** layout: `TorrentColumnsHeader` sticks at the top of the Torrents scroll area (`top: 0`).\n   - In **all** Torrents layouts (**Slots**, **Rings**, **Compact**): category headers (`Status` and/or secondary `Group By` such as `Tracker`, `Rule`, `Folder`, `Type`) stick while scrolling through their group.\n2. **Nested 2-level stacking (`byStatus` + secondary `Group By`)**: Stack cleanly in order (**Compact Column Header → Status heading → Nested Subgroup heading**), each retaining its own fold chevron, group-select checkbox, and inline batch action icons over an opaque `bg-bg` backdrop with a subtle bottom divider so scrolled rows never bleed through.\n3. **Virtualized lists (`> 300` torrents)**: Because `VirtualGroupedListBody` unmounts headings outside the visible slice, maintain a pinned active-header overlay derived from scroll position (the active top-level and optional nested `heading` entry at/above the viewport top) so sticky behavior works identically above and below `virtualizeAbove`.\n\n**Current state**: `Page.tsx:40-49` is the `overflow-auto` scroll container. `Collapsible.tsx:42` only applies `overflow-hidden` while animating, so CSS `position: sticky` works natively in non-virtualized `GroupedList`; `VirtualGroupedListBody` flattens headings and rows between top/bottom spacers and needs scroll-tracked pinned headers.\n\n**Assumed, not discussed**: The Torrents toolbar (Select All / Search / Group By / Sort) scrolls normally — only column headers and category headers stick; sticky category headers are scoped to **Torrents** via an opt-in prop on `GroupedList` / `VirtualGroupedListBody` (other views unchanged); sidebar chapter jump offsets (`scroll-mt` and virtualizer `place()`) account for active sticky header height so jumped headings never land hidden behind pinned headers.\n\n**Effort (`m`)**: Sticky column header + stacked 2-level sticky category headers in both `GroupedList` and virtualized `VirtualGroupedListBody`, chapter-jump offset adjustments, and UI tests.",
+      "created_at": "2026-12-13T16:21:27Z",
+      "updated_at": "2026-12-13T16:21:27Z"
+    },
+    {
+      "id": "3269cc86-e270-4f2e-b47f-97879b320caf",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented and verified sticky column and category headers in Torrents (`v0.2.141`, tag `v0.2.141`):\n- Added `TorrentColumnsHeader({ sticky })` (`COMPACT_COLUMNS_HEIGHT = 32 px`) with an opaque `--color-bg` backdrop and bottom divider in `TorrentRowParts.tsx`.\n- Added opt-in `stickyHeaders` + `stickyTop` support to `GroupedList` / `GroupHeading` (`ArrangedList.tsx`) and scroll-tracked pinned `[data-sticky-overlay]` headers (`activeStickyHeadings`, push-out transitions, folded-group suppression, and `chapterPlaceOf` / `useFilterChapters` `topOffset` adjustments across `virtualRows.ts`, `virtualGroups.ts`, `VirtualGroupedList.tsx`, and `chapters.ts`) wired solely in `TorrentsView.tsx`.\n- Updated `DESIGN.md`, `FEATURES.md`, and `CHANGELOG.md`; verified with `Scripts\\Check.cmd` (`13` `tsundoku` + `1410` `tsundoku-core` + `28` `tsundoku-libtorrent` tests, `tsc -b`, `eslint --max-warnings 0`, `54` Vitest files / `545` tests) and Playwright (`verify_tsun058.py`).",
+      "created_at": "2026-12-13T16:57:32Z",
+      "updated_at": "2026-12-13T16:57:32Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-13T16:57:32Z",
+  "changelog_entry": "Added a sticky column header in Torrents Compact view and stacked sticky category headers across Slots, Rings, and Compact in both animated and virtualized grouped lists.",
+  "created_at": "2026-12-13T14:20:15Z",
+  "updated_at": "2026-12-13T16:57:32Z",
+  "closed_at": null
+}

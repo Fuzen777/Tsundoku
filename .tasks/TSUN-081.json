@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-081",
+  "aliases": [],
+  "title": "Feeds: Pin Sources to Top Section",
+  "description": "## Goal\n\nIn my case, that would be to pin my likes/bookmarks feeds.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 11000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "1c0652d6-006a-420f-8c43-55cbdf1da626",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **Dedicated `Pinned` Section (Both Grouped by Site & Ungrouped)**: Active pinned sources (not effectively disabled and without `lastError`) are pulled into a single collapsible **`Pinned`** group at the top of Feeds in both `Group By: Site` and `Group By: None` modes — keeping cross-site feeds like X Likes/Bookmarks, Instagram Saved, and Pixiv Bookmarks together in one place. Enable group headings whenever pinned sources exist (`headings` true), include `Pinned` in sidebar chapters and persisted collapse state (`TSUN-079`), and wire **`Check All Under Pinned`** through `WatchedView`'s existing `groupActions`.\n2. **Precedence with `Needs Attention` and `Disabled`**:\n   - **`Needs Attention` stays above `Pinned`**: if a pinned source fails its check (`lastError !== null`), it surfaces in **Needs Attention** (still displaying its pin indicator so the user sees it's pinned) and returns to **Pinned** once a check succeeds.\n   - **`Disabled` overrides `Pinned`**: if a pinned source is individually disabled or its site is disabled, it moves to **Disabled** (or its disabled site group) while preserving `pinned = true` in SQLite so re-enabling restores it straight to **Pinned**.\n3. **Sorting & `All New Items`**:\n   - Sources inside **Pinned** follow the toolbar's active **`Sort By`** and sort direction (`Most New`, `Name`, `Last Checked`, `Latest Post`, `Date Followed`), matching every other group.\n   - **`All New Items`** stays purely chronological (latest posted first) — pinning does not alter `All New Items` order.\n4. **Pin / Unpin Controls & Card Indicator**:\n   - Add **`Pin`** / **`Unpin`** (`Pin` / `PinOff` icons from `lucide-react`) to both **`More Actions` (`⋮`)** and the card's **right-click context menu** (matching **`Disable`** / **`Enable`**).\n   - Display a subtle `Pin` icon beside the source name on pinned cards (visible whether the card is in **Pinned**, **Needs Attention**, or **Disabled**), avoiding a 5th icon button on every card header.\n\n**Current state**: `tsundoku/src/watchedSources.ts` (`arrangeSources`, lines 111–181) partitions sources into `attention` (`rank: -1`), active sites / `others` (`rank: 0`), disabled sites (`rank: 1`), and `disabled` (`rank: 2`) — shift ranks cleanly (e.g. `attention: -2`, `pinned: -1`, active sites/`others`: `0`, disabled sites: `1`, `disabled: 2`). `watched_sources` in SQLite (`tsundoku/core/src/watched/store.rs`) already has a `disabled` boolean flag + `set_watched_source_disabled` Tauri command (`tsundoku/src-tauri/src/watched.rs`) and optimistic React Query hook (`useSetWatchedSourceDisabled` in `queries.ts`) that serve as an exact blueprint for `pinned`. `SourceCard` menus live in `tsundoku/src/views/WatchedView.tsx` (lines 569–617).\n\n**Assumed, not discussed**: Follow the **Feeds** / **Sources** user-facing vocabulary (`TSUN-080` / `AGENTS.md`), keeping all new UI copy in `tsundoku/src/strings.ts` and keeping internal `watched` identifiers unchanged. Regenerate `tsundoku/src/bindings/WatchedSource.ts` via `cargo test` and update `FEATURES.md`.\n\n**Effort (`m`)**: Spans SQLite column migration, Rust core `WatchedSources::set_pinned`, Tauri command + ts-rs binding, `arrangeSources` grouping + `WatchedView` UI/menus, `strings.ts`, and Rust + Vitest unit tests.",
+      "created_at": "2026-12-14T22:12:12Z",
+      "updated_at": "2026-12-14T22:12:12Z"
+    },
+    {
+      "id": "9d0c52e4-3b35-4823-a559-32497058b79d",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-081 (Feeds: Pin Sources to Top Section) in v0.2.168:\n\n- SQLite & Core (`database.rs`, `watched/store.rs`, `watched/mod.rs`, `watched/tests.rs`): added migration #49 (`pinned INTEGER NOT NULL DEFAULT 0`), `WatchedSource::pinned`, and `WatchedSources::set_pinned`, preserving pin state across disable/enable cycles and app restarts.\n- Tauri & Bindings (`src-tauri/src/watched.rs`, `lib.rs`, `src/bindings/WatchedSource.ts`, `src/api.ts`, `src/queries.ts`, `src/standIns.ts`): exposed `set_watched_source_pinned`, regenerated `WatchedSource.ts`, and wired `useSetWatchedSourcePinned` + browser stand-ins.\n- UI (`watchedSources.ts`, `views/WatchedView.tsx`, `strings.ts`, `watchedSources.test.ts`): added `Pin`/`Unpin` to both `More Actions` (`⋯`) and card right-click context menus, rendered a subtle `Pin` indicator beside pinned source names, and added the collapsible `Pinned` group (`Needs Attention` > `Pinned` > regular sites/`Other Sources` > `Disabled`, honoring active Sort By and persisting collapse state across launches, while keeping `All New Items` chronological).\n- Verified with `Scripts\\\\Check.cmd` (all Rust/Clippy/TS/ESLint/Vitest checks passing: 18 `tsundoku_lib` + 1 ignored, 1479 `tsundoku_core` + 12 ignored, 20 + 8 `libtorrent`, 61 Vitest files / 606 tests) and live Vite browser verification at `http://localhost:1420/` (0 console/page errors). Updated `FEATURES.md`, `DESIGN.md`, and `CHANGELOG.md`.",
+      "created_at": "2026-12-14T23:11:07Z",
+      "updated_at": "2026-12-14T23:11:07Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-14T23:11:07Z",
+  "changelog_entry": "Added Pin and Unpin actions to Feeds cards alongside a collapsible Pinned top section below Needs Attention (v0.2.168).",
+  "created_at": "2026-12-14T22:05:26Z",
+  "updated_at": "2026-12-14T23:11:07Z",
+  "closed_at": null
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-pick-the-files-of-a-gofile-or-pixeldrai",
+  "title": "Previews and Picking: Pick the Files of a Gofile or Pixeldrain Folder",
+  "steps": "Was TESTING.md item 73 · 0.1.133.\n\n1. Paste a Gofile folder or a Pixeldrain list of yours holding several files, some neither pictures nor videos (a .zip, a .pdf, a .txt) → instead of blank tiles, a numbered list of their names with their sizes, everything ticked, and a Filter Files field over ten files. Untick some and Download → only those land, and the queue says \"2 of 5 files\".\n2. Paste it again → the files downloaded say Downloaded, the others Not Picked and are the ones ticked. Tick another → the sentence over the list only says how many weren't picked.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "9d530fe8-45c8-4478-9cd2-63fc25c12b54",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.1.133): Claude found no public folder of several such files to try (every one linked from GitHub READMEs or gallery-dl's own tests was gone, or held only videos). The list was checked in the browser preview with stand-ins, in light and dark; in the real app, a public Gofile folder of one .zip was read again (it failed before this version), a Pixeldrain folder of two videos kept its strip, and five quick ticks in a row on its strip in Pending all stayed, shown and saved.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:37Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:37Z",
+  "updated_at": "2026-12-10T04:56:37Z"
+}

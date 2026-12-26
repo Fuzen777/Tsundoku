@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "history-thumbnails-that-don-t-go-blank",
+  "title": "History: Thumbnails That Don't Go Blank",
+  "steps": "Was TESTING.md item 33 · 0.1.60.\n\n1. History rows have pictures, older downloads included, which fill in within a minute or so; the data folder has a `thumbnails` folder of small JPEGs.\n2. A day or more later, Instagram rows still have their pictures after Instagram's own links expire.\n3. Forgetting a row deletes its thumbnail.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:55Z",
+  "updated_at": "2026-12-10T04:56:55Z"
+}

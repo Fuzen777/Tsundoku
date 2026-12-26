@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-041",
+  "aliases": [],
+  "title": "Browser Extension: In-Page Confirmation When a Link Is Taken",
+  "description": "## Goal\n\nHave an immediate confirmation, so the user knows it’s safe to quit the page for instance.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 28000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-048",
+    "TSUN-040"
+  ],
+  "comments": [
+    {
+      "id": "5accc57c-ad0a-43f7-a435-1ca1967bbd69",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Visual confirmation**: Show an **in-page floating toast pill** inside the active tab (injected by `page.js` inside a closed Shadow DOM built via DOM nodes without `innerHTML`, top-frame only `window === window.top`), plus a **brief toolbar extension badge flash** (`✓` / `!` for ~2s via `browser.action.setBadgeText`) as a fallback for restricted pages (`about:`, store pages, etc.) where content scripts cannot run.\n2. **Covered events & outcomes**: Trigger on **all extension hand-overs and explicit sends**:\n   - Automatic download hand-over (`Take` / matching Take rule via `onHeadersReceived` or `downloads.onCreated`) — including duplicates paused in Downloads (`\"Already downloaded — paused in Downloads\"`).\n   - Intercepted `magnet:` link clicks (`page.js`) and `magnet:` redirects (`handover.js`).\n   - Right-click context menu `Send Link / Send Media / Send Page to Tsundoku` (`sendLink` outcomes: `\"Sent to Pending\"`, `\"Sent to Torrents\"`, `\"Already in Tsundoku\"`, `\"Nothing to download\"`).\n   - Show actionable failures too (e.g. `\"Tsundoku isn't running\"` / `\"Left to the browser\"` when Take or an explicit send fails). Stay silent for passive Look-mode observations and intentional `Alt+click` bypasses.\n3. **Configuration**: **On by default**, with an independent toggle in the extension popup (`popup.html` / `popup.js`, stored in `browser.storage.local`) — separate from Tsundoku's desktop notifications (`@TSUN-040` / `Settings → Adding Links`).\n4. **Split follow-up**: Opt-in restyling of already-downloaded links and images in the browser was split into `@TSUN-048` for its own design/grill pass.\n\n**Current state**: `tsundoku/browser-extension/handover.js` records decisions to `records` (visible only by opening the popup) and ignores `sendLink()`'s returned outcome in `browser.contextMenus.onClicked` (`handover.js:301`). `page.js` runs at `document_start` in `all_frames: true` and already handles `magnet:` clicks and modifier keys. `manifest.json` already has `tabs` and `storage` permissions (no new permissions needed).\n\n**Assumed, not discussed**: Respect `prefers-color-scheme` and `prefers-reduced-motion`; stack up to 3–4 compact pills, auto-dismissing after ~2.5s (pausing on hover); when `closeIfLeftBlank` closes a download-only blank tab, dispatch the confirmation toast to the currently active tab so the user still sees it; keep popup `Send This Page` inline status as-is (no duplicate toast) and leave `tsundoku-send-buttons.user.js` untouched. Bump the extension version in `manifest.json` so Tsundoku surfaces the update banner in the popup.\n\n**Effort (`m`)**: Shadow DOM toast UI in `page.js`, tab-targeted notification + toolbar badge fallback in `handover.js`, popup toggle in `popup.html`/`popup.js`, manifest version bump, and extension/core tests.",
+      "created_at": "2026-12-13T02:38:18Z",
+      "updated_at": "2026-12-13T02:38:18Z"
+    },
+    {
+      "id": "9c2bd18f-c780-414b-90c5-5129695a1915",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented **Browser Extension: In-Page Confirmation When a Link Is Taken** (`TSUN-041`) as `0.2.127` / extension `0.4.0` (`57e9da1`, tag `v0.2.127`):\n\n- **Extension Manifest & Confirmation Builders (`confirmations.js`, `manifest.json`)**: Bumped extension version to `0.4.0` and extracted pure, typed payload builders (`downloadToast`, `magnetToast`, `sendLinkToast`) covering taken downloads, already-downloaded duplicates, fast browser-finished adoptions, `magnet:` hand-offs, context-menu `Send Link / Media / Page` outcomes (`Sent to Pending`, `Sent to Torrents`, `Already in Tsundoku`, `Nothing to download`), and unreachable/error fallbacks (`Tsundoku isn't running`, `Left to the browser`), while keeping Look mode, `Leave` rules, and `Alt+click` bypasses silent.\n- **Background Orchestration (`handover.js`)**: Wired `notifyConfirmation` (without blocking `webRequest` return paths), awaiting `closeIfLeftBlank` before confirming on the remaining active tab, targeting `frameId: 0` on non-incognito `http(s)` tabs, and falling back to a 2.2s `browser.action` badge flash (`✓` / `!`) on restricted pages. Added `confirmInPage` storage flag defaulting to `true`.\n- **In-Page Toast & Popup Toggle (`page.js`, `popup.html`, `popup.js`)**: Added a closed Shadow DOM bottom-right toast stack in `page.js` (top frame only, pure `createElement`/`textContent` with zero `innerHTML`, `light-dark()` + `prefers-reduced-motion` support, max 4 pills, 2.6s timer pausing on hover/focus, click-to-dismiss, auto cleanup), and added **Show In-Page Confirmations** in `popup.html` / `popup.js`.\n- **Core Packing, Docs & Verification**: Packed `confirmations.js` in `core/src/browser/extension.rs`, updated `FEATURES.md`, `CHANGELOG.md`, and `standIns.ts`. Passed `Scripts\\Check.cmd` (41 Vitest files / 482 tests including `extensionConfirmations.test.ts`, 1,317 core tests, `tsc`, `eslint --max-warnings 0`), passed Playwright closed Shadow DOM toast & popup toggle verification, and created manual check `adding-links-browser-extension-in-page-confirmation-toast`.",
+      "created_at": "2026-12-13T05:57:26Z",
+      "updated_at": "2026-12-13T05:57:26Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-13T05:57:26Z",
+  "changelog_entry": "Updated bundled browser extension (`0.4.0`) with compact in-page toast confirmation pills (closed Shadow DOM, dark/light & reduced-motion aware), toolbar badge fallback for restricted tabs, silent Look/`Alt+click` behavior, and a **Show In-Page Confirmations** toggle in the popup (`v0.2.127`, commit `57e9da1`).",
+  "created_at": "2026-12-13T01:56:15Z",
+  "updated_at": "2026-12-13T05:57:26Z",
+  "closed_at": null
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-066",
+  "aliases": [],
+  "title": "Listings & Watched: X Bookmarks/Likes, Instagram Saved & Pixiv Bookmarks",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 8,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 45000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "3d3ec891-1261-4562-877d-02c9cd615012",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Supported collections & canonical URLs** (all backed natively by `gallery-dl`):\n   - **X Bookmarks**: `https://x.com/i/bookmarks` and bookmark folders `https://x.com/i/bookmarks/<folder_id>` (normalize `twitter.com` / `mobile.*` → `https://x.com/...`; allow `/i/bookmarks` past `X_RESERVED`).\n   - **X Likes**: `https://x.com/<handle>/likes` (normalize `twitter.com` / `mobile.*` → `https://x.com/...`; note X restricts Likes to the signed-in user's own account).\n   - **Instagram Saved & Collections**: `https://www.instagram.com/<user>/saved/`, `https://www.instagram.com/<user>/saved/all-posts/`, and named collections `https://www.instagram.com/<user>/saved/<collection>/<id>/`.\n   - **Pixiv Bookmarks (Artworks only — illust/manga/ugoira)**: `https://www.pixiv.net/users/<id>/bookmarks/artworks` (with optional language prefix `/en/...`, optional tag `/bookmarks/artworks/<tag>`, and optional `?rest=hide` for private bookmarks), plus `https://www.pixiv.net/bookmark.php` (preserving `?rest=hide` and optional `?tag=...`).\n   - **Out of scope**: **Instagram Liked** (`instagram.com/your_activity/interactions/likes/` — no upstream `gallery-dl` extractor exists) and **Pixiv Bookmarked Novels** (`/bookmarks/novels`).\n2. **Entry points & workflows**: Standard listing URLs only — paste, browser-send, clipboard-watch, Pending (`Needs Attention`), Preview picker (`Load More` / `Load New` / `Load All`), and **Watched** (`Watch`, `Check Now`, `Check All`, scheduled checks), matching existing `Pixiv Following` (`/bookmark_new_illust.php`) and artist pages with no extra quick-add UI chrome.\n3. **Core listing invariants**:\n   - **Single-stream X path (bypass `x_media::MediaReader`)**: `listing.rs:644` and `listing.rs:891` currently route all `is_on_x(&link)` listings to `read_x_account` / `x_media::MediaReader`, which appends `?filter=photos` and `?filter=videos` specific to `/media`. Split `is_x_media_tab(link)` from `is_on_x(link)` so X Bookmarks and X Likes use the single-stream `gallery-dl` cursor path (`read_account` / `account_more`) with `gallery::STOP_AT_LIMIT` and X rate-limit/wait handling — listing photos, videos, and animated GIFs while skipping text-only tweets.\n   - **Preserve native collection order**: `from_gallery_dl` (`listing.rs:1600`) and `account_more` (`listing.rs:1203`) sort by `upload_date` (`newest_first`) to push pinned profile posts down. For Bookmarks/Likes/Saved, users frequently save older posts today — preserve `gallery-dl`'s native order (most recently bookmarked/liked/saved first) so newly saved older posts stay at the top and Watched's `before_known_ground` check works accurately.\n   - **Multi-author titles & canonical URLs**: Generalize the `pixiv_list_title` pattern (`listing.rs:504, 1626`) so `account_listing` titles each collection after itself (e.g., `X Bookmarks`, `X Bookmarks (<folder>)`, `@<handle> Likes`, `Instagram Saved`, `Instagram Saved — <Collection>`, `Pixiv Bookmarks`, `Pixiv Private Bookmarks`, `Pixiv Bookmarks (#<tag>)`) and keeps `listing.url` pointing to the collection URL rather than overwriting it with the newest post's author profile. Keep each `ListedItem`'s own post URL (`gallery.rs:1417`) and original artist (`uploader`/`account`), with `video.playlist = Some(listing.title)` so Folder Rules (`{uploader}`, `{playlist}`) and Watched work cleanly.\n\n**Current state**:\n- `listing.rs:422-492` recognizes only Instagram `[name]`/`[name, \"posts\"|\"reels\"]`, X handles + `X_ACCOUNT_TABS` (`media`, `with_replies`, `highlights`; `\"i\"` and `\"bookmarks\"` are in `X_RESERVED`), and Pixiv `/users/<id>/artworks`, `/bookmark_new_illust.php`, and `/tags/<tag>`.\n- `listing/tests.rs:150-154` currently asserts `listing_of(\"https://www.pixiv.net/users/11/bookmarks/artworks\") == None` and will need updating.\n- Auth is already wired: X & Instagram use `Settings → Cookies` browser cookies (`signed_out_failure`), and Pixiv uses `Settings → Sign-Ins` OAuth `refresh-token` (`pixiv_account::gallery_dl_config`).\n\n**Assumed, not discussed**:\n- Pagination uses existing per-site paging (`INSTAGRAM_PAGING`, `PIXIV_PAGING`, single-stream `X_PAGING` with cursor resume) and existing `before_known_ground` for Watched checks.\n- Signed-out attempts surface the existing `PreviewError::SignIn` prompt.\n\n**Effort (`m`)**: Rust core URL parsing/canonicalization in `listing.rs`, single-stream X collection path + rate-limit handling, collection-order preservation, multi-author naming/URL handling, and comprehensive unit/fixture tests (no new UI screens required).",
+      "created_at": "2026-12-13T18:57:50Z",
+      "updated_at": "2026-12-13T18:57:50Z"
+    },
+    {
+      "id": "494f1870-3883-43ab-9dda-ab9fd49c6220",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented TSUN-066 in v0.2.148 (commit a58e926, tag v0.2.148). Added canonical URL recognition, single-stream X collection path (`is_x_media_tab`), preserved collection ordering across initial reads/pagination/SavedListings/PendingListings, collection titles & original author metadata, Instagram fallbacks, and standIns.listingKind alignment. Verified via full Scripts\\Check.cmd (exit 0). Added manual check previews-and-picking-x-bookmarks-likes-instagram-saved-pixiv.",
+      "created_at": "2026-12-13T20:13:55Z",
+      "updated_at": "2026-12-13T20:13:55Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-13T20:13:55Z",
+  "changelog_entry": "Added X Bookmarks (and folders), X Likes, Instagram Saved (and named collections), and Pixiv Bookmarks listing and Watched support with preserved native collection order (v0.2.148).",
+  "created_at": "2026-12-13T16:27:57Z",
+  "updated_at": "2026-12-13T20:13:55Z",
+  "closed_at": null
+}

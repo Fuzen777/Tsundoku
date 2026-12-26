@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-016",
+  "aliases": [],
+  "title": "Make Hover tooltips nicer to look at, instead of using system ones.",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 12000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "ba06dec1-5005-42a6-ae83-6233538a289f",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.2.49 (aa05112, pushed to main, not tagged).\n\n- One tooltip layer (`src/tooltips.ts`, started from `main.tsx`) draws every hover text: elements carry `data-tooltip` instead of a native `title`; `components/Tooltip.tsx` is now just a wrapper carrying it, so icon tooltips and hover texts share one look and one implementation (`TOOLTIP_CLASSES`, also used by the add bar's note).\n- All ~90 native `title`s moved over. ESLint now refuses `title` on DOM elements, and `Button`, `Card`, `TextInput` and `SelectInput` no longer accept one.\n- Placement: under the element, centered when it's narrower than the tooltip, left-aligned when it's wider (so a cut title's full text starts where it does); elements taller than 48 px (pictures) get it under the pointer. Max 28 rem, wraps, keeps line breaks (picture hints).\n- A hover text that only repeats fully visible text (title not cut, read-only field that fits) isn't shown.\n- Checked in a test copy over DevTools with a copy of the portable data: icon buttons (incl. disabled), warm neighbours, Escape, press, cut vs uncut titles, Gallery picture tiles (multi-line, by the pointer), keyboard focus, light and dark. Check.cmd passed (953 Rust + 248 Vitest tests).",
+      "created_at": "2026-12-06T13:55:24Z",
+      "updated_at": "2026-12-06T13:55:24Z"
+    },
+    {
+      "id": "9f95bdd0-465b-4870-aa7f-4784983e33c3",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Follow-up in 0.2.53 (32a8d4c): Fuzen still saw \"Windows' tooltips\" in Downloads and Pending on 0.2.52. A 0.2.52 test copy had no native `title` or SVG `<title>` anywhere in those views, so they were the app's own tooltips, whose pale bordered box looked just like Windows'. New look: dark chip in both themes (`--color-tooltip`), arrow toward the element or pointer (`.tooltip` in index.css, `placeTooltip` now returns side and arrowX), slide-in, first line medium and the rest softer for multi-line hints, and shortcuts as key caps via `data-tooltip-keys` (Tooltip/IconButton `keys`). Shared DESIGN.md updated to match. Check.cmd passed; checked in a test copy, light and dark.",
+      "created_at": "2026-12-07T17:44:08Z",
+      "updated_at": "2026-12-07T17:44:08Z"
+    }
+  ],
+  "effort": "m",
+  "review_since": "2026-12-06T13:55:24Z",
+  "changelog_entry": "Every hover text now shows in the app's own tooltip, in its colors and theme, instead of the system's; a cut-short title or path shows its full text only while it's actually cut.",
+  "created_at": "2026-12-05T15:04:19Z",
+  "updated_at": "2026-12-07T17:44:08Z",
+  "closed_at": null
+}

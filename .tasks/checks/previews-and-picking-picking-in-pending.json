@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-picking-in-pending",
+  "title": "Previews and Picking: Picking in Pending",
+  "steps": "Was TESTING.md item 84 · 0.2.43.\n\n1. On your screen, paste an Instagram or X account on Downloads → \"Account added to Pending\" with Open in Pending; open it → the list over the whole window, the site's icon before its name.\n2. Esc → the list sits above Pending, taking a bit more than half the window, Pending's links reachable under it. Collapse → one line with the account's picture, the site's icon, its name and how many are ticked; hovering it shows its link and details.\n3. Load All on a big account, then Collapse and go to another view while it loads → coming back, it's still loading or done, nothing lost.\n4. (0.2.45) Two Pixiv artists in Needs Attention: open the first, untick a few, Load More, then open the second → the first is back in Needs Attention with its picture, name and how many are ticked; open it again → it shows at once with the same works and ticks. Claude tried this with two YouTube channels.\n5. (0.2.46) Pending's list of a profile you watch: untick a few new items, Download → the Watched card shows them under Skipped Before; open the list again → they start under Discarded, marked Skipped. Claude tried the Skipped part on an unwatched YouTube channel, with nothing actually downloaded.\n6. (0.2.48) In full page, rest the pointer on Collapse and on × → no Snap Layouts; the tabs and the window's buttons stay above the list, and Maximize still opens Snap Layouts. Claude checked only that the list now starts under the title bar: Snap Layouts shows for a real pointer only.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "ccedd218-79e2-4444-9be8-1d2695b47074",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.43): Claude tried, in a test copy with a copy of your data at 1200×720: a channel pasted on Downloads went to Needs Attention with the toast, Open in Pending opened it in full page, Esc put it in Pending at 60% of the window, Collapse and Expand, going to History and back kept the ticks, Pick in Full Page off opened it in Pending, a channel pasted on Pending opened at once, and a SoundCloud set (found a playlist only once read) went the same way.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:36Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:36Z",
+  "updated_at": "2026-12-10T04:56:36Z"
+}

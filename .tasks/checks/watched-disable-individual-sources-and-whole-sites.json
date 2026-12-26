@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "id": "watched-disable-individual-sources-and-whole-sites",
+  "title": "Watched: Disable Individual Sources and Whole Sites",
+  "sections": {
+    "main": [
+      {
+        "header": "Individual Source Disable",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the built app (0.2.142 or later), open Watched with sources from multiple sites (including some with new items).",
+            "expected": "Active sources appear under their site headings, and the Sites toolbar button shows no off-count badge."
+          },
+          {
+            "id": "m-2",
+            "text": "Open a single source's More Actions (⋯) or right-click menu and choose Disable.",
+            "expected": "The source moves to a dimmed card in the bottom Disabled group with a Disabled badge, and its new items drop from All New Items and the Watched tab badge."
+          },
+          {
+            "id": "m-3",
+            "text": "Click Check Now on the individually disabled source and test per-source item picking.",
+            "expected": "Check Now still runs and per-source picking still works."
+          }
+        ]
+      },
+      {
+        "header": "Whole-Site Disable",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Click Disable <Site> on a site heading (or toggle a site off in the toolbar Sites checklist).",
+            "expected": "That site's sources move to a dimmed, auto-collapsed disabled-site group at the bottom, the Sites button displays the off count (for example 1 off), and cards show Site Disabled (or Disabled · Site Off if individually disabled too)."
+          },
+          {
+            "id": "m-5",
+            "text": "Run Check All (and wait for or trigger a scheduled check if configured) while a site is disabled.",
+            "expected": "Check All and scheduled checks skip sources from the disabled site."
+          },
+          {
+            "id": "m-6",
+            "text": "Click Enable <Site> (or re-enable the site in the toolbar Sites checklist).",
+            "expected": "Previously active sources from that site return to active groups, while any individually disabled source remains in Disabled."
+          }
+        ]
+      },
+      {
+        "header": "Persistence",
+        "items": [
+          {
+            "id": "m-7",
+            "text": "Restart Tsundoku and reopen Watched.",
+            "expected": "Both per-source disabled states and disabled sites persist across the restart."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Alternative Toggle Paths & Badges",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Test disabling a single source using whichever menu path was not used in the main run (More Actions ⋯ menu versus right-click menu).",
+            "expected": "Both menus offer Disable and move the source into the Disabled group identically."
+          },
+          {
+            "id": "s-2",
+            "text": "Test disabling and re-enabling a site using whichever control was not used in the main run (site heading button versus the toolbar Sites checklist).",
+            "expected": "Both controls produce the same disabled-site group state and off-count badge."
+          },
+          {
+            "id": "s-3",
+            "text": "Disable a site that contains an already individually disabled source and expand the disabled-site group.",
+            "expected": "That card shows the combined Disabled · Site Off badge instead of only Site Disabled."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-010"
+  ],
+  "runs": [
+    {
+      "id": "039ab84a-851b-4131-85d0-5a719926a1d7",
+      "result": "partial",
+      "evidence": "Passed `Scripts\\Check.cmd` (all Rust tests including migration 45, WatchedSettings::disabled_sites, and watched batch/schedule disable tests + Vitest 54 files / 547 tests) and Playwright UI verification (`verify_tsun010.py` against stand-ins: single-source disable, whole-site disable/re-enable, auto-collapsed disabled-site group, `Disabled` / `Site Disabled` / `Disabled · Site Off` pills, toolbar `Sites` menu checklist & off-count badge, `All New Items` count filtering, and individual `Check Now` remaining enabled). Real desktop restart persistence and scheduled check runs on Fuzen-PC remain for user verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T17:32:46Z"
+    }
+  ],
+  "created_at": "2026-12-13T17:32:46Z",
+  "updated_at": "2026-12-26T01:12:13Z"
+}

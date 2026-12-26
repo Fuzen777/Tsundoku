@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "browser-extension-non-invasive-overlay-page-restyling",
+  "title": "Browser Extension: Non-Invasive Overlay Page Restyling",
+  "sections": {
+    "main": [
+      {
+        "header": "Instagram Saved Overlay",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Run Tsundoku 0.2.197 or later, install extension 0.5.7, enable \"Page Restyling\" in options or popup, select \"Dimmed + Badge\", and open Instagram Saved/Bookmarks on already-downloaded posts.",
+            "expected": "Every card and thumbnail renders intact without collapsing, appears dimmed with a green checkmark corner badge in the floating overlay, and hovering restores opacity."
+          }
+        ]
+      },
+      {
+        "header": "Feed Overlay Layout",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "Switch to \"Outline + Badge\" and open YouTube, X, and Pixiv feeds with already-downloaded items.",
+            "expected": "Outlines and badges hug rounded thumbnail corners cleanly, tiny avatars and UI icons under 48px stay unbadged, and text links receive inline pills without breaking layout."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Overlay Cleanup",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Scroll the feed, open a lightbox modal, and pause Page Restyling on the site.",
+            "expected": "Overlays clean up right away with no stale or orphaned badges left behind."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-089"
+  ],
+  "runs": [],
+  "created_at": "2026-12-19T00:16:17Z",
+  "updated_at": "2026-12-26T01:12:02Z"
+}

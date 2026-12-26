@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-onedrive",
+  "title": "Previews and Picking: OneDrive",
+  "steps": "Was TESTING.md item 69 · 0.1.100, 0.1.105.\n\n1. Paste `https://1drv.ms/f/c/2d90e71fb9eb254f/EnMm8c2mP_FPv6lwt1jy01YB6bQhoPQ25vtzAhycYisERw?e=DiI2Ab` → \"3 files, 2.6 GB\" on the card (no need to download it), then `https://1drv.ms/f/s!AhIXJn_J-blW00SqrairNetmeVu4` → a message that this folder has folders inside it, which Tsundoku can't read yet.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "f0574746-a63d-45b1-ba62-368244f234a8",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.1.100, 0.1.105): Claude read these and two dozen other public links through Tsundoku's code (short links old and new, the onedrive.live.com address they lead to, and the redir, cid, embed and download forms), and downloaded a shared file and a folder's file with their SHA-1 checked. What's left is how the card shows them.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:40Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:40Z",
+  "updated_at": "2026-12-10T04:56:40Z"
+}

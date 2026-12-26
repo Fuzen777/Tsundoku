@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "downloads-the-confirmation-dialogs",
+  "title": "Downloads: The Confirmation Dialogs",
+  "steps": "Was in TODO.md's Testing list, under Downloads.\n\nThe confirmation dialogs: closing while downloading, Download Again with the same preset, deleting a preset, leaving a preset with unsaved changes. They're Windows' own dialogs, which the automated checks can't click.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:57Z",
+  "updated_at": "2026-12-10T04:56:57Z"
+}

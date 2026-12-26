@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-103",
+  "aliases": [],
+  "title": "Rules (Destination + Filename) ⇒ Add real examples from History when matching.",
+  "description": "",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 33000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "9286ef30-e22f-4f5b-9d60-ed7f38a8fa7c",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.2.172, commit fbe46ca on main (no tag).\n\n- Core `rules/examples.rs` + `rule_examples` command: newest 3,000 History downloads, those the rule as edited matches, resolved through `rules::destination`/`rules::file_name` with the rule picked (conditional folders, Missing Values, {1}-{9}). Up to 5, different folders first, plus \"N of your last 3,000 downloads match\".\n- History keeps no tags/trackers/page/size/handle: a rule whose conditions use Tags, Tracker, Page or Size shows a line instead of examples; placeholders History can't fill ({tagsEn}, {playlist}…) are named under the examples.\n- Tests: 9 Rust unit tests; Check.cmd passed (1495 Rust, 607 Vitest).\n- Real app: debug test copy over a read-only copy of Fuzen's data (3,586 videos, his 11 rules). Checked each rule: Pixiv (533 match, tagsEn note), Cosplay MediaFire (38), Torrents (18), Nexus Mods (11), Default, SNS (2,339), Ex Hentai (Tracker line), Small Browser Downloads (Size line), Voice Works (none match, correct: no RJ titles). Live edit of Save In updates the examples. Dark and light screenshots fine. Fixed during the test: doubled backslash after a folder ending in \"\\\", and a shared file's extension taken from the unpacked file instead of the share's name.\n- No Koma check needed: everything was testable here.",
+      "created_at": "2026-12-16T14:49:35Z",
+      "updated_at": "2026-12-16T14:49:35Z"
+    }
+  ],
+  "template": "feature",
+  "changelog_entry": "Examples From History in the rule editor: up to five of your newest downloads the rule matches, with the folder and file name it would give them.",
+  "created_at": "2026-12-16T14:14:32Z",
+  "updated_at": "2026-12-16T14:49:35Z",
+  "closed_at": "2026-12-16T14:49:35Z"
+}

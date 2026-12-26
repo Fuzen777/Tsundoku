@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "history-filters-and-acting-on-several",
+  "title": "History: Filters and Acting on Several",
+  "steps": "Was TESTING.md item 32 · 0.1.54.\n\n1. Filter by kind (Videos, Audio, Posts, Shared Files), by date (Today, 7 days, 30 days, the year, or between two dates) and Only Missing Files (rename a downloaded file to see one).\n2. Tick rows, or every row the search and filters show with the box above the list. Forget Selected asks once and keeps the files; Show Selected in Folder opens each folder once with its ticked files selected (see 75), asking first above 5 folders. Changing a filter clears the ticks.\n3. Both Forget dialogs read well, and neither mentions yt-dlp's archive any more.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:53Z",
+  "updated_at": "2026-12-10T04:56:53Z"
+}

@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "torrents-sticky-column-and-category-headers",
+  "title": "Torrents: Sticky Column and Category Headers",
+  "sections": {
+    "main": [
+      {
+        "header": "Sticky Column Header",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the built app (0.2.141 or later), open Torrents in Compact layout with grouping turned off and scroll down.",
+            "expected": "The column header row (Name, Status, Size, and other columns) sticks at the top over an opaque bar, and rows scroll beneath it without bleeding through."
+          }
+        ]
+      },
+      {
+        "header": "Stacked Category Headers",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "Turn on Status grouping plus a second Group By (such as Tracker or Rule), then scroll through the Slots, Rings, and Compact layouts.",
+            "expected": "Top-level Status and nested subgroup headings stack below Compact's column header, or at the top in Slots and Rings."
+          },
+          {
+            "id": "m-3",
+            "text": "Interact with the controls on pinned category headings while scrolled down.",
+            "expected": "Checkboxes, fold chevrons, and inline actions all work normally while pinned."
+          },
+          {
+            "id": "m-4",
+            "text": "Click a sidebar chapter while sticky headers are active.",
+            "expected": "The target heading jumps cleanly into view below the sticky headers without being covered."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Virtualized Lists & Isolation",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Temporarily set Virtualize Lists Above to 0 in Settings → Appearance, then scroll through Torrents with Status and a second Group By enabled across Slots, Rings, and Compact.",
+            "expected": "Pinned overlay headers stack cleanly, push smoothly as the next heading arrives, and collapse cleanly when clicked."
+          },
+          {
+            "id": "s-2",
+            "text": "Switch to Pending and Downloads after scrolling virtualized Torrents, then restore the Virtualize Lists Above setting.",
+            "expected": "No sticky headers leak into Pending or Downloads."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-058"
+  ],
+  "runs": [
+    {
+      "id": "c707ddd8-cc6b-4dcd-812c-afafab418e84",
+      "result": "partial",
+      "evidence": "Verified in browser E2E (`verify_tsun058.py`: Compact sticky column header pinned at scrollerTop with opaque background; 2-level stacked Status+Tracker headings pinned across Slots/Rings/Compact; virtualized overlay headers at >virtualizeAbove with smooth alignment, active fold chevron collapse, and chapter jumps clearing sticky headers; zero sticky leakage in Pending; 0 console/page errors) and `Scripts\\Check.cmd` (exit 0: `cargo fmt`, Clippy `-D warnings`, 1451 Rust tests, `tsc -b`, `eslint --max-warnings 0`, 54 Vitest files / 545 tests). Live WebView2 scroll feel remains for manual verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T16:57:32Z"
+    }
+  ],
+  "created_at": "2026-12-13T16:57:32Z",
+  "updated_at": "2026-12-26T01:12:13Z"
+}

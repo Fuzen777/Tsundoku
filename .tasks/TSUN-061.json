@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-061",
+  "aliases": [],
+  "title": "Multi-Connection / Segmented HTTP Downloads",
+  "description": "Accelerate large direct HTTP/HTTPS file downloads in direct_runner using parallel byte-range connections when servers advertise Accept-Ranges: bytes, inspired by Prism.",
+  "type": "feature",
+  "status": "parked",
+  "priority": 4,
+  "labels": [
+    "later"
+  ],
+  "order": 44000.0,
+  "parent": "TSUN-006",
+  "blocked_by": [],
+  "related": [
+    "TSUN-098"
+  ],
+  "comments": [
+    {
+      "id": "f7393914-5d26-4534-92e5-f245b27ca574",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "**Deferred**\n\n- **Why Deferred:** Deferred to Later during 2026-12-13 TSUN-006 Prism audit; single-stream direct_runner covers current needs first.\n- **Trigger:** Revisit when slow single-connection direct HTTP downloads on large files become a pain point.",
+      "created_at": "2026-12-13T15:39:20Z",
+      "updated_at": "2026-12-13T15:39:20Z"
+    },
+    {
+      "id": "1ea38ee1-4325-42e9-bb38-f1c049e24ce8",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Reference Blueprint From Ghost Downloader 3 (2026-12-19)\n\nTechnical notes captured during the `@TSUN-098` Ghost Downloader 3 (`v4.6.x`) audit (`features/http_pack/task.py`, `app/platform/file_writer.py`) for when this task is unparked:\n\n1. **Zero-merge in-place pre-allocated writes**: Pre-allocate the target file (`truncate(file_size)`) and write segments directly at their byte offsets via a dedicated buffered writer thread (16 MiB buffer cap, 512 KiB flush threshold, 4 MiB max batch), eliminating end-of-download file merging.\n2. **Compact binary range sidecar**: Persist `(start, position, end)` tuples per worker alongside the partial file, flushed on a 1 s supervisor tick so pause/resume and crash recovery resume every segment cleanly.\n3. **Dynamic work-stealing & adaptive auto-speedup**: Validate `206` + RFC 9110 `Content-Range`, split the slowest remaining range as workers finish, and only scale workers up while throughput improves by `>= 0.8 * worker_ratio` (halting scaling once bandwidth saturates).\n4. **Graceful throttle degradation**: If a newly spawned worker is rate-limited/rejected before receiving bytes, drop it quietly and let its left neighbor absorb the range instead of failing the download. If `200` is returned after partial progress already exists, preserve progress and retry up to 3 times rather than truncating.",
+      "created_at": "2026-12-19T17:10:15Z",
+      "updated_at": "2026-12-19T17:10:15Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "created_at": "2026-12-13T15:39:08Z",
+  "updated_at": "2026-12-19T17:10:15Z",
+  "closed_at": null
+}

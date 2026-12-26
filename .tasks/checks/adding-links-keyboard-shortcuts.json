@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-keyboard-shortcuts",
+  "title": "Adding Links: Keyboard Shortcuts",
+  "steps": "Was TESTING.md item 9 · 0.1.38.\n\n1. Copy a link, click an empty spot in the window (not a text field) and press Ctrl+V → its preview opens. With several links copied → they go to Pending.\n2. Ctrl+L → the add bar's field opens, its text selected. Ctrl+1 to Ctrl+6 → Queue, Pending, History, Presets, Rules, Settings.\n3. In Pending, tick links and press Delete → they're removed (with Undo). In a text field, Delete only edits the text.\n4. Hovering a sidebar item says its key (\"Queue (Ctrl+1)\"), and Settings → Keyboard Shortcuts lists them all.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:34Z",
+  "updated_at": "2026-12-10T04:56:34Z"
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-055",
+  "aliases": [],
+  "title": "Rules: Conditional Save In Overrides",
+  "description": "## Goal\n\n### Usecase\nI have a rule that looks like : \"If site A OR torrent from site A, save there\" ; but if it’s only site A, it will be images, that must be saved in a subfolder, while if it’s a torrent, it will be an archive that must be saved directly in the parent folder. \n\nCurrently, the only way I can have the result I want is through two rules.\n\nInstead, what I’d want is to have \"rules for destination\"\n\nSo those rules always have an \"Else\" : this is the current behavior. Then ifs that act first.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 39000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "a1fc44c8-f4f8-4986-b497-b3cd3384566b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Model & editor UI**: Add an optional ordered list of conditional `Save In` override branches on `FolderRule` (`core/src/rules.rs:50`), reusing `RuleCondition` (`ConditionRow` with `AND`/`OR` and all existing `RuleField`s: `Site`, `Source`, `Kind`, `Tracker`, `Tags`, `Title`, `Size`, etc.) plus a branch folder field with `Choose Folder…` and `PlaceholderButtons`. Keep collapsed/minimal when no branches are added so simple rules stay clean.\n2. **Evaluation order**: **Bottom-up (last matching branch wins)**, mirroring how separate rules in `RulesView` override each other. The rule's main `Save In` field sits first as the base / `Else` fallback whenever no conditional branch matches, with conditional overrides listed below it (with up/down reorder buttons and a subtle `\"Last matching condition wins\"` hint).\n3. **Path resolution**: Relative branch paths resolve **inside the rule's main `Save In` (base) folder** (e.g., main `Save In = D:\\ArtistA` + branch `\"Images\"` → `D:\\ArtistA\\Images`, so changing the base folder updates all relative subfolders automatically; if main `Save In` is empty, resolves inside Tsundoku's Download Folder). Full/absolute paths (e.g., via `Choose Folder…`) override the base folder completely.\n4. **Scope**: Overrides **`Save In` (destination folder) only** — `File Name`, `Unpack`, `Seed`, `Start As`, `Download Right Away`, and `Take Browser` remain rule-level.\n5. **Rule kinds**: Enabled on **Automatic, Manual (`Apply a Rule…`), AND Catch-All rules** (so applying one manual rule to mixed links routes images vs torrents automatically).\n\n**Current state**: `FolderRule` holds a single `folder: String` resolved in `destination_on()` (`core/src/rules.rs:1316`), forcing duplicate rules when a user wants sub-cases routed to different subfolders.\n\n**Assumed, not discussed**: `canPickPreset` validates both main and branch conditions so circular `Kind`/`Preset` rules stay guarded; `{placeholder}` expansion and `MissingValues` work identically in branch folders; regex capture groups (`{1}`–`{9}`) from the winning branch are available in that branch's folder (falling back to main rule captures); `RuleRow` summarizes conditional folders cleanly and `RuleTester` (`Test a Link`) displays which branch matched (or base `Save In`).\n\n**Effort (`l`)**: Serde-compatible `FolderRule` schema extension, bottom-up branch evaluation + relative-path resolution + regex captures + `canPickPreset`/`RuleTester` updates, regenerated TS bindings, `RuleEditor`/`RuleRow`/`RuleTester` UI + strings, and unit/UI tests.",
+      "created_at": "2026-12-13T15:39:08Z",
+      "updated_at": "2026-12-13T15:39:08Z"
+    },
+    {
+      "id": "3bbbd67e-376c-495f-99a2-f97ed8ba253e",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented TSUN-055 in v0.2.146 (commit 4a456f7, tag v0.2.146). Verified Rust core unit tests, generated ts-rs bindings, Vitest helpers/filters/labels, Playwright UI smoke test, and full Scripts\\Check.cmd pass. Added manual check rules-conditional-save-in-overrides.",
+      "created_at": "2026-12-13T19:50:01Z",
+      "updated_at": "2026-12-13T19:50:01Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-13T19:50:01Z",
+  "changelog_entry": "Added conditional Save In override branches (`FolderOverride`) evaluated bottom-up on Automatic, Manual, and Catch-All folder rules with relative/absolute resolution, RuleRow summaries, and Test a Link branch indicators (v0.2.146).",
+  "created_at": "2026-12-13T03:57:52Z",
+  "updated_at": "2026-12-13T19:50:01Z",
+  "closed_at": null
+}

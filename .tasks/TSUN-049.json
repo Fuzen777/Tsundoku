@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-049",
+  "aliases": [],
+  "title": "Rules: Search, Source Filter Chips, and Torrent Rules Quick Access",
+  "description": "## Goal\n\nMake it quick to find and jump to torrent-related (and other source-specific) folder rules without splitting Automatic rule evaluation order (split from @TSUN-042).",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 35000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-042"
+  ],
+  "comments": [
+    {
+      "id": "c7bfbcbe-92e0-4df9-8e53-71602437ab27",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Search & source filter chips in `RulesView`**: Add a live search bar (matching rule name, destination folder, file name template, and condition values) alongside quick filter chips (**`All`**, **`Torrents`**, **`Browser`**, **`Manual`**) to `RulesView.tsx`:\n   - `Torrents` matches rules referencing torrents (`Source` is/contains `torrent`, `Tracker` condition, or `seed` action set).\n   - `Browser` matches rules targeting browser downloads (`takeBrowser` set, or `Source = browser` / `Page` condition).\n   - `Manual` shows manual rules (`rule.manual`).\n   - Evaluation order of Automatic rules stays completely unified (no separate evaluation buckets); filtering is purely a view filter.\n2. **Quick jump from `TorrentsView`**: Add a `Torrent Rules` quick-access button/link in `TorrentsView` (header/toolbar) that navigates to `Rules` pre-filtered to the `Torrents` chip (passing an initial filter through `AppActionsContext` / `navigation.ts`).\n\n**Current state**: `RulesView.tsx` renders all Automatic rules in one bottom-up list followed by Manual rules, with no search or filter controls and no cross-view navigation parameter for pre-filtering.\n\n**Assumed, not discussed**: While a search query or filter chip other than `All` is active, keep each rule's true rule number (`Rule 4`, etc.) intact, disable drag/arrow reordering (with a subtle hint to clear the filter to reorder so priority order is never changed blindly), and keep `Add Rule` working cleanly.\n\n**Effort (`m`)**: Filter/search bar and rule-matching predicates in `RulesView`, navigation pre-filter support in `navigation.ts` + `TorrentsView` jump button, `strings.ts` entries, and Vitest coverage.",
+      "created_at": "2026-12-13T02:38:18Z",
+      "updated_at": "2026-12-13T02:38:18Z"
+    },
+    {
+      "id": "c9698b3d-4f18-459d-a7ba-107a750437e5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented and verified in v0.2.123 (commit 59d183a, tag v0.2.123).\n\n- Added pure rule filtering, search, and per-filter count helpers (`RULE_FILTERS`, `matchesRuleFilter`, `matchesRuleSearch`, `countRulesByFilter`) in `tsundoku/src/views/rules/ruleFilters.ts` with 6 Vitest suites in `ruleFilters.test.ts`.\n- Wired `RulesTarget` and `showRules(filter)` in `tsundoku/src/navigation.ts` + `tsundoku/src/App.tsx`, and added the **Torrent Rules** button to `TorrentsView`.\n- Implemented **Search Rules** input, **All** / **Torrents** / **Browser** / **Manual** `SegmentedControl` filter chips with live counts, safe disabled drag/arrow reordering while filtered, `No Matching Rules` + `Clear Filter`, and `onRevealRule` filter-clear-and-scroll in `RulesView` + `RuleTester`.\n- Passed `Scripts\\Check.cmd` (1,316 core tests, 12 lib tests, 19+8 libtorrent tests, `tsc -b`, `eslint --max-warnings 0`, and 39 Vitest files / 470 tests) and Playwright verification across `Torrent Rules` navigation, all 4 filter chips, true rule numbering, reorder lock, live search, empty states, `Add Rule` while filtered, and Light/Dark themes with 0 console/page errors.",
+      "created_at": "2026-12-13T05:03:52Z",
+      "updated_at": "2026-12-13T05:03:52Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-13T05:03:52Z",
+  "changelog_entry": "Added a live Search Rules input and All / Torrents / Browser / Manual filter chips with counts to Rules (preserving true rule numbers and locking reordering while filtered), plus a Torrent Rules quick-access button in Torrents.",
+  "created_at": "2026-12-13T02:37:59Z",
+  "updated_at": "2026-12-13T05:03:52Z",
+  "closed_at": null
+}

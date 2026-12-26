@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "tools-choose-file-in-settings-tools",
+  "title": "Tools: Choose File… in Settings → Tools",
+  "steps": "Was in TODO.md's Testing list, under Tools.\n\nChoose File… in Settings → Tools. Pick a copy of each tool through Windows' file dialog, including a wrong program and an ffmpeg without ffprobe beside it. The checks behind it are tested; the dialog itself wasn't driven.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:56Z",
+  "updated_at": "2026-12-10T04:56:56Z"
+}

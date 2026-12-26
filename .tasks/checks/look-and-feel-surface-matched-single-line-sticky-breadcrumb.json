@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-surface-matched-single-line-sticky-breadcrumb",
+  "title": "Look and Feel: Surface-Matched Single-Line Sticky Breadcrumb Headers",
+  "steps": "0.3.27.\n1. Group Torrents in Compact, Slots, and Rings layouts and scroll past a group heading → in-flow headings stay plain and borderless over --color-surface, and a single 28 px surface-matched breadcrumb bar pins at the top (fused directly under Compact's --color-surface-solid column header with zero gap).\n2. Enable 2-level nested grouping (e.g. Status + Site/Folder/Rule) and scroll through subgroups → breadcrumb shows `Top › Subgroup N [· SizeTotal]`; clicking `Top` scrolls smoothly back to the top-level heading, clicking the chevron folds the deepest active group, right-clicking opens its ContextMenu, and inline batch icons sit right-aligned.\n3. Scroll until the next top-level heading approaches the pinned slot → breadcrumb pushes upward smoothly without bleed-through or layout shift.\n4. Repeat in Downloads, Pending (verify group checkbox acts on the deepest active group, and Needs Attention hands off cleanly to Other Links), Feeds (verify headingExtra badges stay visible), and History (1-level grouping: Site, Folder, Uploader, Month).\n5. Check both Light and Dark themes across Solid, Mica, and Translucent backdrops → column header and breadcrumb blend cleanly into the content surface without bright slab contrast jumps.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "ff3e845f-a94b-48b2-b108-b93ab698ea26",
+      "result": "partial",
+      "evidence": "Automated Scripts\\Check.cmd Rust checks (22+1755+20+8 passed) and frontend checks (tsc -b, eslint --max-warnings 0, 89/89 Vitest files / 802 tests after un-exporting isInlineAction and fixing the push-off fixture expectation in virtualGroups.test.ts) passed. Live visual/scroll verification across themes and backdrops pending.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-25T02:59:29Z"
+    }
+  ],
+  "created_at": "2026-12-25T02:59:29Z",
+  "updated_at": "2026-12-25T02:59:29Z"
+}

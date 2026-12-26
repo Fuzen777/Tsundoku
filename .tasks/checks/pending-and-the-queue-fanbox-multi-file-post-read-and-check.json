@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-fanbox-multi-file-post-read-and-check",
+  "title": "Pending and the Queue: Fanbox Multi-File Post Read and Check",
+  "sections": {
+    "main": [
+      {
+        "header": "Fanbox Post Read & Download",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.121 or later (conditional check awaiting an active Fanbox subscription for icecake), paste or queue https://icecake.fanbox.cc/posts/13007064 without a subscription to icecake.",
+            "expected": "The post reads cleanly into Needs an Account rather than Couldn't Be Read."
+          },
+          {
+            "id": "m-2",
+            "text": "With an active subscription to icecake and signed in via Settings → Sign-Ins, paste or download https://icecake.fanbox.cc/posts/13007064.",
+            "expected": "Both attachments (2 total) are read and downloaded cleanly, including posts using empty images or files arrays with imageMap or fileMap."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Cloudflare Challenge",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "If Cloudflare challenges downloads.fanbox.cc during download, trigger Open Check.",
+            "expected": "Open Check is offered per file and opens each file page in turn."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-002"
+  ],
+  "runs": [
+    {
+      "id": "66f16875-bb5e-421b-bc71-b205d48b905d",
+      "result": "partial",
+      "evidence": "0.2.121: Scripts\\Check.cmd passed cleanly (1316 core tests including 4 new Fanbox unit tests for empty-array map fallback, file-server BrowserCheck preservation, windowed::share fallback in read_preview, and multi-file CheckPage::for_file; 12 src-tauri tests; 19 & 8 libtorrent tests; 459 Vitest tests). Conditional: live verification on https://icecake.fanbox.cc/posts/13007064 awaits an active subscription.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T04:36:34Z"
+    }
+  ],
+  "created_at": "2026-12-13T04:36:34Z",
+  "updated_at": "2026-12-26T01:12:05Z"
+}

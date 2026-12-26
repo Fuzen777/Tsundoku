@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "name": "Tsundoku",
+  "prefix": "TSUN",
+  "next_id": 189,
+  "default_template": null,
+  "types": [
+    {
+      "id": "feature",
+      "label": "Feature"
+    },
+    {
+      "id": "bug",
+      "label": "Bug"
+    },
+    {
+      "id": "improvement",
+      "label": "Improvement"
+    },
+    {
+      "id": "task",
+      "label": "Task"
+    },
+    {
+      "id": "chore",
+      "label": "Chore"
+    },
+    {
+      "id": "docs",
+      "label": "Docs"
+    },
+    {
+      "id": "idea",
+      "label": "Idea"
+    },
+    {
+      "id": "concern",
+      "label": "Concern"
+    }
+  ],
+  "statuses": [
+    {
+      "id": "triage",
+      "label": "Triage",
+      "group": "triage",
+      "visible_on_board": true,
+      "order": 0
+    },
+    {
+      "id": "pending",
+      "label": "Pending",
+      "group": "pending",
+      "visible_on_board": true,
+      "order": 1
+    },
+    {
+      "id": "current",
+      "label": "In Progress",
+      "group": "active",
+      "visible_on_board": true,
+      "order": 2
+    },
+    {
+      "id": "review",
+      "label": "Review",
+      "group": "review",
+      "visible_on_board": true,
+      "order": 3
+    },
+    {
+      "id": "done",
+      "label": "Done",
+      "group": "done",
+      "visible_on_board": true,
+      "order": 4
+    },
+    {
+      "id": "parked",
+      "label": "Parked",
+      "group": "parked",
+      "visible_on_board": false,
+      "order": 5
+    }
+  ],
+  "labels": [
+    {
+      "id": "quick-win",
+      "label": "Quick Win"
+    },
+    {
+      "id": "conditional",
+      "label": "Conditional"
+    },
+    {
+      "id": "design",
+      "label": "Design"
+    },
+    {
+      "id": "agent-ready",
+      "label": "Agent Ready"
+    },
+    {
+      "id": "breaking-change",
+      "label": "Breaking Change"
+    },
+    {
+      "id": "maybe",
+      "label": "Maybe"
+    },
+    {
+      "id": "later",
+      "label": "Later"
+    },
+    {
+      "id": "epic",
+      "label": "Epic"
+    },
+    {
+      "id": "milestone",
+      "label": "Milestone"
+    }
+  ],
+  "templates": [],
+  "subprojects": [
+    {
+      "id": "browser-extension",
+      "name": "Browser Extension"
+    },
+    {
+      "id": "torrent",
+      "name": "Torrent"
+    }
+  ],
+  "icon": "file:folder-icon.ico",
+  "color": "blue",
+  "version_source": {
+    "path": "tsundoku/package.json"
+  },
+  "changelog_publishes": [
+    {
+      "version": "0.3.0",
+      "published_at": "2026-12-20T21:32:59Z"
+    }
+  ]
+}

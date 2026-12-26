@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-074",
+  "aliases": [],
+  "title": "Pending: Cache Profile Picker Thumbnails on Disk & Reuse in History",
+  "description": "Follow-up to @TSUN-011, @TSUN-022, and @TSUN-033:\n\n- Cache Pending profile avatars (high priority) and up to the first 60 initial listing item thumbnails (low priority) on disk in `preview-thumbnails\\` when a Pending profile finishes pre-fetching, respecting Pause Everything and cancelling immediately on removal/picking/re-fetch.\n- Load Pending profile avatars, picker thumbnails, and multi-image gallery previews through `previewthumbnail://` (with live URL fallback), lazily caching uncached items, extra pages (`Load More` / `Load All`), and multi-image previews on first view while keeping them through Downloads and pruning unpicked thumbnails when the profile leaves Pending.\n- Reuse matching `preview-thumbnails\\` files in History's `FfmpegMaker` before downloading video thumbnail URLs from the network.",
+  "type": "improvement",
+  "status": "review",
+  "priority": 9,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-011",
+    "TSUN-022",
+    "TSUN-033"
+  ],
+  "comments": [
+    {
+      "id": "732f3da1-30fa-40a7-827c-7207d9c982ca",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Completed TSUN-074 across v0.2.154 (`31e144c`, core disk caching worker, `previewthumbnail://` picker & gallery wiring, Pause Everything gating, History `FfmpegMaker` reuse, and unreferenced pruning) and v0.2.163 (tightened `cancel_prefetch`, `prefetch(..., true)` force re-fetch, and `set_cookie_container` so queued low-priority listing thumbnails cancel immediately even after initial listing fetch completes, with unit tests in `preview_thumbnails.rs` and `pending/tests.rs`). Verified with full `Scripts\\Check.cmd` pass and created linked Koma manual check for live desktop/network verification.",
+      "created_at": "2026-12-14T19:29:38Z",
+      "updated_at": "2026-12-14T19:29:38Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-14T19:29:38Z",
+  "changelog_entry": "Pending profile pre-fetches cache avatars and up to 60 listing thumbnails on disk in preview-thumbnails\\, reuse them across Pickers, Multi-Image Galleries, Downloads, and History thumbnails, respect Pause Everything, and cancel/prune cleanly.",
+  "created_at": "2026-12-14T01:15:14Z",
+  "updated_at": "2026-12-14T19:29:38Z",
+  "closed_at": null
+}

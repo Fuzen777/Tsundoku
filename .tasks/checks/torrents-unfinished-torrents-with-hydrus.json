@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "torrents-unfinished-torrents-with-hydrus",
+  "title": "Torrents: Unfinished Torrents With Hydrus",
+  "steps": "0.2.75.\n\n1. Settings → Torrents → Unfinished Torrents: Download to a Separate Folder Until Finished is on, its Folder showing your download folder's Unfinished Torrents → as described, nothing to change.\n2. Rules: on the rule that sends torrents to G:\\Hydrus Network\\Import (or a new one for a small test torrent), set Seed Torrents to Don't Seed and save → its line says \"Doesn't seed torrents\".\n3. Add a small public torrent of images or videos that rule takes, and Start it → while it downloads, G:\\Unfinished Torrents holds its files and Hydrus's import folder holds nothing of it.\n4. Let it finish → its row says Moving for a moment, then Finished; the files are in the import folder, Hydrus imports them whole, and G:\\Unfinished Torrents is gone.\n5. A torrent the rules send elsewhere on C: or D: → it downloads into Downloads\\Tsundoku\\Unfinished Torrents (or that drive's Unfinished Torrents), then moves and seeds from its folder.",
+  "expected": "Hydrus never sees a partial file, the torrent ends without seeding from the import folder, and no Unfinished Torrents folder is left behind on G:.",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "bd913139-4b7a-46be-a0ca-32509fa4b37f",
+      "result": "partial",
+      "evidence": "0.2.75 test copy on Fuzen-PC, private torrents from a local seeder on 127.0.0.1: files stayed in downloads\\Unfinished Torrents while downloading (destination absent), moved on completion and seeded from there; a Don't Seed rule to a 'watched' folder with one file unticked moved only its two files there and finished; a folder picked on C: copied across to D:; a close mid-move resumed at the next start; hashes matched. Not tried: Hydrus's real import folder, a public torrent, the top of another drive.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T07:05:22Z"
+    },
+    {
+      "id": "cb54ff8e-3fa7-442e-8f7f-15180af65675",
+      "result": "partial",
+      "evidence": "Landed as 0.2.74 (8d1f393), not 0.2.75 as the steps open with: read them as 0.2.74. Same evidence as the run before.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T07:19:26Z"
+    }
+  ],
+  "created_at": "2026-12-10T07:05:22Z",
+  "updated_at": "2026-12-10T07:19:26Z"
+}

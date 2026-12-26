@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "waiting-and-retrying-mega-s-own-reset-time-and-retries-that",
+  "title": "Waiting and Retrying: MEGA's Own Reset Time, and Retries That Count Progress",
+  "steps": "Was TESTING.md item 78 · 0.2.8. Watch for it: check it when it happens.\n\n1. When a MEGA download uses up MEGA's transfer quota (a few GB within hours, without an account), its row says \"MEGA's download limit is used up. Continuing at …\" with MEGA's own time (often hours away, not 30 minutes), counts down, and at that time the download goes on by itself from where it stopped, not from the start.\n2. A download whose connection drops again and again while more of it keeps arriving says \"(1 of 3)\" each time and doesn't fail; one that drops before anything more arrived counts on to \"(2 of 3)\".",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "2621f162-4747-4752-aad1-52bc068f7c4c",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.8): Claude checked with tests: MEGA's answers that give a time (its API's `tl`, and `X-MEGA-Time-Left` on its download server's 509), a part file continued with a Range request (MEGA's servers answered one live with 206), and the retries starting over in the queue. Not tried against MEGA's real quota, which can't be reached on purpose without using up the connection's.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:51Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:51Z",
+  "updated_at": "2026-12-10T04:56:51Z"
+}

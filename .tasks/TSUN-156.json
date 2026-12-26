@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-156",
+  "aliases": [],
+  "title": "Download Options: Always Default to Video + Audio When Video Streams Exist",
+  "description": "",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 37000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-154",
+    "TSUN-155"
+  ],
+  "comments": [
+    {
+      "id": "1be20bd5-362f-413f-ab25-8138eed3620f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Always Default to `Video + Audio` When Video Options Exist**:\n   - Update `defaultModalState` in `tsundoku/src/qualityPicker.ts` (lines 71–77) so `defaultTab` opens on `\"video\"` (**Video + Audio**) whenever `formats.videoOptions.length > 0`, regardless of whether `basePreset?.output.kind === \"audio\"`.\n   - Only default to `\"audio\"` (**Audio Only**) when the video truly has no video options (`formats.videoOptions.length === 0 && formats.audioOptions.length > 0`, e.g. SoundCloud or audio-only items).\n   - Keep `audioConvert` initialized from `basePreset.output.format` when `basePreset?.output.kind === \"audio\"` so manually switching to **Audio Only** still remembers that preset's conversion format.\n\n**Current state**:\n- `tsundoku/src/qualityPicker.ts` lines 72–77 check `basePreset?.output.kind === \"audio\" && formats.audioOptions.length > 0 ? \"audio\" : \"video\"`, causing the modal to open on `Audio Only` whenever the active/matched preset is an audio preset even though video formats are available.\n\n**Assumed, not discussed**:\n- Update Vitest tests in `tsundoku/src/qualityPicker.test.ts` to assert `tab === \"video\"` when an audio `basePreset` is passed alongside available video formats, and `tab === \"audio\"` only when `videoOptions` is empty; pass `Scripts\\Check.cmd`.\n\n**Effort (`xs`)**: One-branch removal in `qualityPicker.ts` plus unit test update.",
+      "created_at": "2026-12-20T06:59:31Z",
+      "updated_at": "2026-12-20T06:59:31Z"
+    },
+    {
+      "id": "289f24b6-e7ad-4791-b128-41688f694b8e",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented TSUN-156 in v0.2.236: simplified `defaultModalState` in `qualityPicker.ts` so `tab` defaults to `\"video\"` whenever `formats.videoOptions.length > 0` (preserving `audioConvert` from audio `basePreset` if switched manually to Audio Only), added Vitest assertions in `qualityPicker.test.ts`, and updated `CHANGELOG.md` and `FEATURES.md`. Verified with `cargo check --workspace` and `npm run check` (85/85 files, 772/772 tests, 0 warnings).",
+      "created_at": "2026-12-20T15:27:18Z",
+      "updated_at": "2026-12-20T15:27:18Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "created_version": "0.2.234",
+  "done_version": "0.2.236",
+  "changelog_entry": "Download Options now always defaults to Video + Audio when video formats exist, even when an audio preset is matched (v0.2.236).",
+  "created_at": "2026-12-20T06:51:58Z",
+  "updated_at": "2026-12-20T15:27:18Z",
+  "closed_at": "2026-12-20T15:27:18Z"
+}

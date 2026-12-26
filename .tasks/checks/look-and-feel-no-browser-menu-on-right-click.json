@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-no-browser-menu-on-right-click",
+  "title": "Look and Feel: No Browser Menu on Right-Click",
+  "steps": "Was TESTING.md item 42 · 0.1.64.\n\n1. Right-click a row, a button or an empty spot in any view → nothing opens (no Back, Reload, Save As, Print or Inspect).\n2. Right-click in a search field, or the add bar's field (Type a Link) → the usual Cut, Copy, Paste menu. Select a title's text and right-click it → Copy.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:33Z",
+  "updated_at": "2026-12-10T04:56:33Z"
+}

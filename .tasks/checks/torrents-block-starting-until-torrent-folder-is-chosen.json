@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "torrents-block-starting-until-torrent-folder-is-chosen",
+  "title": "Torrents: Block Starting Until Torrent Folder Is Chosen",
+  "sections": {
+    "main": [
+      {
+        "header": "Folder Required Before Start",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.191 or newer with Torrent Folder unset (NotChosen) and Download Right Away on, copy or hand over an Ubuntu magnet link and drop a manual .torrent file.",
+            "expected": "Both finish reading into Ready while Start icons stay disabled with \"Choose a Torrent Folder above to start\", and the auto-start magnet shows \"Starts automatically once you choose a Torrent Folder above.\""
+          },
+          {
+            "id": "m-2",
+            "text": "Click Choose Folder… on the Torrents banner and choose a folder.",
+            "expected": "The held auto-start torrent begins downloading immediately into the chosen Torrent Folder while the manually dropped Ready torrent remains Ready."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Additional Start Surfaces & Banner Action",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "While Torrent Folder is unset, open a Ready torrent's context menu, select rows for batch Start, and open Pick Files.",
+            "expected": "Context-menu Start, batch Start, and Start in Pick Files are all disabled with \"Choose a Torrent Folder above to start\"."
+          },
+          {
+            "id": "s-2",
+            "text": "With Torrent Folder unset and another held auto-start magnet present, click Use Download Folder on the Torrents banner instead of Choose Folder….",
+            "expected": "The held auto-start torrent begins downloading immediately into the Download Folder while any manually dropped Ready torrent remains Ready."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-095"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T22:28:08Z",
+  "updated_at": "2026-12-26T01:12:11Z"
+}

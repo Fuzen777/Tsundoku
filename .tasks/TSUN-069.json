@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-069",
+  "aliases": [],
+  "title": "Pending: Add Link to Skip Rule from Context Menu",
+  "description": "## Goal\n\n## Behavior\n\nSmall modal to configure it (e.g. which part of the link, etc. with a best effort suggestion)\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-059"
+  ],
+  "comments": [
+    {
+      "id": "7785fe7e-d190-4631-99d5-d354cc892927",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **Target skip rule(s)**: Opening **`Add to Skip Rule…`** from a Pending card's RMB menu opens a compact modal with checkboxes for **`Skip from Clipboard`** and **`Leave to Browser`** (`SkipRules`). Pre-select a smart default — **`Skip from Clipboard`** for clipboard/pasted web links, **`Leave to Browser`** for direct browser download links (`direct` present) — while allowing the user to tick either or both.\n2. **Best-effort pattern suggestions**: Pre-select the link's host (e.g., `store.steampowered.com`) and offer 1-click quick-pick chips for **Host** (default), **Root Domain** (e.g., `steampowered.com`), **Host + Path Prefix** (e.g., `store.steampowered.com/app/`), and **Exact Link**, backed by an editable value input, operator dropdown (`Contains` / `Is` / `Matches`), and live match preview.\n3. **Pending card cleanup**: Include a checked-by-default **`Remove from Pending`** checkbox. If other Pending cards also match the new skip condition, dynamically expand it to offer **`Remove all N matching links from Pending`**, using the existing Undo toast when removing cards.\n\n**Current state**: `SkipRules` (`core/src/rules.rs:618`) and `saveSkipRules` (`api.ts:871`) already persist `skipClipboard` and `leaveBrowser` with newline-separated OR value lists and `OR`-joined conditions (`ConditionJoin::Any`).\n\n**Assumed, not discussed**: Available in RMB menus on all Pending cards (both List rows and Masonry/Gallery tiles, including `Failed` and `Needs Attention` cards); saving merges the new value into an existing matching `OR` condition's newline list (deduplicated) when present rather than creating duplicate single-line rows, otherwise appends a new `OR` condition and ensures the target skip rule is turned On (`enabled: true`); invalidates the `skipRules` query immediately.\n\n**Effort (`m`)**: Compact skip-rule modal + URL candidate generator + condition merge helper + Pending RMB wiring (rows & tiles) + matching-Pending removal with Undo + strings & unit/UI tests.",
+      "created_at": "2026-12-14T13:54:02Z",
+      "updated_at": "2026-12-14T13:54:02Z"
+    },
+    {
+      "id": "2b70d8be-73b6-4794-be47-9633c6afd591",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented and verified TSUN-069 (v0.2.189).\n\n- `tsundoku/src/skipRules.ts` & `tsundoku/src/skipRules.test.ts`: added smart target defaults (`defaultSkipTargets`: `Leave to Browser` when `direct` is present, `Skip from Clipboard` otherwise), public-suffix-aware `rootDomainOf`, quick-pick URL candidate generator (`Host`, `Root Domain`, `Host + Path`, `Exact Link`), pattern validation & case-insensitive matching across raw and resolved Pending links, and `mergeIntoSkipRule` / `mergeSkipRules` that turn the target rule On and merge values into an existing trailing OR `Link` condition's newline list (respecting AND groups and deduplicating).\n- `tsundoku/src/components/AddToSkipRuleDialog.tsx` & `tsundoku/src/strings.ts`: built the modal dialog with `Skip from Clipboard` / `Leave to Browser` checkboxes, quick-pick chips, editable `Contains` / `Is` / `Matches` pattern row, inline validation, live Pending match count, dynamic `Remove from Pending` / `Remove All N Matching Links from Pending` checkbox with existing Undo toast integration, and cache invalidation.\n- `tsundoku/src/views/PendingView.tsx`: wired `Add to Skip Rule…` into right-click context menus across List rows, Details Dock, Masonry/Gallery tiles, and all Pending statuses (including Failed and Needs Attention).\n- Docs & Metadata: updated `FEATURES.md`, `DESIGN.md`, `CHANGELOG.md`, `tsundoku/Cargo.toml`, and `tsundoku/package.json` (`0.2.189`).\n- Verification: `Scripts\\Check.cmd` passed with exit 0 (63 Vitest files / 630 tests, 1536+12 core, 18+1 lib, 20+8 libtorrent). Live Vite check verified RMB menus across List/Masonry/Gallery/DetailsDock/Needs Attention/Failed/Needs Account, quick-pick chips, regex/empty validation, multi-match count (`Remove All 4 Matching Links from Pending`), `Skip from Clipboard` persistence (`When the link contains “youtube.com”`), `900x800` responsive centering, and 0 console errors (Note: in standalone browser mock mode, `removePendingLinks` and `saveAppearanceOptions` return `outsideTauri()`, so Undo removal + Light theme modal check are recorded in the Koma check for real-app verification).",
+      "created_at": "2026-12-18T21:45:29Z",
+      "updated_at": "2026-12-18T21:45:29Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-18T21:45:29Z",
+  "changelog_entry": "Added Add to Skip Rule… modal in Pending context menus (TSUN-069, v0.2.189): smart target defaults (Skip from Clipboard / Leave to Browser), 1-click Host / Root Domain / Host + Path / Exact Link chips, editable pattern + operator with live match preview, deduplicated trailing OR condition merging, and Remove All Matching Links from Pending with Undo.",
+  "created_at": "2026-12-14T00:25:00Z",
+  "updated_at": "2026-12-18T21:45:29Z",
+  "closed_at": null
+}

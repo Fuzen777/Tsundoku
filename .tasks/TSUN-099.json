@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-099",
+  "aliases": [],
+  "title": "Pixiv: Fetch and Show Total Works Count on Artist Profile Listings",
+  "description": "## Current\n\n## Proposed\n\n## Notes\n\nPixiv shows that on profile pages, so it should be stored somewhere.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 29000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "b222bfa0-5f23-4181-9a7b-a1e34c9b5544",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n1. **Scope (Pixiv Artist Profiles)**: Fetch and populate total post count for Pixiv artist profile URLs (`/users/<id>/artworks`, `/users/<id>/illustrations`, `/users/<id>/manga`), matching the tab's count (`total_illusts + total_manga` for `/artworks`, `total_illusts` for `/illustrations`, `total_manga` for `/manga`). Bookmarks, tags, and Following feeds remain without forced totals unless Pixiv directly reports them.\n2. **Where It Surfaces**: Populate `Listing.total` (same mechanism used by Instagram `account.post_count` and YouTube channels' `count_more` / `pending_listings.total`), which automatically displays `Listed 50 of N posts`, `Load All` counts, and progress totals inside `ListingPicker` and Pending summaries. Feeds source cards stay unchanged.\n3. **Graceful Degradation**: Query Pixiv's user detail API (`/v1/user/detail?user_id=<id>`) using Tsundoku's Pixiv OAuth token (`pixiv_account`, or gallery-dl metadata if available), failing silently to `None` if rate-limited, signed out, or unreachable so profile listing is never blocked.\n\n**Current state**: `tsundoku/core/src/gallery.rs` (`account_info`, lines 459–471) currently hardcodes `post_count: None` for `category == \"pixiv\"` because gallery-dl's `/v1/user/illusts` response omits user totals. `tsundoku/core/src/listing.rs` (`Listing.total`, `saved.rs` `pending_listings.total`) and `ListingPicker.tsx` already render and persist `total` once populated.\n\n**Assumed, not discussed**: Respect existing Pixiv warning/pacing gates (`pixiv_warning`) before calling `/v1/user/detail`. Add Rust unit tests for `/artworks`, `/illustrations`, `/manga` total mapping and graceful `None` fallback.\n\n**Effort (`s`)**: Small Pixiv `/v1/user/detail` fetch + `Listing.total` wiring in `core/src/listing.rs` / `pixiv_account.rs` + unit tests; zero frontend changes needed.",
+      "created_at": "2026-12-16T01:41:08Z",
+      "updated_at": "2026-12-16T01:41:08Z"
+    },
+    {
+      "id": "60619105-70be-48dd-9393-ac1ed531dfcd",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-099` (`v0.2.187`):\n- Added `PixivWorksTab`, `parse_artist_profile`, `parse_profile_total`, in-memory `access_token` caching with 401/403 refresh retry, and `artist_total_works` (querying `/v1/user/detail?user_id=<id>` with `pixiv_warning::holds` & `note_read` integration and silent `None` fallback when signed out, warned, rate-limited, or unreachable) in `tsundoku/core/src/pixiv_account.rs`.\n- Wired `artist_total_works` into `listing::read_account` (`tsundoku/core/src/listing.rs`) so `Listing.total` and `pending_listings.total` populate automatically for Pixiv artist profile listings (`Newest 50 of N posts`, `Load All (N)`), leaving bookmarks/tags/Following unaffected.\n- Added unit and local mock HTTP server tests in `tsundoku/core/src/pixiv_account.rs` and updated `FEATURES.md` and `CHANGELOG.md` (`0.2.187`).\n- Verified with `Scripts\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1531 `tsundoku_core` + 12 ignored, 20 + 8 `tsundoku_libtorrent`, 61 Vitest files / 617 tests, 0 warnings/errors). Added Koma check `Previews and Picking: Pixiv Artist Profile Total Works Count` for live signed-in Pixiv verification.",
+      "created_at": "2026-12-18T21:01:37Z",
+      "updated_at": "2026-12-18T21:01:37Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "review_since": "2026-12-18T21:01:37Z",
+  "changelog_entry": "0.2.187: Fetch and show total works count on Pixiv artist profile listings via /v1/user/detail.",
+  "created_at": "2026-12-16T01:20:06Z",
+  "updated_at": "2026-12-18T21:01:37Z",
+  "closed_at": null
+}

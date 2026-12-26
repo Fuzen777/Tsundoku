@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-two-step-confirm-for-batch-cancel-and-low-risk",
+  "title": "Look and Feel: Two-Step Confirm for Batch Cancel and Low-Risk Actions",
+  "steps": "0.3.26.\n1. In Downloads, click Cancel on a group heading, a Source header, and a Package header (and inside their right-click / ⋯ menus) → first click arms in danger red (\"Click again to cancel N downloads\", tooltip refreshes immediately on icon buttons) and automatically resets after 3 s, Escape, blur, or outside click; second click cancels without opening a modal dialog. Single-item Cancel stays 1-click.\n2. In History, select items and click Forget Selected in the header (and Forget inside a row's ⋯ menu, row right-click menu, or tile right-click menu) → arms in danger red (\"Click again to forget N items\" / \"Click again to forget\") without closing open menus; second click forgets.\n3. In Feeds, click Unfollow in a Source card's ⋯ menu, right-click menu, and an All New Items row's menu → arms in danger red inside the open menu without opening a dialog; second click unfollows.\n4. In Rules, open a rule's ⋯ menu and click Delete → arms in danger red (\"Click again to delete\"); second click deletes.\n5. In Presets, select a custom preset and click Delete → arms in danger red with immediate tooltip update; second click deletes.\n6. In Settings, click Forget Past Passwords (when past passwords exist) and Reset to Defaults under File Types → each arms in danger red inline; second click runs the action.\n7. In Torrents, click Restart inside a torrent's ⋯ or right-click menu → arms in danger red (\"Click again to restart\") without closing the menu; second click restarts.\n8. Confirm Torrents Remove and Delete Files still opens a native confirmation dialog.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "ff0cdcd6-d549-4778-a552-91b0c05d75ad",
+      "result": "partial",
+      "evidence": "Automated Scripts\\Check.cmd Rust checks (22+1755+20+8 passed) and npm --prefix tsundoku run check (tsc -b, eslint --max-warnings 0, 89/89 Vitest files / 800 tests including updated queueBatches and historyList two-step confirm tests) passed after removing an unused ruleLabel import in RulesView.tsx. Live timing/tooltip UI verification pending.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-25T02:47:44Z"
+    }
+  ],
+  "created_at": "2026-12-25T02:47:44Z",
+  "updated_at": "2026-12-25T02:47:44Z"
+}

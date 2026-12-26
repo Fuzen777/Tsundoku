@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-124",
+  "aliases": [],
+  "title": "Feeds: Prevent Cookie Source Dropdown From Closing on Internal Scroll",
+  "description": "",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 38000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "ced4cade-d386-44a0-bcf3-ab5d732ef7f1",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n**Current state**:\n- `tsundoku/src/components/CookieSourceSelect.tsx` (`CookieSourceSwitcher`, lines 166–170) registers `window.addEventListener(\"scroll\", handleScrollOrResize, true)` in capture phase and unconditionally calls `setOpen(false)`. Because the portal listbox (`panelRef`, line 235) is itself scrollable (`max-h-[min(360px,calc(100vh-16px))] overflow-y-auto`), scrolling inside the dropdown triggers the capture listener and immediately closes the menu.\n- By contrast, `tsundoku/src/components/ContextMenu.tsx` (lines 73–75) checks `if (outside(event))` before closing on capture-phase scroll.\n\n**Assumed, not discussed**:\n- In `CookieSourceSelect.tsx`, split resize vs scroll (or inspect `event.target`) so `scroll` events originating inside `panelRef.current` (`panelRef.current?.contains(event.target as Node | null)`) are ignored while external page/list scroll and `window` resize still close the popover cleanly.\n- Add a Vitest regression test verifying scrolling inside the open `CookieSourceSwitcher` listbox keeps it open, while scrolling outside closes it.\n\n**Effort (`xs`)**: One-line target containment guard in `CookieSourceSelect.tsx` matching `ContextMenu.tsx` plus a Vitest regression test.",
+      "created_at": "2026-12-19T11:32:36Z",
+      "updated_at": "2026-12-19T11:32:36Z"
+    },
+    {
+      "id": "184d746e-1cb3-432c-9c33-f9f2dd09280b",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Fixed `TSUN-124` in `v0.2.207`:\n- Added `shouldCloseOnScroll(panel, target)` in `tsundoku/src/cookieSources.ts` and separated `scroll` vs `resize` listeners in `CookieSourceSelect.tsx` (`CookieSourceSwitcher`) so capture-phase scroll events originating inside the open listbox popover no longer close it, while external page scrolls and window resizes still close it (matching `ContextMenu.tsx`).\n- Verified with full `.\\Scripts\\Check.cmd` (`0` errors/warnings across Rust, TypeScript, ESLint, and `679` Vitest tests including new `shouldCloseOnScroll` unit tests) and live Chromium verification on `http://localhost:1420` (internal wheel scroll keeps overflowing listbox open; outer Feeds scroll closes it; `0` console errors). Moved directly to `review`.",
+      "created_at": "2026-12-19T11:46:32Z",
+      "updated_at": "2026-12-19T11:46:32Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "bug",
+  "review_since": "2026-12-19T11:46:32Z",
+  "changelog_entry": "Feeds: Fixed Cookie Source dropdown closing when scrolling inside its own options list.",
+  "created_at": "2026-12-19T11:29:18Z",
+  "updated_at": "2026-12-19T11:46:32Z",
+  "closed_at": null
+}

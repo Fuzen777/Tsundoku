@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-119",
+  "aliases": [],
+  "title": "Debug Log: Add Subsystem Timings, Diagnostic Summaries, and Verbose Toggle",
+  "description": "## Goal\n\nHow much time things (e.g. profile checks) take, etc. Suggest more.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 45000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "41070ec7-4c4a-4e03-98ac-3ce8643c7681",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **All Six Diagnostic & Timing Areas Included**:\n   - **Browser profiles & cookie resolution (`core/src/browsers.rs`, `preview.rs`, `downloads`)**: log scan duration (`ms`), count of profiles/containers scanned, chosen cookie source (browser/profile/container or Automatic), and skip/lock reasons (e.g. Chromium cookie DB locked while running, no sign-in cookie for site) — **never cookie values**.\n   - **Feeds / watched checks (`core/src/watched/mod.rs`, `listing/`)**: add per-source elapsed duration, items scanned vs new vs known/skipped, whether early-stop (`reached_known`) fired, site rate-limit holds hit, plus a **check-wave summary** (total sources checked, total duration, new items found, failures).\n   - **Previews, Pending & routing (`core/src/preview.rs`, `pending/mod.rs`, `rules/`)**: log total preview/pending read duration, short-link/mirror resolution timing, extractor routing & fallbacks (`yt-dlp` vs `gallery-dl` vs direct HTTP probe), and matched rule/destination decision.\n   - **Downloads, unpacking & holds (`core/src/downloads/mod.rs`, `unpack/`, `site_limits.rs`)**: log total download duration, bytes transferred & average speed, archive unpack duration (file count and password source — **never the password**), disk-space checks, and rate-limit / concurrency hold waits.\n   - **App startup & torrents (`src-tauri/src/lib.rs`, `database.rs`, `tools/`, `torrents/`)**: log startup phase timings (DB open/migrations, settings load, tool discovery, torrent engine init, browser extension pack/pipe bind, total time to ready) plus torrent metadata fetch, missing-file scan, and file-move durations.\n   - **Slow UI / IPC calls & frontend errors (`tsundoku/src/api.ts`, global error handlers → new `Area::Ui`)**: expose a lightweight Tauri command to write frontend errors (`window` error / `unhandledrejection` / React error boundary) and slow IPC calls exceeding a threshold (e.g. `>= 500 ms`) into the debug log under `Area::Ui`.\n2. **Separate `Verbose` Toggle in Settings → About → Debug Log**:\n   - Extend `DebugLogSettings` (`core/src/debug_log.rs`) and `DebugLogStatus` with `verbose: bool` (default `false`), backed by a fast `AtomicBool` (`debug_log::verbose()`) alongside `debug_log::writing()`.\n   - Surface a Title Case toggle (e.g. **`Verbose Logging`** / **`Include Detailed Timings & Traces`**) in `tsundoku/src/views/settings/DebugLogRow.tsx` (enabled/visible when mode is `On` or `Advanced`), keeping `On` vs `Advanced` strictly about 7-day auto-off vs rolling retention.\n   - **Standard (`verbose: false`)**: concise one-line timings & outcome summaries (Feeds per-source & wave summaries, Preview/Pending read duration, Download total duration/bytes/avg speed, unpack duration, startup total, chosen cookie source, unhandled UI errors).\n   - **Verbose (`verbose: true`)**: granular per-step traces (every browser profile/container probed & skip reason, short-link/mirror hop timings, rule evaluation trace, concurrency/rate-limit hold transitions, per-phase startup breakdown, torrent metadata/scan/move step timings, and slow UI IPC calls >= 500 ms).\n\n**Current state**:\n- `tsundoku/core/src/debug_log.rs` defines `DebugLogMode` (`Off`, `On`, `Advanced`) and 11 `Area`s (`App`, `Adding`, `Pending`, `Torrents`, `Preview`, `Downloads`, `Watched`, `Tool`, `Web`, `Window`, `Browser`).\n- `process.rs` (`Tool`), `debug_log::send` (`Web`), and `browser::look` (`Browser`) already log elapsed times, whereas `browsers.rs`, `unpack/`, `rules/`, `tools/`, and `site_limits.rs` have zero debug log calls, and `watched/mod.rs` / `preview.rs` / `downloads/mod.rs` / `src-tauri/src/lib.rs` log events without timings or summaries.\n\n**Assumed, not discussed**:\n- Add a shared `debug_log::format_elapsed(Duration)` helper (`240 ms` under 1 s; `3.4 s` at/above 1 s) for consistent formatting across all areas.\n- Guard all timing/formatting work behind `debug_log::writing()` / `debug_log::verbose()` so `Off` incurs zero overhead and standard mode stays lean.\n- Preserve and unit-test strict privacy invariants: never log cookie values, `Authorization` headers, passwords, tracker passkeys, or private query tokens in either standard or verbose logs; scrub IPC command arguments before writing slow-IPC entries to `Area::Ui`.\n- Regenerate TypeScript bindings (`cargo test`) for `DebugLogStatus`, keep all UI strings in `tsundoku/src/strings.ts`, and add Rust + Vitest tests covering `verbose` persistence/gating, `format_elapsed`, privacy redaction, and `DebugLogRow` toggle behavior.\n\n**Effort (`l`)**: Core `debug_log` verbose gating + `Area::Ui` IPC + Settings toggle + instrumentation across 6 subsystems (browsers, feeds, previews/rules, downloads/unpack/holds, startup/torrents, frontend slow-IPC/errors) + privacy and unit tests.",
+      "created_at": "2026-12-19T03:16:12Z",
+      "updated_at": "2026-12-19T03:16:12Z"
+    },
+    {
+      "id": "ce21793d-d4ac-4a91-8ce8-e368e68d0691",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-119` in `v0.2.205`:\n- Added `verbose: bool` setting & atomic gating (`debug_log::verbose()`, `write_verbose`), `Area::Ui`, elapsed/rate/redaction helpers, and `save_debug_log_verbose` / `write_ui_debug_log` Tauri commands with `DebugLogStatus` TS binding regenerated.\n- Instrumented timings and diagnostic summaries across startup phases (`lib.rs`), browser profile/cookie resolution (`browsers.rs`), Feeds per-source & wave totals (`watched/mod.rs`), previews/Pending/rule routing (`preview.rs`, `pending/mod.rs`, `downloads/mod.rs`), downloads/holds/unpacking (`downloads/{mod,holds,room_check}.rs`, `unpack/mod.rs`), and torrent metadata/missing/move/relocate (`torrents/{mod,missing,moving,relocating}.rs`), keeping secrets/cookies/tokens/IPC payloads out of logs.\n- Added frontend `debugLog.ts` redaction/formatting helpers, `ErrorBoundary.tsx`, global error & slow-IPC (`>= 500 ms`) reporting in `main.tsx` and `api.ts`, **Verbose Logging** checkbox in `DebugLogRow.tsx`, and `\"verbose\"` search keyword in `settingsCatalog.ts`.\n- Verified with full `.\\Scripts\\Check.cmd` (`0` errors/warnings across Rust, TypeScript, ESLint, and all 675 Vitest tests) and live Chromium UI test on `http://localhost:1420` (Settings → Advanced → Data & Maintenance, 0 console errors). Created manual check for real-app desktop log output verification and moved to `review`.",
+      "created_at": "2026-12-19T04:26:16Z",
+      "updated_at": "2026-12-19T04:26:16Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-19T04:26:16Z",
+  "changelog_entry": "Debug Log: Added subsystem timings, structured diagnostic summaries across startup/cookies/feeds/pending/downloads/unpack/torrents, sanitized UI error/slow-IPC tracing (`Area::Ui`), and a separate **Verbose Logging** toggle in Settings → Advanced → Data & Maintenance.",
+  "created_at": "2026-12-19T01:43:38Z",
+  "updated_at": "2026-12-19T04:26:16Z",
+  "closed_at": null
+}

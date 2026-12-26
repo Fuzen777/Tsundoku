@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-mega-mediafire-google-drive-and-dropbox",
+  "title": "Previews and Picking: MEGA, MediaFire, Google Drive and Dropbox",
+  "steps": "Was TESTING.md item 18 · 0.1.13, 0.1.16, 0.1.21, 0.1.23.\n\n1. Paste a link of each, to a file and to a shared folder → name, date and size (\"14 files, 1.2 GB\") on the card, and Download without a preset. A folder keeps its own folders; files already there are skipped; Stop then Retry continues where it stopped.\n2. A MEGA link cut off before its key (the part after #) → a message saying so.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "72201a9e-90d6-4c08-a555-99a9a2b63941",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.1.13, 0.1.16, 0.1.21, 0.1.23): Claude downloaded real links of all four on your PC, so this is a quick look in the app.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:38Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:38Z",
+  "updated_at": "2026-12-10T04:56:38Z"
+}

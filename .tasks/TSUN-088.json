@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-088",
+  "aliases": [],
+  "title": "Cookies: Unified Multi-Browser, Profile, and Container Selection (Links, Feeds & Rules)",
+  "description": "## Goal\n\nAssume I have X/Liked sitting in Zen in container A and B (different profiles) and in Chrome (another profile) - we need to be able to tell Tsundoku where to look. \n\nCurrently, for Zen/Firefox, Tsundoku doesn’t look for custom containers (R-18 in my case), and we can’t point it directly toward a browser/profile for a given rule or link.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 18000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "8703b59c-acbd-4f13-99cf-a68643523aae",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n1. **Unified Cookie Source Selector (Browser · Profile · Container)**: Upgrade the existing Firefox/Zen `ContainerSelect` across the entire app (`PreviewCard`, `ListingPicker`, `PendingView`, `WatchForm`, `WatchedView`, and `Settings → Accounts → Cookies` per-site defaults) into a single unified **Cookie Source** selector choosing either **`Automatic`** or a specific discovered **`Browser · Profile · Container`** combination (e.g. `Zen · Default · R-18`, `Zen · Work · Personal`, `Chrome · Profile 1`).\n2. **Allow Same Feed URL Across Distinct Cookie Sources**: Extend `pending_links`, `queue_items`, and `watched_sources` in SQLite (`database.rs`) to store the full cookie source (`cookie_browser`, `cookie_profile`, `cookie_container` — migrating existing `cookie_container` cleanly), and update `watched_sources`'s unique index from `(url, cookie_container)` to `(url, browser, profile, container)` so the same URL (e.g. `x.com/i/likes`) can be followed simultaneously from Zen Container A, Zen Container B, and Chrome.\n3. **Folder Rules Integration (`Cookies From`)**: Add an optional **`Cookies From`** action to `FolderRule` (picking a specific `Browser · Profile · Container`), evaluated with strict precedence:\n   - Explicit link/Feed override > Matching Rule's `Cookies From` > `Settings → Cookies` per-site default > `Automatic`.\n4. **`Automatic` Behavior, Visible Attribution & Zen `R-18` Verification**:\n   - Keep `Automatic` choosing the most recently active signed-in profile/container automatically (never halting with a modal prompt).\n   - Display which `Browser · Profile · Container` was resolved/used as a compact clickable badge/switcher on `ListingPicker` and `Feeds` source cards so users can verify and switch accounts in 1 click.\n   - Audit & fix custom Zen/Firefox container discovery (such as `R-18`) across all detected profiles in `Automatic` mode (`core/src/browsers.rs` `read_containers` / `choose_profile_and_container`) so custom containers are reliably discovered and scanned when `Settings → Cookies` is set to `Automatic` or `Zen`.\n\n**Current state**: `v0.2.154` (`TSUN-070`) already added Firefox/Zen `containers.json` discovery (`browsers.rs:719`), `siteContainers` in `DownloadSettings`, and `cookie_container` on `pending_links`, `queue_items`, and `watched_sources` (`database.rs` migration 48). However, selection is currently limited to containers within the single global cookie browser, `FolderRule` has no cookie source action, and `watched_sources` cannot distinguish the same URL across different browsers/profiles.\n\n**Assumed, not discussed**: Preserve backwards compatibility for existing `cookie_container` and `siteContainers` data during migration. Keep Chromium locked-DB handling graceful as documented in `browsers.rs`. Update `FEATURES.md` and regenerate ts-rs bindings via `cargo test`.\n\n**Effort (`l`)**: Spans SQLite migration, `browsers.rs` unified `CookieSource` model + Zen custom-container audit, `FolderRule` `cookies_from` action, `watched_sources` uniqueness update, unified `CookieSourceSelect` + clickable attribution badge across Picker/Pending/Feeds/Rules/Settings, and Rust + Vitest tests.",
+      "created_at": "2026-12-16T01:41:08Z",
+      "updated_at": "2026-12-16T01:41:08Z"
+    },
+    {
+      "id": "ae4a7520-3ec5-4385-8a1e-985120c1ce20",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-088` and released as `v0.2.200`:\n- Unified `CookieSource` (`{ browser, profile, container }`), `DiscoveredCookieSource`, and `CookieAttribution` types across `tsundoku-core`, Tauri commands, generated TS bindings, and UI (`CookieSourceSelect`, `CookieSourceSwitcher`, `CookieSourceBadge`).\n- Fixed Zen/Firefox custom container discovery (`available_cookie_sources_in` across all profiles + `moz_cookies` `userContextId` fallback without dropping containers on global `store_id` collisions).\n- Enforced strict 4-tier precedence (`Explicit > Rule > Per-Site Default > Automatic`) in `browsers.rs` and `rules.rs` (`FolderRule.cookies_from` on the Advanced tab + `Test a Link` attribution).\n- Added SQLite migration 54 (`cookie_browser`, `cookie_profile`, `resolved_cookies`, and multi-source uniqueness `(url, COALESCE(cookie_browser,''), COALESCE(cookie_profile,''), COALESCE(cookie_container,''))` on `watched_sources`).\n- Added clickable 1-click attribution switcher pills on Feeds cards (outside the accordion button), Listing Picker headers (immediate reload), and Pending rows/menus.\n- Verified with `Scripts\\Check.cmd` (exit 0) and live Vite browser verification (0 console errors). Created Koma check `settings-and-upkeep-unified-cookie-source-selection-zen-r-18` with a `partial` run for real-PC Zen R-18 verification.",
+      "created_at": "2026-12-19T02:06:47Z",
+      "updated_at": "2026-12-19T02:06:47Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-19T02:06:47Z",
+  "changelog_entry": "Unified multi-browser, profile, and container cookie selection across Preview, Listing Picker, Pending, Feeds, Rules (Cookies From), and Settings → Accounts → Cookies, with fixed Zen custom container discovery, strict 4-tier precedence, multi-source Feed uniqueness (SQLite migration 54), and clickable attribution switcher pills.",
+  "created_at": "2026-12-15T00:42:22Z",
+  "updated_at": "2026-12-19T02:06:47Z",
+  "closed_at": null
+}

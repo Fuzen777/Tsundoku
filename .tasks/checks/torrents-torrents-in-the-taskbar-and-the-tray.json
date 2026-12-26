@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "torrents-torrents-in-the-taskbar-and-the-tray",
+  "title": "Torrents: Torrents in the Taskbar and the Tray",
+  "steps": "Was TESTING.md item 89 · 0.2.56.\n\n1. Start a torrent with Tsundoku's window open → its taskbar button fills with the torrent's progress, as for Downloads, and turns red if it needs attention once started.\n2. With Keep in Tray on, hover the tray icon while it downloads → the tooltip counts it (\"1 downloading · 34%\"). The tray's Quit asks first while it downloads.",
+  "expected": "",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [
+    {
+      "id": "281dc2a5-e4ca-4f88-9611-362078f12814",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.56): Claude tried the filters, the details panel and the close question in a test copy on this PC, but didn't look at your taskbar or tray.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:45Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:45Z",
+  "updated_at": "2026-12-10T04:56:45Z"
+}

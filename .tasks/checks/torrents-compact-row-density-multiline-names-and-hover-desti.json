@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "torrents-compact-row-density-multiline-names-and-hover-desti",
+  "title": "Torrents: Compact Row Density, Multiline Names, and Hover Destination",
+  "sections": {
+    "main": [
+      {
+        "header": "Row Density & Wrapping",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.3.23 or newer, open Torrents and switch to Compact layout with both unstarted (Ready) and started (Downloading, Seeding, Finished) torrents, including long torrent names.",
+            "expected": "Unstarted rows omit the second-row destination line and fit on a single ~34–36px row when the name fits, with Name expanding across unused stat columns and file count/size right-aligned before Actions."
+          },
+          {
+            "id": "m-2",
+            "text": "Inspect rows with long wrapped names in Compact layout, including rows showing a bottom edge progress bar or warning banner.",
+            "expected": "Long names wrap cleanly across multiple lines with no ellipsis, keeping the 12px tracker icon inline and keeping the 8px health dot, 16px file-type icon, stats, and 28px action buttons optically centered (even when a bottom edge progress bar or warning banner is visible)."
+          }
+        ]
+      },
+      {
+        "header": "Hover Tooltips & Inline Overrides",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Hover over a Compact row's name or blank space, then hover over its stat cells, tracker icon, and action buttons.",
+            "expected": "Name and blank space show Tsundoku's two-line tooltip with destination folder and source (or \"Moves to …\" while downloading apart), while stat cells, tracker icon, and action buttons keep their own tooltips."
+          },
+          {
+            "id": "m-4",
+            "text": "On an unstarted Compact row, use inline Change Folder… and Apply a Rule…, then open the rule menu, More Actions, and right-click menu.",
+            "expected": "Icons tint with the accent color when overridden, tooltips include the current folder or rule on line 2, and Use the Usual Folder and Use the Matching Rules are available in the rule menu, More Actions, and right-click menu."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Narrow Window Layout",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Resize the Tsundoku window narrower while viewing Compact rows.",
+            "expected": "Up and Ratio hide first, then Peers and Time Left, while Name remains readable and aligned."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-166"
+  ],
+  "runs": [
+    {
+      "id": "db7cdaa3-e209-483f-ad17-45db93551499",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (RUST_TEST_THREADS=4) including updated TORRENT_COLUMNS assertions in torrentSelection.test.ts and new compactTorrentSize / torrentDestinationInfo unit tests in torrents.test.ts. Visual density and responsive wrapping need human review in the running app.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-25T02:20:03Z"
+    }
+  ],
+  "created_at": "2026-12-25T02:20:03Z",
+  "updated_at": "2026-12-26T01:12:12Z"
+}

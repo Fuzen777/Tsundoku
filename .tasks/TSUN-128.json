@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-128",
+  "aliases": [],
+  "title": "Browser Extension: Ignore Extension-Initiated Downloads (byExtensionId)",
+  "description": "Skip downloads initiated by other browser extensions (downloadItem.byExtensionId) in Tsundoku's browser extension so Tsundoku never interferes with extension-driven downloads (e.g. Pixiv or manga downloaders) or strips their suggested filenames. Inspired by Ghost Downloader 3 ADR 0042.",
+  "type": "bug",
+  "status": "done",
+  "priority": 6,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 41000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "9d635196-6a53-497f-a706-5e2b83e5f653",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Bypass guard**: In `tsundoku/browser-extension/handover.js` (`downloads.onCreated` listener, and any Chromium `onDeterminingFilename` path if added later), immediately ignore and pass through any download item whose `byExtensionId` is truthy so Tsundoku never cancels, adopts, or alters downloads initiated by other browser extensions.\n2. **Clean pass-through**: Do not show a failure toast or record a failed take for bypassed extension downloads.\n\n**Current state**: `tsundoku/browser-extension/handover.js` currently has no `byExtensionId` check and inspects all `downloads.onCreated` items.\n\n**Assumed, not discussed**: Add a Vitest unit test covering `byExtensionId` pass-through alongside existing `handover.js` tests and bump the extension version per project convention.\n\n**Effort (`xs`)**: Single guard check plus unit test in `tsundoku/browser-extension/`.",
+      "created_at": "2026-12-19T17:10:39Z",
+      "updated_at": "2026-12-19T17:10:39Z"
+    },
+    {
+      "id": "70037dff-55de-4f40-a6bd-72f09b8be850",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.214 (extension 0.5.9). Added isExtensionInitiatedDownload helper in twoPhase.js, bypassed downloadItem.byExtensionId in classifyBrowserDownload, handover.js created() and changed(), bumped manifest.json and extension.rs assertion to 0.5.9, and added unit test coverage in extensionTwoPhase.test.ts. Verified with cargo test -p tsundoku-core --lib browser::extension (2/2 passed; core/bindings absent) and npm --prefix tsundoku run check (75/75 suites, 704 tests). Created Koma check browser-extension-ignore-extension-initiated-downloads with partial agent run.",
+      "created_at": "2026-12-19T17:45:57Z",
+      "updated_at": "2026-12-19T17:45:57Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "bug",
+  "subproject": "browser-extension",
+  "done_version": "0.3.28",
+  "review_since": "2026-12-19T17:45:57Z",
+  "changelog_entry": "Update the browser extension (0.5.9) to ignore and cleanly pass through downloads initiated by other browser extensions (byExtensionId).",
+  "created_at": "2026-12-19T17:10:15Z",
+  "updated_at": "2026-12-25T06:52:25Z",
+  "closed_at": "2026-12-25T06:52:25Z"
+}

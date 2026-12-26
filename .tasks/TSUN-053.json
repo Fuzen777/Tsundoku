@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-053",
+  "aliases": [],
+  "title": "Settings → Appearance: Window Backdrop Toggle (Mica / Translucent / Off)",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 38000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "e6941d2d-b861-4164-bd8f-579720632a86",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Tri-state Window Backdrop setting (default `Off`)**:\n   - Add `backdrop: WindowBackdrop` (`Off` | `Mica` | `Translucent`, defaulting to **`Off`** so Mica and Translucent are opt-in) to `AppearanceSettings` (`tsundoku/core/src/settings.rs`) with `#[serde(default)]` for clean upgrades.\n   - Expose a 3-way `SegmentedControl` in `Settings → Appearance` (`AppearanceSection.tsx`, right below `Theme`) labeled **Window Backdrop** with options **`Mica`**, **`Translucent`**, and **`Off`** (all copy in `strings.ts`).\n2. **Windows DWM effects (`window-vibrancy 0.8.1`)**:\n   - **`Off`**: Solid opaque background (`clear_mica` / `clear_acrylic` → `DWMSBT_NONE`, `<html data-backdrop=\"solid\">` painting `--color-bg`).\n   - **`Mica`**: Native Windows 11 Mica (`window_vibrancy::apply_mica(&window, None)` → `DWMSBT_MAINWINDOW`, `<html data-backdrop=\"mica\">` with transparent `body`).\n   - **`Translucent`**: Native Windows Acrylic (`window_vibrancy::apply_acrylic(&window, None)` → `DWMSBT_TRANSIENTWINDOW` frosted blur showing windows behind Tsundoku on Windows 11 22H2+ with no resize lag; SWCA Acrylic fallback on Windows 10 v1809+, `<html data-backdrop=\"translucent\">` with transparent `body`).\n   - Switching modes applies **live** in `appearance::save_appearance_options` (clearing any previous DWM backdrop before applying the new one) without restarting Tsundoku, and persists for startup in `src-tauri/src/lib.rs:472`.\n   - On Windows 10 where `apply_mica` is unsupported, gracefully fall back to `solid` (and disable or explain `Mica` in Settings while keeping `Translucent` and `Off` selectable).\n3. **Surface & card legibility under `Translucent`**:\n   - Keep the title bar and sidebar strongly frosted/translucent, while tuning `--color-surface` and `--color-card` under `:root[data-backdrop=\"translucent\"]` in `tsundoku/src/index.css` to be slightly firmer so text stays crisp over bright or busy windows behind Tsundoku in both Light and Dark themes.\n\n**Current state**: `src-tauri/src/lib.rs:472` unconditionally calls `window_vibrancy::apply_mica(&window, None)` once at startup and stores `Backdrop { has_mica }`. `main.tsx:46` sets `document.documentElement.dataset.backdrop = appInfo.hasMicaBackdrop ? \"mica\" : \"solid\"`, and `index.css:193` only defines `:root[data-backdrop=\"mica\"] body { background: transparent; }`.\n\n**Assumed, not discussed**: Re-apply or keep theme sync (`apply_theme` sets `DWMWA_USE_IMMERSIVE_DARK_MODE`) working cleanly when toggling Light/Dark/Auto in all three backdrop modes; replace or extend `AppInfo.has_mica_backdrop` with the actual active/supported backdrop info so `main.tsx` sets `data-backdrop` before the first paint; update `DESIGN.md` and `FEATURES.md`, regenerate TS bindings, and add a manual Koma check verifying Light & Dark rendering across `Off`, `Mica`, and `Translucent` on Windows 11.\n\n**Effort (`m`)**: `WindowBackdrop` setting + TS bindings, live DWM backdrop switcher in `src-tauri/src/{appearance,lib}.rs`, `index.css` translucent tokens + `theme.ts` / `main.tsx` wiring, `AppearanceSection.tsx` + `strings.ts` UI, `DESIGN.md` update, and Rust + Vitest + manual Koma check.",
+      "created_at": "2026-12-13T03:12:18Z",
+      "updated_at": "2026-12-13T03:12:18Z"
+    },
+    {
+      "id": "f6e5ca87-f61d-448e-bf17-3d00cfdc863e",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented **Settings → Appearance → Window Backdrop** (**Mica** / **Translucent** / **Off**, default **Off**) in `0.2.125` (`019b0b6`, tag `v0.2.125`):\n\n- **Rust Core**: Added `WindowBackdrop` (`Off` [default] | `Mica` | `Translucent`) to `AppearanceSettings` (`tsundoku/core/src/settings.rs`), added `windows_build()`, `supports_mica_backdrop()`, and `supports_translucent_backdrop()` (`tsundoku/core/src/system.rs`), and replaced `AppInfo.has_mica_backdrop` with `supports_mica_backdrop` and `supports_translucent_backdrop` (`tsundoku/core/src/app_info.rs`).\n- **Tauri Backend**: Added `appearance::Backdrop` (`detect()` via OS build without probing DWM at startup, plus `apply()` guarding `*active == target` and clearing prior Mica/Acrylic effects before applying the next mode) in `tsundoku/src-tauri/src/{appearance,lib}.rs`, wired into startup and live `save_appearance_options`.\n- **React UI & CSS**: Added per-option `disabled` support to `SegmentedControl`, added `effectiveWindowBackdrop`, `backdropAttribute`, and `applyBackdrop` in `tsundoku/src/theme.ts`, updated `main.tsx` and `useSaveAppearanceOptions` (`queries.ts`), made `body` transparent under `mica`/`translucent` and tuned `--color-surface` / `--color-card` under `translucent` in `index.css`, and added the **Window Backdrop** selector in `AppearanceSection.tsx` + copy in `strings.ts`.\n- **Docs & Checks**: Updated `DESIGN.md`, `FEATURES.md`, and `CHANGELOG.md`. Passed `Scripts\\Check.cmd` (1,312 core tests, 12 lib tests, 19+8 libtorrent tests, `tsc`, `eslint --max-warnings 0`, 473 Vitest tests) and Playwright DOM/style checks for Windows 11 and Windows 10 modes. Added manual check `look-and-feel-window-backdrop-modes-mica-translucent-off` for live Windows 11 DWM visual inspection.",
+      "created_at": "2026-12-13T05:32:27Z",
+      "updated_at": "2026-12-13T05:32:27Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-13T05:32:27Z",
+  "changelog_entry": "Added **Settings → Appearance → Window Backdrop** (**Mica**, **Translucent**, and **Off** defaulting to **Off**) with live Windows DWM switching (`apply_mica` / `apply_acrylic` / `clear_mica` / `clear_acrylic`), OS build capability detection without startup Mica flash, and tuned Light/Dark `--color-surface` and `--color-card` translucency tokens (`v0.2.125`, commit `019b0b6`).",
+  "created_at": "2026-12-13T03:01:24Z",
+  "updated_at": "2026-12-13T05:32:27Z",
+  "closed_at": null
+}

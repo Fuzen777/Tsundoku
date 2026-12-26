@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-112",
+  "aliases": [],
+  "title": "Feeds: Show Relative Time for Next Check Within 24 Hours",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 39000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "180c614b-10d7-44a6-9eaf-b216eeb016e8",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n**Current state**: `tsundoku/src/watchedSchedule.ts` (`describeWatchedSchedule`, lines 98–115) refreshes every 30s (`TICK_INTERVAL_MS`), displays \"Next check soon\" within 60s, and otherwise formats an absolute clock time via `formatClockTime(nextMs)`.\n\n**Assumed, not discussed**: When `60_000 < nextMs - nowMs <= 24 * 3600 * 1000`, display a compact relative countdown (e.g. \"Next check in 2h 15m\", \"Next check in 45m\", \"Next check in 24h\") and expose the exact local clock time in `data-tooltip`. Keep \"Next check soon\" at `<= 60s` and keep the existing absolute clock/date format past 24 hours. Applies uniformly in both the **Feeds** page header and **Settings → Downloads → Feeds**. All strings live in `tsundoku/src/strings.ts`.\n\n**Effort (`xs`)**: Small helper update in `watchedSchedule.ts` + `strings.ts` + tooltip wiring and Vitest tests.",
+      "created_at": "2026-12-18T17:33:25Z",
+      "updated_at": "2026-12-18T17:33:25Z"
+    },
+    {
+      "id": "4242932f-bdc6-48f9-9c27-13a59ded7d99",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-112` (`v0.2.183`):\n- Extended `tsundoku/src/strings.ts` (`watched.schedule`) and `tsundoku/src/watchedSchedule.ts` (`WatchedScheduleStatus`, `formatRelativeCountdown`) so scheduled checks within 24 hours render a compact relative countdown (`Next check in 2h 15m`, `Next check in 45m`, `Next check in 24h`) while keeping `Next check soon` (`<= 60s`) and absolute time formatting beyond 24h, carrying the exact local clock time (`Next check: …`) in `tooltip` (alongside `pausedHint` when paused).\n- Wired `scheduleStatus.tooltip` via `data-tooltip` in `tsundoku/src/views/WatchedView.tsx` and on a tight inner `<span>` in `tsundoku/src/views/settings/WatchedSection.tsx` so hovering empty whitespace does not trigger the tooltip.\n- Added browser stand-in persistence to `saveWatchedOptions` in `tsundoku/src/api.ts` (widening `standIns.watchedOptions` in `tsundoku/src/standIns.ts`), updated unit tests in `tsundoku/src/watchedSchedule.test.ts`, and updated `FEATURES.md` and `CHANGELOG.md` (`0.2.183`).\n- Verified with `Scripts\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1525 `tsundoku_core` + 12 ignored, 20 + 8 `tsundoku_libtorrent`, 61 Vitest files / 614 tests, 0 warnings/errors) and live Vite browser verification in Settings → Downloads → Feeds (`Next check soon`, `Next check in 4h` → `3h 59m`, span-scoped tooltip `Next check: Sat 1:00 AM`, and `Scheduled checks paused`; Feeds header shows `Checking A Long Playlist…` in mock data because an individual source with `checking: true` activates `checkWave` over the schedule hint as designed).",
+      "created_at": "2026-12-18T20:06:08Z",
+      "updated_at": "2026-12-18T20:06:08Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "review_since": "2026-12-18T20:06:08Z",
+  "changelog_entry": "0.2.183: Show relative next-check countdown within 24 hours in Feeds header and Settings with exact clock time on hover.",
+  "created_at": "2026-12-18T01:01:40Z",
+  "updated_at": "2026-12-18T20:06:08Z",
+  "closed_at": null
+}

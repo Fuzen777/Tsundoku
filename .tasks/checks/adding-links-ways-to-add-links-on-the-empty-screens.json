@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-ways-to-add-links-on-the-empty-screens",
+  "title": "Adding Links: Ways to Add Links on the Empty Screens",
+  "steps": "Was TESTING.md item 12 · 0.1.59.\n\n1. With the queue empty (Clear Finished), it lists every way to add links, each with where it stands and one button: Paste, Choose File…, Watch Clipboard (Turn On, or a check once on), Clipboard Shortcut (its keys with Change, or Set Up), and Send from Your Browser and the send buttons (Set Up opens Settings → Adding Links right at them).\n2. Paste adds what you copied; Choose File… adds a file's links as a drop does.\n3. An empty Pending lists the same ways, the ones that work on their own first.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:35Z",
+  "updated_at": "2026-12-10T04:56:35Z"
+}

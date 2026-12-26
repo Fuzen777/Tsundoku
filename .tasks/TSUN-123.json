@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-123",
+  "aliases": [],
+  "title": "Presets: Prevent Deleting Built-In \"Ask Every Time\"",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 37000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "0e01b4e3-b8c7-40f4-8d05-97bc9f571eb1",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n**Current state**:\n- `tsundoku/core/src/presets.rs` (`PresetManager::delete`, line 552) only refuses `PresetError::IsDefault`, allowing `ASK_PRESET_ID` (`\"ask-every-time\"`) to be deleted (tested at line 956).\n- `tsundoku/src/views/presets/PresetEditor.tsx` already hides **Duplicate** when `isAsk` (line 162), but line 166 only checks `{!isDefault && ...}` for the **Delete** `IconButton`.\n\n**Assumed, not discussed**:\n- Refuse deleting `ASK_PRESET_ID` (and any `PresetOutput::Ask` preset) in `PresetManager::delete` with a dedicated `PresetError` variant (wired into `tsundoku/src/strings.ts` + `tsundoku/src/errors.ts` and regenerated TS bindings via `cargo test`).\n- Hide the **Delete** `IconButton` in `PresetEditor.tsx` when `isAsk` (matching **Duplicate** at line 162), while keeping **Reset**, name/folder editing, and **Set as Default** working normally.\n- Ensure `ASK_PRESET_ID` is self-healed on settings load (`settings.rs`) if an older version previously deleted it so users aren't left without it.\n- Update `presets.rs:956` unit test to assert deletion of `ASK_PRESET_ID` is rejected and add a Vitest check confirming Delete is hidden for `Ask Every Time`.\n\n**Effort (`xs`)**: Guard in `presets.rs` (+ error variant/bindings + self-heal check) and one `!isAsk` condition in `PresetEditor.tsx` plus unit/Vitest tests.",
+      "created_at": "2026-12-19T11:32:36Z",
+      "updated_at": "2026-12-19T11:32:36Z"
+    },
+    {
+      "id": "18cb4a3e-97c8-47e9-8b17-19438b55bd9d",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-123` in `v0.2.209`:\n- Added `PresetError::AskCannotBeDeleted` (with regenerated `PresetError.ts` binding, `strings.ts`, and `errors.ts` handling) and refused deleting `ASK_PRESET_ID` or any `PresetOutput::Ask` preset in `PresetManager::delete`.\n- Updated `settings.rs` to unconditionally self-heal `ASK_PRESET_ID` on load if missing (removing the obsolete `ASK_PRESET_SINCE` guard and updating tests).\n- Exported `canDeletePreset` in `tsundoku/src/qualityPicker.ts` and hid the **Delete** button for **Ask Every Time** in `PresetEditor.tsx` while keeping **Reset**, **Set as Default**, and name/folder editing intact.\n- Verified with full `.\\Scripts\\Check.cmd` (`0` warnings/errors across Rust `1,622 + 19 + 8` tests and `679` Vitest tests including new `canDeletePreset` and `describePresetError` assertions) and live Chromium verification on `http://localhost:1420` (`Delete`/`Duplicate` hidden on **Ask Every Time**, present on `1080p MP4` and `Audio MP3`, `0` console errors). Moved directly to `review`.",
+      "created_at": "2026-12-19T11:58:21Z",
+      "updated_at": "2026-12-19T11:58:21Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "review_since": "2026-12-19T11:58:21Z",
+  "changelog_entry": "Presets: Prevented deleting the built-in **Ask Every Time** preset (both in the editor UI and core), and restored it automatically on startup if an older build had removed it.",
+  "created_at": "2026-12-19T11:27:42Z",
+  "updated_at": "2026-12-19T11:58:21Z",
+  "closed_at": null
+}

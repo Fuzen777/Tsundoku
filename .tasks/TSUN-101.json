@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-101",
+  "aliases": [],
+  "title": "Pending: Drag and Drop Cards onto Rule, Folder, Package, and Sidebar Headers",
+  "description": "## Goal\n\nIf I have a card under default and another header for a rule that I want to assign the aforementioned card to, I should be able to drag and drop it. We have enough padding that this doesn’t interfere too much with the marqueee selection.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 31000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "df446e82-a9e9-417b-b7be-5bf8be20ed8d",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n1. **All 4 Drop Target Kinds Across Views**:\n   - **Rule group header** (in Pending List/Masonry/Gallery): assigns that folder rule (dropping onto `Default` / `No Rule` clears an explicit rule override).\n   - **Folder group header**: assigns that explicit destination folder.\n   - **Package group header** (including Package headers alongside Rule/Folder targets): moves links into that package.\n   - **Sidebar chapters**: allow dropping onto Rule / Folder / Package chapters listed in the left sidebar too, so users can file items cleanly even when scrolled far down a long list.\n2. **Marquee vs Drag Coexistence**: Starting a pointer press on background/padding starts marquee box selection (`tsundoku/src/marqueeSelection.ts`, lines 74–81); pressing and dragging on the card/row body (guarded via `isInteractiveTarget` / `[data-marquee-ignore]` where interactive controls live) initiates item drag-and-drop after the drag threshold.\n3. **Multi-Select Batch Drag**: Dragging an item that belongs to a multi-selection drags all eligible selected links with a clean `\"N links\"` badge; dragging an unselected item drags only that single link. Drop targets show an accent highlight (with edge auto-scroll when dragging near the scroll container top/bottom).\n\n**Current state**: `PendingView.tsx` and `pending/mod.rs` (line 1139) support setting rules/folders/packages via menus and batch bars, and `marqueeSelection.ts` handles marquee box selection, but cards/rows cannot yet be dragged onto headers or sidebar chapters.\n\n**Assumed, not discussed**: Implement with React/DOM pointer events rather than native HTML5 `draggable` so WebView2's `onDragDropEvent` file-drop handler never conflicts or steals internal drags. Add Vitest tests covering single/batch drops onto Rule, Default/No Rule, Folder, Package, and sidebar chapter targets, plus marquee vs card-body disambiguation.\n\n**Effort (`l`)**: Pointer-based internal drag controller, drop target hit-testing across list headers & sidebar chapters, edge auto-scroll, visual pill/highlight feedback, and Vitest tests.",
+      "created_at": "2026-12-18T17:33:44Z",
+      "updated_at": "2026-12-18T17:33:44Z"
+    },
+    {
+      "id": "72e2681a-a148-4611-b47d-d44eb273cde5",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-101` and released as `v0.2.201`:\n- Added `tsundoku/src/pendingDrag.ts` (pointer-based internal drag controller `usePendingDrag`, target resolution for Rule / `Download Folder` / Folder / Picked Folder / Package / Sidebar chapters, no-op & override cleanup planner `planPendingDrop`, card-body vs marquee disambiguation, edge auto-scroll for Pending list and Sidebar nav, `Escape`/blur cancel) and `tsundoku/src/components/PendingDragOverlay.tsx`.\n- Added semantic drag/drop tokens to `tsundoku/src/index.css`, strings to `tsundoku/src/strings.ts`, raw `folderPath` preservation in `tsundoku/src/arrange.ts`, `Chapter.dropId` in `tsundoku/src/chapters.ts`, and `ignorePointerDown` in `tsundoku/src/marqueeSelection.ts`.\n- Wired drop targets and draggable cards/tiles across `Sidebar.tsx`, `ArrangedList.tsx`, `VirtualGroupedList.tsx`, `PackageGroup.tsx`, `ItemTiles.tsx`, `PendingView.tsx`, plus stand-in handlers in `standIns.ts` / `api.ts`.\n- Verified with `Scripts\\Check.cmd` (exit 0, 664 Vitest tests including `pendingDrag.test.ts` + extended `marqueeSelection.test.ts`) and live Chromium browser testing across List/Gallery/Sidebar/Package/Marquee (0 console errors). Created Koma check `pending-and-the-queue-drag-and-drop-cards-onto-rule-folder-p` with a `partial` run and moved `TSUN-101` to `review`.",
+      "created_at": "2026-12-19T02:33:55Z",
+      "updated_at": "2026-12-19T02:33:55Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-19T02:33:55Z",
+  "changelog_entry": "Added pointer-based drag-and-drop for Pending cards and tiles (single or multi-selected) onto Rule, Folder, Package, and Sidebar headers across List, Masonry, and Gallery while preserving background marquee selection and external link/file drops.",
+  "created_at": "2026-12-16T01:34:46Z",
+  "updated_at": "2026-12-19T02:33:55Z",
+  "closed_at": null
+}

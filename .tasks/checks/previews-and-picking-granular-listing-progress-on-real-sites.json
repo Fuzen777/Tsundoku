@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-granular-listing-progress-on-real-sites",
+  "title": "Previews and Picking: Granular Listing Progress on Real Sites",
+  "sections": {
+    "main": [
+      {
+        "header": "Preview Card Progress",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku v0.2.129 or newer, paste a large YouTube channel or playlist link (for example https://www.youtube.com/@kurzgesagt/videos).",
+            "expected": "The preview card shows live status updates such as Connecting to site… and Listing videos (N / Total)… with a moving progress bar while loading."
+          },
+          {
+            "id": "m-2",
+            "text": "While signed in, paste a multi-page Pixiv, X, or Instagram account link.",
+            "expected": "The preview card shows live page and item progress while loading."
+          }
+        ]
+      },
+      {
+        "header": "Refresh & Watched Progress",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Open a saved listing in Pending and click Refresh.",
+            "expected": "The picker shows live progress and a progress bar until the refreshed page arrives."
+          },
+          {
+            "id": "m-4",
+            "text": "In Watched, click Check Now on a watched source.",
+            "expected": "The source card replaces Checking… with live page/item progress and a thin progress bar underneath the header, then clears both once the check finishes."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Rate Limits & Pauses",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Observe the preview card during an inter-page pause or rate-limit wait on a multi-page Pixiv, X, or Instagram account link.",
+            "expected": "The preview card shows the site name and a live countdown before continuing."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-032"
+  ],
+  "runs": [
+    {
+      "id": "936d3fe7-c5bd-48d7-a1ac-3fd6b3efd75e",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (1,346 core tests, 12 lib tests, 19+8 libtorrent tests, tsc, eslint, 492 Vitest tests) and Playwright verified PreviewCard, ListingPicker Refresh, and WatchedView progress rendering + countdowns + cleanup with mocked Tauri Channel and watched-progress events (PLAYWRIGHT_TSUN032_OK). Live yt-dlp, gallery-dl, Fanbox, and Instagram/X site pacing still need real-app verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T06:44:53Z"
+    }
+  ],
+  "created_at": "2026-12-13T06:44:53Z",
+  "updated_at": "2026-12-26T01:12:07Z"
+}

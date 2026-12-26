@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-091",
+  "aliases": [],
+  "title": "History: Sanitize Site Grouping, Sorting, and Filtering",
+  "description": "## Current\n\nIn History (`core/src/history.rs` lines 262, 801, 906), `Group By: Site`, `Sort By: Site`, and the `All Sites` filter use raw `videos.site` / `videos.site_name`. Because yt-dlp, gallery-dl, direct/browser downloads, and embeds store inconsistent values (e.g. `pixiv`, `pixiv.net`, `www.pixiv.net`, `embed.pixiv.net`, `i.pximg.net`), items from the same site scatter into multiple fragmented groups and filter entries.\n\n## Proposed\n\nNormalize site values in History so subdomains and known CDN/short-domain aliases collapse cleanly under one canonical site, while keeping genuinely distinct domains separate:\n\n- **Canonical domain normalization**: Strip subdomains to the registrable domain (handling common multi-part public suffixes like `.co.uk`, `.co.jp`, `.com.au`) plus a small known-alias map (e.g. `pixiv` / `i.pximg.net` / `pximg.net` → `pixiv.net`; `youtube` / `youtu.be` → `youtube.com`; `twitter` / `twitter.com` / `pbs.twimg.com` / `video.twimg.com` → `x.com`). Distinct domains such as `foo.com` and `foo.org` remain distinct canonical keys.\n- **Smart bare-name display labels**: Display the bare site name (e.g. `pixiv`, `youtube`, `x`) when only one TLD exists for that base name in the user's History, automatically falling back to the full registrable domain (`foo.com` / `foo.org`) whenever two distinct domains collide on the same base name.\n- **Consistent application**: Apply sanitized sites to **`Group By: Site`**, **`Sort By: Site`**, and the **`Site` filter** (filtering by a sanitized site matches every underlying subdomain/alias).\n- **Preserve deduplication keys**: Keep raw `videos.site` and `videos.video_id` untouched as the `UNIQUE(site, video_id)` key so duplicate detection and yt-dlp archive matching never break.",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 21000.0,
+  "parent": "TSUN-087",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "e4f5e891-279e-4f9a-aa18-40e760d25123",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-15)\n\n1. **Normalization Strategy**: Collapse subdomains to their registrable domain (supporting common multi-part TLDs like `.co.uk`, `.co.jp`) and apply a small explicit alias table for major CDNs/short-domains (`pixiv` / `i.pximg.net` / `pximg.net` → `pixiv.net`, `youtube` / `youtu.be` → `youtube.com`, `twitter` / `twitter.com` / `pbs.twimg.com` / `video.twimg.com` → `x.com`). Distinct domains (`example.com` vs `example.org`) stay separate.\n2. **Bare-Name Display With Collision Fallback**: Display the bare domain stem (e.g. `pixiv`, `youtube`, `x`) whenever only one TLD exists for that stem in History; automatically show the full registrable domain (`foo.com`, `foo.org`) whenever two distinct TLDs share that stem.\n3. **Scope**: Applies uniformly to `Group By: Site`, `Sort By: Site`, and the `Site` filter dropdown/query. Never mutate `videos.site` / `videos.video_id` primary deduplication keys — derive or store a dedicated canonical site key.\n\n**Current state**: `tsundoku/core/src/history.rs` groups/filters directly on `v.site` and `v.site_name` (lines 262, 335, 801, 906, 1760).\n\n**Effort (`m`)**: Pure domain-sanitization helper + collision-aware display label resolver + `history.rs` grouping/sorting/filtering integration (optionally indexed `canonical_site` column for fast SQL grouping) + thorough Rust unit tests.",
+      "created_at": "2026-12-15T00:57:28Z",
+      "updated_at": "2026-12-15T00:57:28Z"
+    },
+    {
+      "id": "0c898c75-a93b-4871-a503-28ab144f52a5",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-091 (`v0.2.192`):\n- `tsundoku/core/src/sites.rs`: added `CanonicalSite`, `canonical_site`, and `canonical_site_key` extracting registrable domains across common two-part public suffixes (`.co.uk`, `.co.jp`, `.com.au`, etc.), collapsing known CDN/short-domain/extractor aliases (`pixiv`/`pximg.net` -> `pixiv.net`, `youtube`/`youtu.be` -> `youtube.com`, `twitter`/`twimg.com` -> `x.com`, etc.), handling IPv4/IPv6/`torrent`, and keeping distinct TLDs (`foo.com` vs `foo.org`) separate.\n- `tsundoku/core/src/database.rs`: added migration #51 introducing `videos.canonical_site`, `videos.site_stem`, and indexes without mutating raw `videos.site` / `videos.video_id` (`UNIQUE (site, video_id)`).\n- `tsundoku/core/src/history.rs`: added `backfill_canonical_sites` in `History::new`, persisted `canonical_site` and `site_stem` in `record_opened_with`, updated `HistoryGroup::Site`, `HistorySort::Site`, `History::filters`, and `filter_of` (`query.site` canonicalization + `v.canonical_site` search matching) with SQL collision-aware bare display labels (`foo` unless multiple `canonical_site` values share `site_stem` -> `foo.com` / `foo.org`).\n- Verified with `Scripts\\Check.cmd` (exit 0: all 1550+12 core tests incl. new `sites::` and `history::` tests, 18+1 lib, 20+8 libtorrent, `tsc -b`, ESLint 0 warnings, and 63 Vitest files / 631 tests). Added Koma check `history-sanitized-site-grouping-sorting-and-filtering`.",
+      "created_at": "2026-12-18T22:36:11Z",
+      "updated_at": "2026-12-18T22:36:11Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-18T22:36:11Z",
+  "changelog_entry": "Normalized History site grouping, sorting, and filtering to canonical registrable domains and known CDN/short-domain aliases with collision-aware bare display names while preserving raw `videos.site` / `videos.video_id` deduplication keys (TSUN-091).",
+  "created_at": "2026-12-15T00:57:05Z",
+  "updated_at": "2026-12-18T22:36:11Z",
+  "closed_at": null
+}

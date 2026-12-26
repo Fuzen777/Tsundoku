@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-gallery-dl-keeps-itself-up-to-date",
+  "title": "Settings and Upkeep: gallery-dl Keeps Itself Up to Date",
+  "steps": "Was TESTING.md item 39 · 0.1.47.\n\n1. Settings → Tools: gallery-dl has Update Now, and yt-dlp and gallery-dl both say they update once a day.\n2. Update Now while a post downloads → \"Waiting for the downloads using it to finish…\", then it updates once the download is done.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:56Z",
+  "updated_at": "2026-12-10T04:56:56Z"
+}

@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-150",
+  "aliases": [],
+  "title": "Feeds: Add Compact Sources Layout, Display Toggles, and Has-New Filter",
+  "description": "## Current\n\n## Proposed\n\n- Compact view\n- Way to toggle off some elements so the feeds view can have an \"everyday use\" and an \"inspect\" view.\n",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 44000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "abac3200-48dd-492f-8b4f-3fb9161768f3",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Cards | Compact Layout Switch for Feeds Sources**:\n   - Add a persisted **Cards | Compact** layout switcher on the Feeds **Sources** view (separate from the existing `PickerViewControls` that controls item layout inside expanded pickers and `All New Items`), stored in `WatchedArrangement` / settings and exported via `ts_rs::TS`.\n   - **Compact layout**: Single-line expandable rows (matching Torrents' Compact style) displaying chevron, compact source picture/avatar, source name + pinned/disabled badges, prominent new-items count badge, concise status/error badge, and compact inline action buttons. Clicking a row expands inline underneath for new/locked/skipped items or `SourceEditor`.\n2. **Display Popover With Everyday / Inspect Quick Presets & Per-Element Toggles**:\n   - Add a **Display** popover button in the Feeds toolbar (reusing the `WatchedSitesMenu` popover pattern) with quick **Everyday** and **Inspect** preset pills at the top plus three persisted per-element toggles:\n     - **Latest Downloads Strip** (collapsed card `LatestDownloads` thumbnail preview strip).\n     - **Details & Schedule** (kind/site subtitle line and check/schedule timestamps, including `TSUN-144` adaptive schedule details; error banners and new-items counts always stay visible even when toggled off).\n     - **Extra Row Actions** (`CookieSourceSwitcher`, `Show in History`, and `Edit` row buttons — keeping `Check Now` and `…` More Actions on the row; hidden buttons remain accessible via `…` and right-click context menus).\n   - **Source pictures / avatars** always stay visible (no toggle to hide them).\n   - **Everyday preset** turns all three toggles off for clean daily triage; **Inspect preset** turns all three toggles on for full details and management. Individual toggles stay freely customizable and persisted.\n3. **Standalone Toolbar Filter — Only Sources With New Items**:\n   - Add a dedicated **Only With New** filter toggle directly in the Feeds toolbar (separate from the `Display` popover presets).\n   - When active, show only sources with `newItems.length > 0`, while still keeping sources that have an active `lastError` or are currently `checking` visible so errors and in-progress checks are never hidden silently. Show a concise empty-filter state with a reset button when no sources match.\n\n**Current state**:\n- `tsundoku/src/views/WatchedView.tsx` currently renders Sources only as a multi-column `p-4` `SourceCard` grid (`minmax(min(40rem,100%),1fr)`, line 398) with all card elements (picture, kind/site, summary, cookie switcher, Check Now, Show in History, Edit, More Actions, and collapsed `LatestDownloads` strip) always shown (lines 614–712).\n\n**Assumed, not discussed**:\n- All UI labels live in `tsundoku/src/strings.ts` using Title Case; follow `DESIGN.md` `@theme` tokens only (no `dark:` classes).\n- New `WatchedArrangement` / settings fields use serde defaults so existing `settings.json` upgrades seamlessly, and regenerated `tsundoku/src/bindings` files are committed with the change.\n- Update `FEATURES.md`, add Rust serde/default tests and Vitest tests (Compact rows, Everyday/Inspect presets + individual toggles, Only-With-New filter retaining error/checking sources), and pass `Scripts\\Check.cmd`.\n\n**Effort (`m`)**: Adds persisted layout/display flags in core settings + TS bindings, Compact `SourceCard` layout, `Display` popover with presets, standalone `Only With New` toolbar filter, strings, docs, and tests.",
+      "created_at": "2026-12-20T03:50:22Z",
+      "updated_at": "2026-12-20T03:50:22Z"
+    },
+    {
+      "id": "512c0c22-2b5b-4a4c-b839-56dacf65b21f",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.231:\n- Core & persistence: added `WatchedLayout` (`Cards | Compact`) and extended `WatchedArrangement` with `layout`, `showLatestDownloads`, `showDetails`, `showExtraActions`, and `onlyWithNew` (all serde-defaulted for seamless legacy upgrade; unknown `layout` resets safely); regenerated `tsundoku/src/bindings/WatchedArrangement.ts` and `WatchedLayout.ts` (`core/bindings` absent).\n- UI & helpers: added pure helpers (`WATCHED_LAYOUTS`, `WATCHED_DISPLAY_PRESETS`, `activeDisplayPreset`, `hiddenDisplayCount`, `matchesOnlyWithNew`, `filterSources`) in `watchedSources.ts` and `compact` sizing in `ListingPicker.tsx`/`SourcePicture.tsx`; added **Cards | Compact** switcher, standalone **Only With New** filter (retaining new, errored, and checking sources while keeping **Check All** acting on all enabled sources, with reset empty state), and **Display** popover (**Everyday** / **Inspect** presets + 3 independent toggles, moving hidden `Show Downloads in History` / `Edit` into `⋯` while keeping avatars, new-items badges, errors, `Check Now`, and `⋯` always visible). Fixed Compact + Inspect narrow-width overlap by using `@container` queries (`@3xl` for cookie switcher, `@4xl` for inline check/schedule text) and removing `shrink-0` on the status container.\n- Docs: updated `CHANGELOG.md` and `FEATURES.md`.\n- Verification: `Scripts\\Check.cmd` passed (Clippy 0 warnings, `tsundoku_lib` 19/19, `tsundoku_core` 1689/1689 including standalone rerun of flaky `pending` burst test in 0.42s), `npm run check` passed after the `@container` polish (`tsc -b`, ESLint 0 warnings, Vitest 84/84 files / 763 tests). Live Chromium verified Cards/Compact, inline expansion/Edit, Everyday/custom/Inspect Display popover, Only With New filter, Dark/Light themes, and narrow (463/631 px) + wide (1056/1224 px) Compact + Inspect alignment with 0 overlap, 0 clipping, and 0 console/page errors; inspected `final_step_34.png` and `final_step_70.png`.",
+      "created_at": "2026-12-20T05:02:03Z",
+      "updated_at": "2026-12-20T05:02:03Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "changelog_entry": "Added persisted Cards | Compact sources layout, Display popover with Everyday/Inspect quick presets and per-element toggles, and standalone Only With New filter in Feeds.",
+  "created_at": "2026-12-20T02:32:33Z",
+  "updated_at": "2026-12-20T05:02:03Z",
+  "closed_at": "2026-12-20T05:02:03Z"
+}

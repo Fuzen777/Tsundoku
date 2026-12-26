@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "browser-extension-redesigned-popup-options-toasts-and-live-t",
+  "title": "Browser Extension: Redesigned Popup, Options, Toasts, and Live Theme Sync",
+  "sections": {
+    "main": [
+      {
+        "header": "Live Theme & Accent Sync",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Run Tsundoku 0.2.198 or later with extension 0.5.8 installed in Zen/Firefox and open Settings > General > Appearance.",
+            "expected": "The Appearance settings load with Theme and Accent Color controls."
+          },
+          {
+            "id": "m-2",
+            "text": "Switch Theme between Light, Dark, and Auto, then open the extension popup, open the options page, and trigger an in-page confirmation toast.",
+            "expected": "The popup, options page, and confirmation toast immediately match the chosen theme."
+          },
+          {
+            "id": "m-3",
+            "text": "Switch Accent Color across presets and a Custom color, then check the extension popup, options page, and an in-page confirmation toast.",
+            "expected": "The popup, options page, and confirmation toast immediately match the chosen accent, including the toast left accent bar and switch or button fills."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Offline Persistence",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Quit Tsundoku and reopen the extension popup and options page.",
+            "expected": "The last synced theme and accent remain active with a clean offline status and no console or layout errors."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-090"
+  ],
+  "runs": [],
+  "created_at": "2026-12-19T00:38:18Z",
+  "updated_at": "2026-12-26T01:12:03Z"
+}

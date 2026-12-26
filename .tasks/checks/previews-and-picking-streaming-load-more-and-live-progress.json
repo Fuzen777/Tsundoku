@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-streaming-load-more-and-live-progress",
+  "title": "Previews and Picking: Streaming Load More and Live Progress",
+  "sections": {
+    "main": [
+      {
+        "header": "Streaming Batches & Scroll",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.159 or newer, open a large YouTube channel or playlist (for example https://www.youtube.com/@NASA/videos) in the Pending picker and click Load More.",
+            "expected": "Items appear in the grid as each batch of 20 arrives while a spinner, live progress message (Reading page… and item count), thin progress bar, and Stop button stay visible in the footer."
+          },
+          {
+            "id": "m-2",
+            "text": "Scroll part-way down the picker, click Load More or Load All, and click Stop mid-run.",
+            "expected": "New items append below without resetting your scroll position, and Stop keeps every item loaded so far while saving the cursor so the next Load More continues from there."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Signed-In Social Feeds",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Open a real signed-in Instagram profile, X account, or Pixiv Fanbox creator in the Pending picker and click Load More or Load All.",
+            "expected": "Batches arrive page by page with live status (including wait countdowns when a site asks for a pause) rather than waiting for the entire request to finish."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-073"
+  ],
+  "runs": [
+    {
+      "id": "6f01b2cb-4be3-4231-ad90-fd2ea29b4a8e",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed completely in v0.2.159 (cargo fmt, clippy with -D warnings, 1484 core + 18 tauri + 8 libtorrent tests, tsc, eslint --max-warnings 0, 593 Vitest tests). Vite stand-in browser run on http://localhost:1420 verified Load More (50->100->150) preserves scroll position (y=40), Load All shows live role=status + progressbar and retains partial batches on Stop. Real external sites (Instagram, X, YouTube, Fanbox) remain to be tested in the desktop app.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T15:52:51Z"
+    }
+  ],
+  "created_at": "2026-12-14T15:52:51Z",
+  "updated_at": "2026-12-26T01:12:08Z"
+}

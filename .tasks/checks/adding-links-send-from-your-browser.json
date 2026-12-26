@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-send-from-your-browser",
+  "title": "Adding Links: Send from Your Browser",
+  "steps": "Was TESTING.md item 8 · 0.1.18.\n\n1. Settings → Adding Links → Send from Your Browser → Copy Bookmark Address, then add a toolbar bookmark in Zen with that as its address.\n2. Click it on a YouTube video's page → Zen asks once whether to open Tsundoku, the video lands in Pending, Zen stays in front, and a notification says what was added.\n3. With Keep Running in the Tray on, quit Tsundoku and click the bookmark again → Tsundoku starts in the tray and adds the page.\n\nNote: the bookmark opens whichever copy started last (portable, installed or dev).",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:34Z",
+  "updated_at": "2026-12-10T04:56:34Z"
+}

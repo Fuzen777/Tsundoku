@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-187",
+  "aliases": [],
+  "title": "Tests: Fix Flaky Parallel Unit-Test Races in Torrents, Feeds, and Tool Install",
+  "description": "## Context\n\nObserved during `/koma-work` `Scripts\\Check.cmd` runs (`cargo test --workspace` at default full parallelism) on 2026-12-25:\n\n- `torrents::tests::open_file_on_a_cleaned_archive_torrent_whose_unpacked_files_went_leaves_it_to_history` (`tsundoku/core/src/torrents/tests.rs:6576`) failed `assert!(test.torrent(id).archives_cleaned)` right after `wait_for_cleanup(&test, id)`.\n- `torrents::tests::post_seeding_cleanup_runs_right_after_unpacking_when_seeding_is_off` (`tsundoku/core/src/torrents/tests.rs:5938`) failed `assert!(t.archives_cleaned)` right after `wait_for_cleanup(&test, id)`.\n- Both passed on full suite run `task-318` (1755/1755).\n- Earlier during `TSUN-174` (`task-197`), two other tests also flaked under parallel CPU/IO load and passed on rerun:\n  - `tools::install::tests::waits_for_the_old_copy_to_stop_running` (`core/src/tools/install.rs:360`: `Access is denied. (os error 5)`)\n  - `watched::tests::scheduler_thread_runs_after_settle_and_stops_on_drop` (`core/src/watched/tests.rs:2435`: empty `ScheduledCheckSummary` vec)\n\n## Suggested Investigation\n\nMake `wait_for_cleanup` wait until `archives_cleaned` (or fail loudly with elapsed timeout diagnostics) with a slightly higher ceiling under load, and review whether the `tools::install` and `watched` tests need longer polling ceilings or retry-on-sharing-violation on Windows.",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "9cbf5b35-5f04-48f3-b590-4c85b6aaff3f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-25)\n\n1. **Scope — All 3 parallel test races in one task**: Broaden `TSUN-187` to fix the Torrents archive cleanup race, Feeds scheduler race, and Windows tool-install replace race together, clearing the narrow `torrent` subproject.\n2. **Production hardenings + deterministic tests**:\n   - **Torrents (`tsundoku/core/src/torrents/finishing.rs` & `tests.rs`)**: Eliminate the lock-free gap between `state.finishing.remove(&id)` and `state.cleaning.insert(id, ...)` in `spawn_finishing` / `maybe_spawn_cleanup` (handing off atomically under one lock), and have `wait_for_cleanup` also wait until `!entry.cleanup_pending` (with clear timeout diagnostics) so it cannot return before cleanup begins.\n   - **Feeds (`tsundoku/core/src/watched/tests.rs`)**: Update `scheduler_thread_runs_after_settle_and_stops_on_drop` to wait until both `new_items` and `listener.scheduled_summaries` are populated rather than asserting immediately after DB commit while `sources.listener.scheduled_found(summary)` is still running.\n   - **Tool Install (`tsundoku/core/src/tools/install.rs`)**: Retry transient Windows `io::ErrorKind::PermissionDenied` (`os error 5`) from `replace_folder` inside `replace_once_unused` up to `limit` (protecting real tool updates from brief post-exit handle/Defender locks), and pass a non-zero timeout (e.g. `Duration::from_secs(2)`) instead of `Duration::ZERO` on the post-exit replace step of `waits_for_the_old_copy_to_stop_running` while keeping its `InUse` and `Cancelled` assertions intact.\n\n**Current state**:\n- `tsundoku/core/src/torrents/finishing.rs` (`L73-L75`, `L300-L335`) drops `id` from `state.finishing` before `maybe_spawn_cleanup` acquires `self.state` and inserts into `state.cleaning`.\n- `tsundoku/core/src/torrents/tests.rs` (`L5463-L5469`) checks only `!state.cleaning.contains_key(&id) && !state.finishing.contains_key(&id)` in `wait_for_cleanup`.\n- `tsundoku/core/src/watched/mod.rs` (`L2172-L2179`) calls `sources.listener.scheduled_found(summary)` after saving items and notifying; `watched/tests.rs` (`L2427-L2441`) stops polling as soon as `new_items` is non-empty.\n- `tsundoku/core/src/tools/install.rs` (`L151-L176`, `L354-L365`) propagates `replace_folder` errors immediately without retrying transient `PermissionDenied`, and the post-exit assertion uses `Duration::ZERO`.\n\n**Assumed, not discussed**: Keep `Scripts\\Check.cmd` at default full `cargo test --workspace` parallelism (no `RUST_TEST_THREADS` cap); keep `include_in_changelog: false`; verify with repeated stress runs of the 3 targeted tests plus full `Scripts\\Check.cmd` at default parallelism.\n\n**Effort (`s`)**: Small, localized concurrency and test-sync fixes across 3 Rust modules with no schema or UI changes.",
+      "created_at": "2026-12-25T03:07:23Z",
+      "updated_at": "2026-12-25T03:07:23Z"
+    },
+    {
+      "id": "69967c08-bb1b-4ffb-a480-163e670d67db",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**:\n  - **Torrents (`tsundoku/core/src/torrents/finishing.rs` & `tests.rs`)**: Added `maybe_spawn_cleanup_inner(id, finishing_done)` so `spawn_finishing` removes `id` from `state.finishing` and checks/inserts into `state.cleaning` under a single lock, eliminating the lock-free gap where observers saw neither flag set. Updated `wait_for_cleanup` to also wait until `!entry.cleanup_pending`.\n  - **Feeds (`tsundoku/core/src/watched/tests.rs`)**: Updated `scheduler_thread_runs_after_settle_and_stops_on_drop` and `scheduled_check_skips_recent_and_held_sources_and_emits_one_summary` to wait for `listener.scheduled_summaries` to be populated (since `scheduled_found` fires after DB commit and notify).\n  - **Tool Install (`tsundoku/core/src/tools/install.rs`)**: Retried transient Windows `io::ErrorKind::PermissionDenied` (`os error 5`) from `replace_folder` inside `replace_once_unused` up to `limit` (50 ms pause between attempts), and replaced `Duration::ZERO` with `Duration::from_secs(2)` on the post-exit call in `waits_for_the_old_copy_to_stop_running`.\n- **Verification**:\n  - Targeted 5× stress loop across the affected `tsundoku-core` tests passed 5/5 (~1.08s each).\n  - Full `Scripts\\Check.cmd` at **default full parallelism** (no `RUST_TEST_THREADS` cap) passed cleanly (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tsc -b`, `eslint . --max-warnings 0`, and `89/89` Vitest files / `802` tests).\n- **Decided autonomously**: Also guarded `scheduled_check_skips_recent_and_held_sources_and_emits_one_summary` with the same `scheduled_summaries` wait condition to prevent the identical post-commit race there.",
+      "created_at": "2026-12-25T03:18:55Z",
+      "updated_at": "2026-12-25T03:18:55Z"
+    }
+  ],
+  "effort": "s",
+  "template": "bug",
+  "created_version": "0.3.23",
+  "done_version": "0.3.28",
+  "include_in_changelog": false,
+  "created_at": "2026-12-25T02:17:45Z",
+  "updated_at": "2026-12-25T03:18:55Z",
+  "closed_at": "2026-12-25T03:18:55Z"
+}

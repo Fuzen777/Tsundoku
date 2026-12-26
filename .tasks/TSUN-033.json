@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-033",
+  "aliases": [],
+  "title": "Pending => List Posts are only saved per session",
+  "description": "## Steps to Reproduce\n\n## Expected\n\nKeep the listed posts until they’re processed. (Downloaded, skipped or the link is removed). Never auto-prune while it’s still sitting in pending.\n\n## Actual\n\nQuitting Tsundoku and reopening wipes the saved list.\n",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 22000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "4b15e38a-5774-47f0-ae43-c90b1d586818",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented persistent Pending listings for TSUN-033:\n- Added SQLite migration 40 (`pending_listings`, `pending_listing_items`) and `PendingListings` store in `tsundoku/core/src/listing/saved.rs` (never auto-pruned while in Pending; excluded from History backups in `backup.rs`; migrates legacy `saved_listings` for active Pending links on startup).\n- Wired `PendingLinks` (`savedListing` summary on `PendingLink`, cleanup on `picked`, Undo-safe delayed cleanup on `remove` + startup `prune_orphans`) and `PreviewService` (`open_pending_listing`, `refresh_pending_listing`, `attach_pending_listing`, `save_pending_ticks`, batch/total saving).\n- Exposed Tauri commands in `src-tauri/src/history.rs` + `lib.rs` and updated `api.ts`, `usePreview.ts`, `App.tsx`, `PreviewCard.tsx`, `ListingPicker.tsx`, and `PendingView.tsx` for instant disk reopen, coalesced tick saving, Refresh button, `Download and Load More` staying in Pending, and `Skip All` when 0 items are ticked across all items.\n- Verified with `Scripts\\Check.cmd`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (1,280 core + 19 libtorrent downloads + 8 reads), `tsc -b`, `eslint . --max-warnings 0`, and Vitest (35 files, 433 tests) all passed. Note: version bump, `CHANGELOG.md`, and git commit were intentionally left for the next step alongside the recent `0.2.109` commit.",
+      "created_at": "2026-12-12T04:16:14Z",
+      "updated_at": "2026-12-12T04:16:14Z"
+    }
+  ],
+  "template": "bug",
+  "review_since": "2026-12-12T04:16:14Z",
+  "changelog_entry": "Saved Pending listings, loaded batches, and manual ticks now persist in SQLite across restarts without auto-pruning, with instant disk reopening, a Refresh button, Download and Load More keeping the link in Pending, and Skip All when nothing is ticked.",
+  "created_at": "2026-12-12T02:38:02Z",
+  "updated_at": "2026-12-12T04:16:14Z",
+  "closed_at": null
+}

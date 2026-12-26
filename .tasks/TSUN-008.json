@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-008",
+  "aliases": [],
+  "title": "Built-In Files Previewer",
+  "description": "- Images\n- Videos\n- Audio\n- Archive Content ?\nAm I missing something ? ",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 6000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-009"
+  ],
+  "comments": [
+    {
+      "id": "18a8a6c3-63af-4aae-854f-407d3168d624",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Supported file types**:\n   - **Media**: Images, Videos, Audio.\n   - **Archives**: `.zip`, `.7z`, `.rar` (including split archives) via `core/src/unpack/` (`KnownPasswords` + optional password prompt) rendered in `SharedFilesList` tree/gallery; plus **on-demand preview of individual files inside ZIP/CBZ** archives (read-only tree for solid 7z/RAR unless extracted).\n   - **Documents & Comics**: Plain text / Markdown / NFO / JSON / Subtitles (`.txt`, `.md`, `.nfo`, `.srt`/`.vtt`/`.ass`, `.log`), **PDF** (native WebView2 viewer), **EPUB** books (Tsundoku's own Pixiv novels), and **CBZ/CBR** comics (image gallery directly from the archive).\n   - Unsupported binaries (`.iso`, `.exe`, Office docs) show metadata + \"Open in Default App\".\n2. **Surface & entry interaction**:\n   - Full-window lightbox overlay (`fixed inset-x-0 top-14 bottom-0 z-40` under the title bar, `Esc` to close, Prev/Next navigation across multi-file downloads, with an `Open in Default App` button inside) — share this lightbox shell with `@TSUN-009`.\n   - Opened via a dedicated `Preview` action (row/tile button & RMB menu), `Spacebar`, or middle-click. Keep `Open File` and double-click opening the default external app by default, plus a **Settings toggle** to make double-click open the Built-In Previewer instead.\n3. **MKV & non-WebView2 codecs/images**: Use Tsundoku's managed `ffmpeg` / `ffprobe` on demand to remux/transcode unsupported video/audio containers/codecs (notably Best Video's default `.mkv`) and convert still images WebView2 can't render (`HEIC`, `TIFF`, `PSD`, `JXL`), falling back cleanly to `\"Can't preview — Open in Default App\"` if ffmpeg is unavailable or fails.\n4. **Coverage & Torrents parity**: Works across `HistoryView`, `QueueView` (including multi-file downloads via `download_files`), `WatchedView` (`LatestDownloads`), `PreviewCard` (`AlreadyDownloaded`), AND **`TorrentsView`** — adding `Preview`, `Open File`, and `Show in Folder` to `TorrentRow`, `TorrentDetailsPanel`, and `TorrentFilesPicker` (for completed torrents and completed individual files).\n\n**Current state**: `shell.rs` only opens files externally by DB ID (`open_download`, `open_download_file`); `TorrentsView` has no Open File or Show in Folder at all; `core/src/unpack/` already lists zip/7z/rar headers; `tauri.conf.json` has `assetProtocol` off and no `media-src`/`frame-src` CSP rules.\n\n**Assumed, not discussed**: Preserve Tsundoku's path-isolation invariant (UI passes opaque DB IDs like `download/<id>/<pos>` or `torrent/<id>/<index>`, never raw filesystem paths) via a scoped async `preview://` protocol implementing HTTP `Range` / `206 Partial Content` chunked streaming; render `.svg` via `<img>` only and `.epub`/`.html` inside `<iframe sandbox=\"\">` with no JS/IPC access.\n\n**Effort (`xl`)**: New `Range`-streaming `preview://` protocol + CSP, `ffmpeg`/`ffprobe` on-demand transcode/image bridge, `unpack` entry listing + ZIP/CBZ extraction, Torrents file commands, shared lightbox UI, and format renderers (media, text, PDF, EPUB, comic, archive).",
+      "created_at": "2026-12-11T14:19:16Z",
+      "updated_at": "2026-12-11T14:19:16Z"
+    },
+    {
+      "id": "90fe57a4-f790-455d-a859-d478e5e7df70",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Shipped Built-In Files Previewer + completed Torrent `Open File` / `Show in Folder` parity in commit `4d3be21` (`v0.2.137`, pushed to `origin/main` with tag `v0.2.137`).\n\nVerified via `Scripts\\\\Check.cmd` (`tsundoku_core` 1401 passed / 12 ignored, `tsundoku_lib` 13 passed / 1 ignored, `tsundoku_libtorrent` 28 passed, `tsc -b`, `eslint --max-warnings 0`, `vitest` 51 files / 528 passed) and Playwright stand-in E2E across History, Downloads, Watched, Torrents, and Settings with zero console/page errors.",
+      "created_at": "2026-12-13T11:06:35Z",
+      "updated_at": "2026-12-13T11:06:35Z"
+    }
+  ],
+  "effort": "xl",
+  "review_since": "2026-12-13T11:06:35Z",
+  "changelog_entry": "Added a built-in files previewer lightbox across Downloads, History, Watched, and Torrents (images, video/audio with on-demand ffmpeg remux/transcode, PDF, text/Markdown/JSON/HTML/NFO, EPUB, CBZ/CBR comics, and password-aware archive browsing), plus Open File and Show in Folder for completed torrents and an opt-in Double-Click Opens Built-In Previewer setting.",
+  "created_at": "2026-11-30T03:29:42Z",
+  "updated_at": "2026-12-13T11:06:35Z",
+  "closed_at": null
+}

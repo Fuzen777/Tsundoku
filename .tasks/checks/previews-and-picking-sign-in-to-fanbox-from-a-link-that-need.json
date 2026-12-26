@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-sign-in-to-fanbox-from-a-link-that-need",
+  "title": "Previews and Picking: Sign in to Fanbox from a Link That Needs It",
+  "steps": "Was TESTING.md item 81 · 0.2.30.\n\n1. In a copy not signed in to Fanbox, paste a post of a creator you support. Its card (or its row in Pending, now under Needs an Account) says Fanbox needs Tsundoku signed in, with Sign In to Fanbox. Click it: the sign-in window opens at once, without Settings. Continue as your pixiv account: the window closes and the post is read again, showing its files. The same goes for Sign In to Pixiv on a Pixiv link.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "d17bdf7e-fde8-4013-b87d-e25f9a34b706",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.30): Claude saw the card ask and its button open the window, signed out; the sign-in itself needs your account.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:41Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:41Z",
+  "updated_at": "2026-12-10T04:56:41Z"
+}

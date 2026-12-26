@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-mirrors-detection-folding-fallback-and",
+  "title": "Previews and Picking: Mirrors Detection, Folding, Fallback, and History Aliases",
+  "sections": {
+    "main": [
+      {
+        "header": "Mirror Resolution & Folding",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku v0.2.210 or newer, paste or add a live MultiUp (https://multiup.io/...) or Mirrored.to (https://mirrored.to/...) link holding multiple supported mirrors (such as MediaFire, MEGA, Gofile, or Pixeldrain).",
+            "expected": "Tsundoku resolves all listed mirrors, automatically falls back if the top-ranked host fails during initial read, and opens one card with a +N Mirrors pill listing the active host, alternates with statuses, and the original Mirror Page alias."
+          },
+          {
+            "id": "m-2",
+            "text": "While a file is in Pending or Downloads, add a second separate link to the exact same file hosted on a different supported host (same non-generic filename and exact byte size).",
+            "expected": "The second link folds automatically into the existing item with an \"Added as mirror to <title>.\" toast instead of creating a duplicate card."
+          }
+        ]
+      },
+      {
+        "header": "Fallback & History Aliases",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "On a failed Pending or Downloads item with alternate mirrors, click Try Another Mirror or Switch Mirror (N Available) (or right-click > Switch Mirror…).",
+            "expected": "Partial temp files from the failed host are cleared cleanly, the failed URL stays recorded as an alias, and the item retries on the selected mirror."
+          },
+          {
+            "id": "m-4",
+            "text": "Let a mirrored download finish, then check History and try re-adding one of its alternate mirror URLs or the original MultiUp/Mirrored.to link.",
+            "expected": "Tsundoku detects it as Already Downloaded, History shows the subtle N Known Mirrors toggle with sanitized URLs (no credentials or secrets), and right-clicking offers Download Again From… across every saved mirror."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Edge Cases & Clutter Check",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Add two files from different hosts that have different known byte sizes.",
+            "expected": "The two files stay separate and do not fold into one card."
+          },
+          {
+            "id": "s-2",
+            "text": "Inspect ordinary single-source cards in Pending, Downloads, and History.",
+            "expected": "Single-source cards show no mirror pills or extra mirror UI clutter."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-121"
+  ],
+  "runs": [
+    {
+      "id": "43870ecd-5f99-415f-88be-749acc973a20",
+      "result": "partial",
+      "evidence": "Automated verification passed via .\\Scripts\\Check.cmd (cargo fmt --check, cargo clippy -- -D warnings, 1,640 tsundoku-core tests + 19 tsundoku tests including 7 new mirror/alias/migration/backup/folding/fallback tests, tsc -b, eslint --max-warnings 0, 72/72 Vitest suites / 683 tests including mirrors.test.ts and ipcContract.test.ts). Live Chromium UI verification on http://localhost:1420 confirmed Downloads, Pending (List & Masonry), and History mirror pills, popovers, right-click Switch Mirror… / Download Again From… submenus, inline FailureFixes mirror fallback buttons, zero pills on ordinary cards, and 0 console/page errors. Live MultiUp/Mirrored.to pages and real cross-host downloads remain to be verified on Fuzen-PC.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T16:16:32Z"
+    }
+  ],
+  "created_at": "2026-12-19T16:16:32Z",
+  "updated_at": "2026-12-26T01:12:07Z"
+}

@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "browser-extension-live-instant-link-and-image-marking-across",
+  "title": "Browser Extension: Live Instant Link and Image Marking Across Tabs",
+  "sections": {
+    "main": [
+      {
+        "header": "Cross-Tab Marking",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Run Tsundoku 0.2.232 or later, update the Zen/Firefox browser extension to 0.5.14, enable \"Page Restyling\" in the extension popup, and open Tab A and Tab B to the same page (or two pages containing the same link or image URL, such as https://www.youtube.com/watch?v=jNQXAC9IVRw).",
+            "expected": "Both tabs load cleanly with the shared link or image visible."
+          },
+          {
+            "id": "m-2",
+            "text": "With Tab A focused and Tab B in the background, right-click the link in Tab A and choose \"Send Link to Tsundoku\".",
+            "expected": "The link marks immediately as \"In Tsundoku\" in Tab A without reloading the page."
+          },
+          {
+            "id": "m-3",
+            "text": "Switch to Tab B.",
+            "expected": "The same link marks immediately on tab activation (or is already marked) without a manual reload."
+          }
+        ]
+      },
+      {
+        "header": "Live App Updates",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "In Tsundoku, paste a new link that appears on Tab A, finish downloading a queued item, and send a video stream via \"Try This Video\".",
+            "expected": "Tab A updates live, stamping newly added items and upgrading finished items from \"In Tsundoku\" to \"Downloaded in Tsundoku\"."
+          },
+          {
+            "id": "m-5",
+            "text": "Remove the pending link (or forget the history item) in Tsundoku, inspect Tab A, then switch back to Tab B.",
+            "expected": "Tab A unmarks the item live (badge, tooltip, and Shadow DOM overlay disappear) with no reload, and Tab B unmarks it too when switched back."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "App Closed Behavior",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Close Tsundoku completely while stamped items are visible in the browser.",
+            "expected": "Already-stamped items stay stamped and do not unmark or relaunch Tsundoku."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-151"
+  ],
+  "runs": [
+    {
+      "id": "af826b8e-b427-4fb2-ab6c-c235e9c24437",
+      "result": "partial",
+      "evidence": "Automated checks passed in v0.2.232 (ext 0.5.14): bridge::tests::notify_url_statuses_changed_coalesces_bursts_and_broadcasts_to_all_connected_extensions, extension::tests::packs_the_extension_for_its_own_helper, Clippy 0 warnings, tsundoku_lib 19/19, tsundoku_core 1690/1690 (pending burst standalone 0.43s), tsc -b, ESLint 0 warnings, and Vitest 84/84 (766 tests) including tab partitioning, canonical diff/unmarking, and visibility refresh controller tests. Live Firefox/Zen multi-tab test remains for human verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-20T05:18:19Z"
+    }
+  ],
+  "created_at": "2026-12-20T05:18:19Z",
+  "updated_at": "2026-12-26T01:12:02Z"
+}

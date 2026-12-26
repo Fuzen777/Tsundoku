@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-092",
+  "aliases": [],
+  "title": "History: Search Across URLs, Filenames, Folder Paths, and Sites",
+  "description": "## Current\n\nHistory search (`core/src/history.rs` `filter_of`, lines 1746–1757) only matches `videos.title` and `videos.uploader`. Searching for a URL, domain/site name, saved filename, or folder path returns no matches.\n\n## Proposed\n\n- Expand each whitespace-separated search token in `filter_of` (case-insensitive `LIKE` with `ESCAPE '\\'`, keeping multi-word AND semantics) to match across:\n  - `v.title` and `v.uploader` (existing)\n  - `v.url`\n  - `v.site` and `v.site_name` (and canonical site if present)\n  - `d.file_path` (latest download filename and folder path)\n  - Multi-file paths in `download_files.file_path` (`EXISTS (SELECT 1 FROM download_files f JOIN downloads df ON df.id = f.download WHERE df.video = v.id AND f.file_path LIKE ? ESCAPE '\\')`)\n- Update `strings.history.searchPlaceholder` to reflect the broader search scope cleanly in Title Case.\n- Add core unit tests covering URL, site, single-file path, multi-file post/torrent filename, and multi-token combined searches.",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 22000.0,
+  "parent": "TSUN-087",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "3fc62d46-0c0c-418a-a1b3-d0918a0b7f32",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-15)\n\n1. **Expanded Search Fields**: Match each whitespace-separated query token against `v.title`, `v.uploader`, `v.url`, `v.site`, `v.site_name`, latest download `d.file_path`, and multi-file `download_files.file_path` (preserving AND semantics across multiple words and `ESCAPE '\\'` LIKE escaping).\n2. **Search Input Copy**: Update `strings.history.searchPlaceholder` to reflect the wider scope in concise Title Case.\n\n**Current state**: `tsundoku/core/src/history.rs` (`filter_of`, lines 1746–1757) checks only `v.title LIKE ?` and `v.uploader LIKE ?`. `HistoryView.tsx` already debounces search by 250ms.\n\n**Effort (`s`)**: Focused SQL WHERE expansion in `history.rs`, placeholder update in `strings.ts`, and Rust unit tests.",
+      "created_at": "2026-12-15T00:57:28Z",
+      "updated_at": "2026-12-15T00:57:28Z"
+    },
+    {
+      "id": "5e0fe181-8c8d-42a9-a06d-49457a314f77",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-092` (`v0.2.184`):\n- Expanded `filter_of` in `tsundoku/core/src/history.rs` so each whitespace-separated search token matches `v.title`, `v.uploader`, `v.url`, `v.site`, `v.site_name`, `d.file_path`, and multi-file `download_files.file_path` (keeping multi-word AND semantics and `ESCAPE '\\\\'` LIKE escaping).\n- Added unit test `searches_across_urls_sites_and_file_paths` in `tsundoku/core/src/history.rs`.\n- Updated `strings.history.searchPlaceholder` (`Search Titles, Uploaders, Links, Files, or Sites`), updated `matchingHistory` in `tsundoku/src/standIns.ts`, and updated `FEATURES.md` and `CHANGELOG.md` (`0.2.184`).\n- Verified with `Scripts\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1526 `tsundoku_core` + 12 ignored, 20 + 8 `tsundoku_libtorrent`, 61 Vitest files / 614 tests, 0 warnings/errors) and live Vite browser verification at `1280x800` and `900x800` (clean placeholder fit without clipping, accurate filtering by site/path/filename/URL/multi-word cross-fields, `0` console/page errors).",
+      "created_at": "2026-12-18T20:16:55Z",
+      "updated_at": "2026-12-18T20:16:55Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "review_since": "2026-12-18T20:16:55Z",
+  "changelog_entry": "0.2.184: Search History across item URLs, site names, filenames, folder paths, and multi-file download entries.",
+  "created_at": "2026-12-15T00:57:05Z",
+  "updated_at": "2026-12-18T20:16:55Z",
+  "closed_at": null
+}

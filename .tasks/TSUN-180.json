@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-180",
+  "aliases": [],
+  "title": "Title Bar: Adopt Shared @fuzen/ui Bar, Window Buttons, and Snap Layouts",
+  "description": "## Current\n\nTsundoku has its own title bar code: `components/WindowControls.tsx`, `ThemeButton.tsx`, `src-tauri/src/title_bar.rs` and `core/src/title_bar.rs`. Terminal Control Center has near-identical copies.\n\n## Proposed\n\nReplace that code with the shared version from @APPS-013. Nothing should look or behave differently.\n\n- Pin the `@fuzen/ui` version and the Fuzen-UI Tauri plugin that @APPS-013 ships.\n- Use the shared bar, window buttons and theme button in `App.tsx`, and the shared bar and window buttons in `SetupView.tsx`. Keep the 56 px height, the app name, the tabs, the bandwidth meter and the Pause button.\n- Remove the four files above and what only they used (bindings, `api.ts` functions, permissions, `windows` features).\n- Close keeps its current behavior.\n- Verify in a test copy: dragging, double-click, Maximize and Restore, Snap Layouts, inactive window look, 150% scaling, both themes.\n- Update `AGENTS.md` and `DESIGN.md` to point to the shared code.\n\n## Notes\n\nOut of scope: changes to the bar's content or height.\n",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 50000.0,
+  "parent": null,
+  "blocked_by": [
+    "APPS-013"
+  ],
+  "comments": [
+    {
+      "id": "0435e04f-80e9-4bd9-a6f3-f58082fbf1f6",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implemented (0.3.16, commit 1fddeee)\n\n- The title bar, theme button and Snap Layouts now come from `@fuzen/ui` 0.3.1 and `tauri-plugin-fuzen-title-bar` 0.3.1. The app's own `WindowControls.tsx`, `ThemeButton.tsx`, both `title_bar.rs` files, their bindings, `api.ts` functions, permissions and `windows` features are gone.\n- Height (56 px) and content are unchanged, in the main window and in the first-run setup. `AGENTS.md` and `DESIGN.md` point to the shared code.\n\n**Checks**: `cargo fmt`, Clippy, TypeScript and ESLint clean; all Rust tests pass (1,755 in core), 791 UI tests pass. In a test copy at 150% scaling: dragging, double-click, Maximize and Restore, the Snap Layouts hit area (also after a resize and after minimizing), inactive look, theme button, both themes, tooltip, narrow window, Close.\n\n**Seen once**: `scheduled_check_skips_recent_and_held_sources_and_emits_one_summary` failed in one full run while a build of another app was running, then passed alone twice and in the next full run. It waits on background threads; this change doesn't touch that code.",
+      "created_at": "2026-12-24T14:48:15Z",
+      "updated_at": "2026-12-24T14:48:15Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "created_version": "0.3.9",
+  "done_version": "0.3.16",
+  "include_in_changelog": false,
+  "created_at": "2026-12-24T05:12:34Z",
+  "updated_at": "2026-12-24T14:48:15Z",
+  "closed_at": "2026-12-24T14:48:15Z"
+}

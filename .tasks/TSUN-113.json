@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-113",
+  "aliases": [],
+  "title": "Presets & Downloads: On-the-Fly Quality Selection Modal With 'Ask Every Time' Preset",
+  "description": "## Goal\n\nAllow users to choose on the fly + creating a rule with an actual file as a basis.\n\n## Behavior\n\nNew built-in preset \"Ask\", which can be used for rules ? Or just a toggle ? + Creating a preset from an Ask fill.\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 40000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "0a1f3fd2-363c-471f-bd18-74a2728799dd",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n1. **Entry Points**:\n   - Add a built-in **`Ask Every Time`** preset (`presets.rs`) usable globally, per link, or in Rules/Feeds — when triggered at download start (or clicked explicitly via **`Choose Quality…`**), it opens the quality-selection modal before starting the download.\n   - Surface a 1-click **`Choose Quality…`** action directly on **`PreviewCard`** and **Pending** video rows/menus so users can pick formats on the spot even when `Ask Every Time` isn't active.\n2. **Modal Layout (Human-Readable Default + Advanced Fallback)**:\n   - Default view pairs clean human-readable Video + Audio options (resolution, fps, codec, container, estimated size) plus an Audio Only tab and Subtitles toggle — hiding raw `yt-dlp` format IDs behind an expandable **Advanced** section for raw stream mixing.\n   - Remember/reuse already-fetched format lists (`metadata.rs`, lines 945–1049) so reopening the modal feels instant.\n3. **Rule & Preset Creation Shortcuts**: Include **`Save as Preset…`** and **`Create Rule…`** shortcuts directly inside the modal footer (pre-filling the chosen stream constraints and/or current site/uploader) so a one-off pick can become a reusable workflow in 1–2 clicks.\n\n**Current state**: `tsundoku/core/src/metadata.rs` (lines 945–1049) already receives `yt-dlp` format metadata, and `presets.rs` defines presets, but users can only apply static presets and cannot inspect/pick specific formats interactively per download.\n\n**Assumed, not discussed**: For gallery/post-only extractors without `yt-dlp` video formats, fall back cleanly (no empty broken modal; `Choose Quality…` only appears when video streams exist). Keep all UI strings in `tsundoku/src/strings.ts`. Add Rust tests for built-in `Ask Every Time` preset behavior and stream-option summarization, plus Vitest tests for modal selection, Advanced toggle, and `Save as Preset…` / `Create Rule…` handoff.\n\n**Effort (`l`)**: Core format-list exposure + built-in `Ask Every Time` preset + quality picker modal UI + Preview/Pending triggers + Save as Preset / Create Rule shortcuts + Rust/Vitest tests.",
+      "created_at": "2026-12-18T17:33:44Z",
+      "updated_at": "2026-12-18T17:33:44Z"
+    },
+    {
+      "id": "520b9b45-e954-466a-948d-ed5db19cd3e0",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Shipped in v0.2.202 (`TSUN-113`).\n\nImplemented:\n- Built-in `Ask Every Time` (`ask-every-time`) preset with automatic settings migration (`ASK_PRESET_SINCE = (0, 2, 202)`), guarding `Download Right Away`, Pending auto-start, and Feeds auto-queue so videos wait until quality is chosen.\n- Core format probing & caching (`tsundoku-core::formats`, `PreviewService::video_formats`, `cancel_video_formats`) + `create_custom_preset`, `start_pending_link_with_quality`, and queue/watched per-item quality selection overrides.\n- `QualityPickerModal` with **Video + Audio** / **Audio Only** tabs, **Embed Subtitles** chips, **Advanced** custom stream mixer with live `-f` expression preview, and **Save as Preset…** / **Create Rule…** shortcuts wired across **Preview Card**, **Pending**, **Feeds**, and **Listing Picker**.\n\nVerified via `Scripts\\Check.cmd` (exit 0: `cargo fmt --check`, Clippy `-D warnings`, 1605 core + 19 lib + 8 libtorrent Rust tests, `tsc -b`, ESLint `--max-warnings 0`, 69 Vitest files / 669 tests) and live browser stand-in verification on `http://localhost:1420` (0 console errors).",
+      "created_at": "2026-12-19T03:26:30Z",
+      "updated_at": "2026-12-19T03:26:30Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-19T03:26:30Z",
+  "changelog_entry": "On-the-fly quality picker modal and built-in Ask Every Time preset (`0.2.202`)",
+  "created_at": "2026-12-18T10:13:17Z",
+  "updated_at": "2026-12-19T03:26:30Z",
+  "closed_at": null
+}

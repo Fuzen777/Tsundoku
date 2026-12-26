@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-fanbox-403-recovery-and-independent-re",
+  "title": "Previews and Picking: Fanbox 403 Recovery and Independent Re-Sign-In",
+  "steps": "0.2.108 (branch fanbox-403).\n1. On a signed-in copy hitting Fanbox 403, add https://icecake.fanbox.cc/posts/13007064 or https://official.fanbox.cc/posts/12961757 -> the link lands under Pending -> Needs an Account (never \"Fanbox answered 403\" under Couldn't Be Read), and if the session was refused Settings -> Sign-Ins updates live to Not signed in.\n2. In Settings -> Sign-Ins, click Sign In Again... (or sign in from Pending) -> stale Fanbox cookies are cleared, Pixiv stays signed in, and Fanbox sign-in finishes cleanly.\n3. Add https://official.fanbox.cc/posts/12961757 -> reads cleanly as a public post; add https://icecake.fanbox.cc/posts/13007064 -> lands under Pending -> Needs an Account with the ¥1,199 plan fee and Icecake's creator picture/cover.\n4. In Settings -> Sign-Ins, click Sign Out on Fanbox -> Fanbox updates live to Not signed in + Sign In..., Pixiv stays signed in, and Debug Log shows \"Cleared <N> fanbox.cc cookie(s)\" with no cookie names or values.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "1eab4c5e-dd94-4af1-b20a-54683d3bc3c0",
+      "result": "partial",
+      "evidence": "Branch fanbox-403 (0.2.108 base 05a7a38): Scripts\\Check.cmd passed all Rust checks (cargo fmt, clippy, 1282 core unit tests incl. classifies_403_responses and handles_403_variants_on_post_and_listing, 10 src-tauri unit tests, 27 libtorrent integration tests) and all UI checks (tsc, eslint --max-warnings 0, 35 Vitest files / 431 tests). Isolated debug binary smoke test passed Part A (public https://official.fanbox.cc/posts/12961757 returned video preview; unsubscribed https://icecake.fanbox.cc/posts/13007064 returned fanboxSignInNeeded) and Part B (Settings -> Sign-Ins Fanbox card rendered Sign In Again... and Sign Out unclipped in light and dark themes; clicking Sign Out deleted accounts/fanbox.json, updated UI live to Not signed in + Sign In..., and logged 'Cleared 0 fanbox.cc cookie(s)' with zero cookie names/values). Live signed-in Fanbox session recovery and Pixiv Sign-In preservation remain for the user's real signed-in copy.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-12T04:43:55Z"
+    },
+    {
+      "id": "ec2de49a-a660-4277-9e83-56b96687bdb0",
+      "result": "partial",
+      "evidence": "Rebased onto 0.2.112 (f6a82c2), bumped to 0.2.113, passed full Scripts\\Check.cmd (1304 core unit tests, 10 src-tauri unit tests, 27 libtorrent integration tests, tsc, eslint, 36 Vitest files / 445 tests), merged to main (6dd4e6d), pushed, and tagged v0.2.113. Live signed-in Fanbox session recovery remains for user verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T01:05:27Z"
+    }
+  ],
+  "created_at": "2026-12-12T04:43:38Z",
+  "updated_at": "2026-12-13T01:05:27Z"
+}

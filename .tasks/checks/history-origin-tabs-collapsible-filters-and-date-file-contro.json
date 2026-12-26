@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "history-origin-tabs-collapsible-filters-and-date-file-contro",
+  "title": "History: Origin Tabs, Collapsible Filters, and Date/File Controls",
+  "sections": {
+    "main": [
+      {
+        "header": "Origin Backfill & Tabs",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Launch Tsundoku 0.2.199 or later against an existing data folder containing prior Tsundoku, browser-handed-over, and torrent history entries, open History, and switch Origin between \"All\", \"Tsundoku\", \"Browser\", and \"Torrents\".",
+            "expected": "SQLite migration 53 backfills downloads.origin accurately, and each tab filters the existing entries under its matching origin."
+          },
+          {
+            "id": "m-2",
+            "text": "Complete one new direct or yt-dlp download in Tsundoku, one browser-handed-over download via the extension, and one torrent, then open History and run Export > \"Export CSV (.csv)…\".",
+            "expected": "Each new item appears under its matching Origin tab and exports the matching Origin column value in the CSV."
+          }
+        ]
+      },
+      {
+        "header": "Filter Controls",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Click \"Filters\" in History, switch File State between \"All\", \"On Disk\", and \"Missing\", and test Date Range presets (\"Today\", \"This Year\") plus a custom range from the calendar grid and From/To fields.",
+            "expected": "History updates accurately for each File State, Date Range preset, and custom date range selection."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Collapsed Drawer & Chips",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Collapse \"Filters\" while File State and Date Range filters are active.",
+            "expected": "The active filter count badge and removable inline chips remain visible and synced."
+          },
+          {
+            "id": "s-2",
+            "text": "Click an individual chip's \"×\" button, then click \"Clear Filters\".",
+            "expected": "Each chip \"×\" clears only that single filter, and \"Clear Filters\" resets all active filters."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-086"
+  ],
+  "runs": [
+    {
+      "id": "fb12fd71-9529-4be5-9cef-7468790dfd8f",
+      "result": "partial",
+      "evidence": "cargo check / Scripts\\Check.cmd passed (19 lib, 1567 core, 20+8 libtorrent, 66/650 Vitest) and live Vite browser preview verified Origin tabs, Filters drawer badge, File State control, Date Range popover, removable chips, and Clear Filters (final_step_18.png). Real desktop DB upgrade and live download origins remain to verify in Tauri.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T01:09:33Z"
+    }
+  ],
+  "created_at": "2026-12-19T01:09:33Z",
+  "updated_at": "2026-12-26T01:12:03Z"
+}

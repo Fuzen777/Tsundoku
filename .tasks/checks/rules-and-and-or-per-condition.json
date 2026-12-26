@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-and-and-or-per-condition",
+  "title": "Rules: AND and OR Per Condition",
+  "steps": "Was TESTING.md item 66 · 0.1.92, 0.1.94 (replaces 63).\n\n1. Rules → Edit a rule with three conditions: site is YouTube, site is Vimeo, title contains zoo. Each condition after the first starts with its own AND button, on its row, lined up with the first condition's fields (in capitals, with a tooltip). Click the first one only: it says OR, the second stays AND. Save → the sentence reads \"When the site is YouTube OR the site is Vimeo AND the title contains “zoo”\".\n2. Test a Link with \"Me at the zoo\" (`jNQXAC9IVRw`) → that rule decides; with a YouTube video without \"zoo\" in its title → it doesn't.\n3. Changing a condition's field keeps its AND/OR. A rule saved as Or in 0.1.89 or 0.1.90 shows OR in every gap.\n\nSeen in the browser preview (each button switches on its own); not tried in the app.\n\nLinks: The short video: `https://www.youtube.com/watch?v=jNQXAC9IVRw` (\"Me at the zoo\", 19 s).",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:51Z",
+  "updated_at": "2026-12-10T04:56:51Z"
+}

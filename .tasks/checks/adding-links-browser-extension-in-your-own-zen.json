@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-browser-extension-in-your-own-zen",
+  "title": "Adding Links: Browser Extension in Your Own Zen",
+  "steps": "0.2.88. Step 1 of the browser hand-over: Tsundoku only looks, Zen keeps every download.\n\n1. Build and start your portable copy (Build-Portable) → Settings → Browser says \"No browser has connected yet.\", with no red message under it (the helper got registered from your copy, outside Claude's app).\n2. In Zen, click the prototype extension's button and pick Off (or turn it off in about:addons) → it no longer reaches for downloads.\n3. Settings → Browser → Show Extension File, then in Zen: about:addons, the gear, Install Add-on From File…, and pick \"Tsundoku Extension 0.1.0.xpi\" (xpinstall.signatures.required is already off for the prototype) → it installs and stays, with Tsundoku's icon on its button.\n4. Click its button → \"Tsundoku 0.2.88 answers.\" and Look is picked.\n5. Download from the trial's sites again (Nexus, GitHub, MediaFire, ExHentai and the fifth one) → each download goes on in Zen as usual, never stopped, and appears at once in Settings → Browser → Seen in the Browser, with Would Take or Left to the Browser and why, then \"finished in the browser\".\n6. Compare with the prototype's Observe results (the helper matched all 10) → Would Take for the same downloads; note any Left to the Browser and its reason, since that's where Tsundoku's own client differs from the prototype's.\n7. Quit Tsundoku (tray → Quit), then start a download in Zen → Tsundoku starts by itself in the tray, with no window, and the download shows in Seen in the Browser (probably as answered too late, since Tsundoku had to start first).",
+  "expected": "The extension installs from the file Tsundoku shows, Zen keeps every download, and Seen in the Browser lists each one with a verdict matching the prototype's.",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [
+    {
+      "id": "d5ffa8b1-32c0-4912-bfb3-ed1336cadc66",
+      "result": "partial",
+      "evidence": "0.2.86 and 0.2.88 tried on Fuzen-PC with a debug test copy (its own identifier and data folder) and a second Zen without a window on its own profile, the packed .xpi installed to stay: 37 of 37 cases against a test server on 127.0.0.1 (a plain file, one behind an HttpOnly cookie handed over, a link that works once left as refused 410, a page instead of the file, another size, a download-attribute link caught once started, a form's POST never offered, no helper registered (Zen downloaded it whole), the app closed and started by the helper in the tray, which lived on when Zen quit, Settings → Browser following live, the debug log without the cookie, paths or queries). Not tried: real sites with your sign-ins, your own Zen, and the registration from your portable copy, since Claude's app keeps its registry writes private.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T15:29:31Z"
+    }
+  ],
+  "created_at": "2026-12-10T15:29:31Z",
+  "updated_at": "2026-12-10T15:29:31Z"
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "waiting-and-retrying-waiting-when-a-site-asks-to-slow-down",
+  "title": "Waiting and Retrying: Waiting When a Site Asks to Slow Down",
+  "steps": "Was TESTING.md item 26 · 0.1.49.\n\n1. When Instagram (or any site) answers that it's getting too many requests, the download goes back to waiting instead of failing: \"Instagram asked to slow down. Continuing at 2:32 PM.\" with the time left counting down. The site's other downloads, its links in Pending and the preview card wait too, other sites carry on, and it continues by itself. Try Now on a waiting row ends the site's wait.\n2. Since 0.1.78, Instagram's \"rate-limit reached or login required\" waits the same way while Zen is signed in to Instagram; with Settings → Cookies at None it fails asking for a sign-in instead.\n\nHard to cause on purpose, so check it when it happens.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:50Z",
+  "updated_at": "2026-12-10T04:56:50Z"
+}

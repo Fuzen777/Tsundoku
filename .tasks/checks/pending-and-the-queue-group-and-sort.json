@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-group-and-sort",
+  "title": "Pending and the Queue: Group and Sort",
+  "steps": "Was TESTING.md item 19 · 0.1.33.\n\n1. Pending's toolbar groups by Folder, Site or Status, or not at all, each group under a heading with its count (a folder group shows its path), and sorts by Date Added, Title, Uploader or Site, either way.\n2. The Queue has the same toolbar (status groups: Downloading, Waiting, Stopped, Failed, Done). Sorting doesn't change the order downloads start in.\n3. Restart → each view keeps its own choice.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:42Z",
+  "updated_at": "2026-12-10T04:56:42Z"
+}

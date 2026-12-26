@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-027",
+  "aliases": [
+    "KOMA-100"
+  ],
+  "title": "More control over downloads",
+  "description": "## Goal\n\n- Title bar Pause/Play button (only one button, changes depending on the current state) to start or pause all downloads. If a download is added while in pause mode, it still goes to Downloads, but doesn’t start until Pause is lifted. ⇒ Should be done already @TSUN-021\n- Improve the speed limit in settings (for instance, if the user types 10m, show = 10 MiB/s to make it clear that what they typed worked. Currently it only says \"saved\", and gives the explanation only on invalid values) ; improve the short explanation text, adding the G version since it’s also allowed. ⇒ The up/download speed in the title bar should also bring up a small widget to change it on the fly, while at it, move the arrows to the right, so they don’t jump around, since the numbers change.\n- RMB on the pause button in the header should also give access to the speed limit, downloads at once and per site settings on the fly. ⇒ Superseded by the previous point and pause already having a RMB menu.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 19000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-021"
+  ],
+  "comments": [
+    {
+      "id": "a7fda8dc-682b-46fc-8739-798f325db8c4",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Out of scope (already done / superseded)**: Title-bar Pause/Play button (`@TSUN-021`, already in Review) and RMB on Pause for speed/concurrency (superseded by the bandwidth-meter widget below).\n2. **Speed limit live readout & hints (Settings + title-bar widget)**:\n   - Update `strings.settings.rateLimitHint` to document `G` alongside `K` and `M` (`normalize_rate_limit` and `bytes_per_second` already support 1024-based `K`/`M`/`G`).\n   - Show a live **IEC binary** readout (`= 10 MiB/s`, `KiB/s`, `GiB/s`) as the user types AND keep it visible beside any saved limit so it is immediately clear what the value resolved to (rather than only flashing `\"Saved\"`).\n   - Extend **Torrents** Download & Upload speed limits (`TorrentsSection.tsx` + `torrents.ts`) to also accept `K` / `M` / `G` suffixes (keeping plain numbers as `KiB/s` for backwards muscle memory), with the same live IEC `= …` readout.\n3. **Title-bar `BandwidthMeter` layout & idle state (`components/BandwidthMeter.tsx`)**:\n   - Move `ArrowDown` / `ArrowUp` icons to the **right** of the numbers (`justify-end`, numbers right-aligned beside fixed arrows) so the arrows never jump horizontally as digits change.\n   - Make `BandwidthMeter` clickable at all times: while **idle** (nothing downloading or seeding), show a quiet clickable icon (e.g. `Gauge`, tinted/highlighted when any speed limit is active) instead of blank space, switching to live speeds while active.\n4. **Title-bar quick-control popover**:\n   - Clicking the bandwidth meter / idle icon opens a compact portal popover anchored underneath (stays inside the window, `Esc` / outside click closes) exposing **both**:\n     - **Downloads**: Speed Limit (with live `= … MiB/s` readout), Downloads at Once, Downloads per Site.\n     - **Torrents**: Download Speed Limit, Upload Speed Limit (both with `K`/`M`/`G` + live `= …` readout), Torrents Downloading at Once.\n   - Include a short muted hint noting that Torrent speed limits and concurrency counts apply immediately, while Downloads' speed limit applies to the next downloads started (`--limit-rate` is passed at yt-dlp/gallery-dl launch).\n\n**Current state**: `BandwidthMeter.tsx` renders arrows on the left (`justify-between`) and renders nothing when `totals === null`. `DownloadsSection.tsx` only shows a transient `Saved` message on `rateLimit`, `strings.settings.rateLimitHint` omits `G`, and `TorrentsSection.tsx` only accepts plain integer `KB/s`.\n\n**Effort (`m`)**: Shared speed-limit parser/IEC formatter (`K`/`M`/`G` for both Downloads & Torrents), Settings updates (`DownloadsSection`, `TorrentsSection`), redesigned clickable `BandwidthMeter` + title-bar popover widget, and Vitest tests.",
+      "created_at": "2026-12-11T18:50:20Z",
+      "updated_at": "2026-12-11T18:50:20Z"
+    },
+    {
+      "id": "8beb4b53-6d1b-4e4c-8f59-0cebbdf80378",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Shipped in 0.2.106 (`9d5692c`):\n- Added `tsundoku/src/speedLimits.ts` (shared 1024-based IEC formatter and `K`/`M`/`G` parser for both Downloads in B/s and Torrents in KiB/s by default) with `tsundoku/src/speedLimits.test.ts`.\n- Added shared `SpeedLimitField` (`tsundoku/src/components/SpeedLimitInput.tsx`) and `AtOnceSelect` (`tsundoku/src/components/AtOnceSelect.tsx`), updating `DownloadsSection.tsx` (including `G` in `rateLimitHint`) and `TorrentsSection.tsx` (Download & Upload Speed Limits now accept `K`/`M`/`G` suffixes and show live `= ...` IEC readouts).\n- Updated `tsundoku/src/bandwidth.ts`, `tsundoku/src/components/BandwidthMeter.tsx`, and added `tsundoku/src/components/BandwidthPopover.tsx`: moved `ArrowDown`/`ArrowUp` to the right of the speeds so digits never shift the arrows, added a quiet clickable `Gauge` icon when idle (accented when any speed limit is active), and wired a portaled quick-control popover for Downloads and Torrents speed limits and concurrency counts.\n- Verified with `npm --prefix tsundoku run check` (`tsc -b`, `eslint . --max-warnings 0`, 35 Vitest files / 430 tests passing) and `npm --prefix tsundoku run build` (`vite build` succeeded). No Rust files were modified; `Scripts\\Check.cmd` was skipped because another concurrent session currently has unformatted uncommitted Rust edits on disk (`browsers.rs`, `downloads/*`).",
+      "created_at": "2026-12-11T23:54:32Z",
+      "updated_at": "2026-12-11T23:54:32Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-11T23:54:32Z",
+  "changelog_entry": "Added live IEC binary speed-limit readouts, K/M/G suffix support for Torrent speed limits, right-aligned title-bar bandwidth arrows with an idle gauge icon, and a clickable title-bar popover for Downloads and Torrents speed limits and concurrency.",
+  "created_at": "2026-12-09T12:14:25Z",
+  "updated_at": "2026-12-11T23:54:32Z",
+  "closed_at": null
+}

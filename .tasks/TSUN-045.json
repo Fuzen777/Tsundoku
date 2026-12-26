@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-045",
+  "aliases": [],
+  "title": "Double-Click Needs Attention Entry to Open Picker",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 32000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "f9dd7c74-da80-4893-8ab8-839ab679154f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n**Current state**: In `PendingView.tsx`, `Needs Attention` holds links with `link.state === \"needsPicking\"` (`pendingStatus(link) === \"needsAttention\"`, line 1209). `ItemTile` (`tsundoku/src/components/ItemTiles.tsx:161`) already supports `onOpen?: () => void` wired to `onDoubleClick={onOpen}`, which `PendingTile` (`PendingView.tsx:1003`) doesn't pass yet; `PendingRow` (`<Card>` at `PendingView.tsx:626`) has no `onDoubleClick` handler.\n\n**Assumed, not discussed**: Wire double-clicking a `needsPicking` entry to `pickFromPending(link.id, link.link)` (same action as clicking the Pick button) in both **List view** (`PendingRow` `<Card>` guarding `!onAControl(event.target)` so checkboxes/buttons aren't hijacked) and **Masonry / Gallery tiles** (`PendingTile` passing `onOpen` when `link.state === \"needsPicking\"`). Other Pending states remain unaffected.\n\n**Effort (`xs`)**: A few lines in `PendingView.tsx` (`PendingRow` + `PendingTile`) plus Vitest coverage.",
+      "created_at": "2026-12-13T02:38:18Z",
+      "updated_at": "2026-12-13T02:38:18Z"
+    },
+    {
+      "id": "ed185d1d-237b-44c5-ba61-ff7030017707",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Shipped in `94318b3` (`v0.2.116`, tagged and pushed to `origin`):\n\n- Added `opensPickerOnDoubleClick` in `tsundoku/src/pendingLinks.ts` (with unit test in `pendingLinks.test.ts`) and `strings.pending.pickHint`.\n- Wired `PendingRow` (`onDoubleClick` + `onMouseDown` guarding `!onAControl(event.target)`) and `PendingTile` (`onOpen` + `pickHint` in tile tooltip) in `tsundoku/src/views/PendingView.tsx` so double-clicking a `Needs Attention` entry in List, Masonry, or Gallery opens its listing picker, while checkboxes, buttons, and non-Needs-Attention entries remain unaffected.\n- Verified with `Scripts\\Check.cmd` (Rust fmt/clippy/test + `tsc -b`, ESLint, and 453 Vitest tests passing) and Playwright confirming List and Gallery `Needs Attention` double-clicks open the picker cleanly with zero page errors, while checkbox and non-Needs-Attention double-clicks do nothing.",
+      "created_at": "2026-12-13T03:31:55Z",
+      "updated_at": "2026-12-13T03:31:55Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "feature",
+  "review_since": "2026-12-13T03:31:55Z",
+  "changelog_entry": "Double-clicking a Needs Attention entry in Pending (List, Masonry, or Gallery) now opens its listing picker.",
+  "created_at": "2026-12-13T02:21:09Z",
+  "updated_at": "2026-12-13T03:31:55Z",
+  "closed_at": null
+}

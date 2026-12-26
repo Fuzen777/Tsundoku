@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-094",
+  "aliases": [],
+  "title": "History: Export Filtered or Selected Items (TXT, CSV, Copy Links)",
+  "description": "## Goal\n\nLet users quickly copy or export links and download metadata from History — either for their ticked selection or for the entire currently filtered History query without having to scroll through every page.\n\n## Behavior\n\n- **Export entry point**: Add an **`Export`** menu button in the History view header (and in the selection action bar when items are ticked).\n  - When `selected.size > 0`, exports the selected items (e.g. `Export Selected (N)`).\n  - When nothing is selected, exports all items matching the current `HistoryQuery` (fetched directly from SQLite in current sort order, not limited to already-loaded pages).\n- **Supported formats**:\n  - **`Copy Links`**: Copies matching/selected URLs (one per line, deduplicated in query order) to the clipboard and shows a confirmation toast (`Copied N links`).\n  - **`Export URLs (.txt)…`**: Opens a Save File dialog and writes one URL per line (UTF-8).\n  - **`Export CSV (.csv)…`**: Opens a Save File dialog and writes an RFC 4180 CSV with UTF-8 BOM (for Excel compatibility on Windows) containing: `Title`, `Uploader`, `Site`, `Origin`, `Kind`, `Preset`, `URL`, `Downloaded At` (ISO 8601), `File Size (Bytes)`, `On Disk`, and `File Path`.\n\n## Out of Scope\n\n- Importing History entries back from exported `.txt`/`.csv` files.\n- JSON export or custom column pickers.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 24000.0,
+  "parent": "TSUN-087",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "b49750eb-a9df-4a20-9d1b-78bc10e76c86",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-15)\n\n1. **Scope & Entry Point**: **`Export`** menu button in the History header and selection bar; operates on `selected` IDs when rows are ticked, otherwise on the entire active `HistoryQuery` via Rust backend query (no UI page-loading required).\n2. **Formats**: **`Copy Links`** (clipboard + toast), **`Export URLs (.txt)…`** (one URL per line, UTF-8), and **`Export CSV (.csv)…`** (RFC 4180 with UTF-8 BOM for Windows Excel: Title, Uploader, Site, Origin, Kind, Preset, URL, Downloaded At, File Size, On Disk, File Path).\n\n**Current state**: `HistoryView.tsx` lines 418–430 currently only offer `Forget Selected`, `Move Selected`, and `Show Selected in Folder` in the selection bar, and `getHistoryIds(query)` already fetches all matching IDs for a `HistoryQuery`.\n\n**Effort (`s`)**: Core export query + TXT/CSV serializer + Tauri save command + History header/selection Export menu + Rust/Vitest tests.",
+      "created_at": "2026-12-15T00:57:28Z",
+      "updated_at": "2026-12-15T00:57:28Z"
+    },
+    {
+      "id": "fc329a99-e5ee-48fb-bf2b-bd892c569b52",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-094` (`v0.2.186`):\n- Added `format_utc_iso8601` in `tsundoku/core/src/local_time.rs`, plus `HistoryExportFormat`, `HistoryExportRow`, `HistoryError::ExportFailed`, `History::export_rows`, `History::export_links`, `History::export_to_file`, `format_export_txt`, and `format_export_csv` in `tsundoku/core/src/history.rs` (handling full filtered SQLite queries or selected IDs in current sort order, deduplicated URLs, UTF-8 BOM RFC 4180 CSV escaping, parallel disk existence checks, and atomic writes; wired `HistoryError::ExportFailed` in `downloads/mod.rs`).\n- Added Tauri commands `export_history_links` and `export_history_file` (`src-tauri/src/history.rs`, registered in `src-tauri/src/lib.rs`).\n- Added `size?: ButtonSize` on `MenuButton.tsx`, added `exportHistoryLinks` / `chooseHistoryExportPath` / `exportHistoryFile` (`api.ts`, `standIns.ts`), added `historyExportButtonLabel` / `historyExportFilename` (`historyList.ts`, `historyList.test.ts`), wired `Export` / `Export Selected (N)` menu in `HistoryView.tsx`, and updated `FEATURES.md`, `DESIGN.md`, and `CHANGELOG.md` (`0.2.186`).\n- Verified with `Scripts\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1529 `tsundoku_core` + 12 ignored, 20 + 8 `tsundoku_libtorrent`, 61 Vitest files / 617 tests including `ipcContract.test.ts`, 0 warnings/errors) and live Vite browser verification at `1280x800` and `900x800` (`Export`, `Export Selected (2)`, `Copy Links` toast, hiding when `total === 0`, `0` console/page errors). Added Koma check `History: Export URLs (.txt) and CSV (.csv)` for verifying the Tauri Save File dialog and Excel UTF-8 BOM CSV opening in the desktop app.",
+      "created_at": "2026-12-18T20:53:43Z",
+      "updated_at": "2026-12-18T20:53:43Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-18T20:53:43Z",
+  "changelog_entry": "0.2.186: Add History Export menu for Copy Links, Export URLs (.txt), and Export CSV (.csv) across filtered or selected items.",
+  "created_at": "2026-12-15T00:57:05Z",
+  "updated_at": "2026-12-18T20:53:43Z",
+  "closed_at": null
+}

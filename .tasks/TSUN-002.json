@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-002",
+  "aliases": [],
+  "title": "Fanbox Post \"Couldn’t Be Read\"",
+  "description": "https://icecake.fanbox.cc/posts/13007064 is the link in question. The post itself contains two downloads.\n\nCurrent behavior : ends in \"failed to read\"\n\nExpected : should end in \"needs an account\"",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "conditional",
+    "agent-ready"
+  ],
+  "order": 2000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "6829647a-64c0-4671-b0c7-772e954be07f",
+      "author": "Human",
+      "author_type": "human",
+      "body": "When added through Watched, the page reads, but the downloads themselves fail.",
+      "created_at": "2026-11-29T03:09:15Z",
+      "updated_at": "2026-11-29T03:09:15Z"
+    },
+    {
+      "id": "cf470938-fccc-42a7-90f3-6a622982a2a9",
+      "author": "Fuzen",
+      "author_type": "human",
+      "body": "No subscription to test currently. Will update when I do.",
+      "created_at": "2026-12-10T14:09:50Z",
+      "updated_at": "2026-12-10T14:09:50Z"
+    },
+    {
+      "id": "393553cf-828b-4ad4-a2c3-cd7fee59dce5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Actionable scope now**: Keep Pending as Agent-Ready to fix the two concrete Fanbox defects found in code now, then re-verify `https://icecake.fanbox.cc/posts/13007064` once Fuzen has an active subscription (keeping the `conditional` label until verified on that post).\n2. **Defect 1 — `in_order()` empty-array short-circuit (`tsundoku/core/src/hosts/fanbox.rs:577-583`)**: `in_order(\"files\", \"fileMap\", \"fileId\")` (and `\"images\"` / `\"imageMap\"`) returns early when the list key exists even if it is an empty array `[]`, skipping `\"fileMap\"` / `\"imageMap\"` entries. Fall through to the map when the list is empty (and verify `post_files` doesn't drop valid attachment shapes).\n3. **Defect 2 — Cloudflare `BrowserCheck` gap on Fanbox**: `hosts::read_preview` (`hosts/mod.rs:602-604`) bypasses the `BrowserCheck` -> `windowed::share` fallback for `Host::Fanbox`, and `CheckPage::for_file` (`hosts/check.rs:41-57`) returns `None` whenever `files.len() > 1`, so a 2-file Fanbox download hitting a check fails instead of offering Open Check. Fix both so multi-file Fanbox downloads handle `BrowserCheck` cleanly.\n\n**Current state**: Watched Fanbox listings (`hosts::fanbox::listed_video`) never call `post.info`, explaining why the profile read in Watched and only failed on download. Since `0.2.103`, posts with external-host links only (`PreviewError::NoVideo`) also moved from \"Couldn't Be Read\" to \"Nothing to Download\".\n\n**Effort (`s`)**: Targeted Rust fixes in `hosts/fanbox.rs`, `hosts/mod.rs`, and `hosts/check.rs` with unit tests using fixture JSON.",
+      "created_at": "2026-12-11T14:18:29Z",
+      "updated_at": "2026-12-11T14:18:29Z"
+    },
+    {
+      "id": "d01bae99-74f5-487a-bd24-ffad589655c0",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented TSUN-002 in v0.2.121 (commit 7f195c2, tag v0.2.121), keeping the `conditional` label until re-verified with an active subscription on `https://icecake.fanbox.cc/posts/13007064`:\n\n- Fixed `hosts::fanbox::post_files` (`in_order`) so empty `images: []` or `files: []` arrays fall through to `imageMap` / `fileMap` (and image extraction falls back from `originalUrl` to `url`).\n- Preserved `PreviewError::BrowserCheck` in `hosts::fanbox::file_page_error` when `downloads.fanbox.cc` returns a 403 Cloudflare challenge page instead of treating it as `FanboxSignInNeeded`.\n- Added `windowed::share` fallback in `hosts::read_preview` (`preview_for_fanbox`) when Fanbox hits a `BrowserCheck`.\n- Added `FileSource::Fanbox` handling in `CheckPage::for_file` (`url` and `|`-safe `file_id`) so multi-file Fanbox downloads behind Cloudflare checks offer **Open Check** per attachment.\n- Verified with `Scripts\\Check.cmd` (1,316 core tests + 12 `src-tauri` tests + 19 & 8 libtorrent tests + 459 Vitest tests + Clippy `-D warnings`) and linked Koma manual check `pending-and-the-queue-fanbox-multi-file-post-read-and-check`.",
+      "created_at": "2026-12-13T04:37:17Z",
+      "updated_at": "2026-12-13T04:37:17Z"
+    }
+  ],
+  "effort": "s",
+  "review_since": "2026-12-13T04:37:17Z",
+  "changelog_entry": "v0.2.121 | Fix Fanbox map fallback and multi-file browser check (TSUN-002)",
+  "created_at": "2026-11-29T01:31:00Z",
+  "updated_at": "2026-12-13T04:37:17Z",
+  "closed_at": null
+}

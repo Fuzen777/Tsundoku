@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-025",
+  "aliases": [],
+  "title": "Watched with No Access",
+  "description": "## Current\n\nCurrently, checking a watched profile with no active sub makes it unselectable, which moves the items to \"skipped before\".\n\n## Proposed\n\nWe want a way to be able to select them, even if there is no matching sub, so whenever the user gets a subscription that allows access, they can be downloaded instead of needing digging into \"Skipped Before\" where legitimate skips and forced ones are mixed. A tab in All New Items for require subscription or something like that would fit well, with a matching collapsible section on each watched card.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 17000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-003"
+  ],
+  "comments": [
+    {
+      "id": "f3cfec45-88dd-4546-ad3b-604a9e57ee0a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Dedicated `ItemState::Locked` (`Requires Subscription`) bucket**:\n   - Store locked posts (e.g. `video.fanbox.locked === true`) in a dedicated `ItemState::Locked` state (`\"locked\"` in `watched_items`) instead of `ItemState::New`, so confirming `New` items never forces locked posts into `Skipped Before`.\n   - Surface them in a dedicated **`Requires Subscription`** tab in `All New Items` (alongside `@TSUN-003`'s tabs) and a matching collapsible **`Requires Subscription`** section on each watched source card (beside `Skipped Before`).\n2. **Selectable anytime + optional Skip**:\n   - Inside `Requires Subscription`, items are **selectable** (bypass `cannotTick`'s lock block here) so once the user subscribes, they can tick and click `Download Selected` immediately without needing to re-check or dig through `Skipped Before`.\n   - Also offer an explicit `Skip` action on `Requires Subscription` items so unwanted locked posts can still be moved intentionally to `Skipped Before`.\n3. **Auto-unlock on future checks**: Update `WatchedSources::keep_new` / check refresh logic (`core/src/watched/mod.rs`) so when a subsequent check returns a previously `Locked` item with `locked: false`, its stored `video` JSON is refreshed and its state promotes to `ItemState::New` (rather than being ignored forever by `known_items()`).\n4. **Badge counts**: Exclude `Requires Subscription` items from the Watched tab \"new\" badge count so they don't show as actionable new items when the user has no subscription.\n\n**Current state**: `watched/mod.rs` stores locked items as `ItemState::New` with `locked: true`; `cannotTick` (`listingPicker.ts:32`) blocks selecting them, causing `Download Selected` / `Skip All` to dump them into `ItemState::Skipped`; and `known_items()` (`watched/mod.rs:826`) skips them on future checks so `locked: true` stays frozen forever.\n\n**Effort (`m`)**: New `ItemState::Locked` state + refresh/promotion on check in `core/src/watched/`, regenerated TS bindings, `Requires Subscription` tab in `All New Items` + collapsible card section with select/download/skip actions, and Rust + Vitest tests.",
+      "created_at": "2026-12-11T14:20:14Z",
+      "updated_at": "2026-12-11T14:20:14Z"
+    },
+    {
+      "id": "90d437a5-93e8-415e-8e66-5dede8338e79",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in `e6c24a7` (`v0.2.105`):\n\n- **Core & DB**: Added `VideoInfo::is_locked()`, `ItemState::Locked` (`\"locked\"`), DB migration 38 (moving existing `'new'` and `'skipped'` locked Fanbox rows to `'locked'`), `WatchedSource::locked_items`, `WatchedStore::refresh_items`, check auto-unlock/refresh when a previously locked post opens up, and `download_locked` / `skip_locked` / `skip_locked_all` (plus keeping `Latest`/`All` onboarding from queueing locked posts and clearing cross-source locked copies in `download_new`).\n- **Tauri & UI**: Exposed `download_locked_watched_items`, `skip_locked_watched_items`, and `skip_locked_all_watched_items`; regenerated `WatchedSource.ts`; added `isSelectable` / `allowLocked` for Requires Subscription and Skipped Before; added folded `Requires Subscription (N)` on watched source cards, `New` | `Requires Subscription` tabs in `All New Items`, `N require subscription` summary text, and `Skip Selected` + `Download Selected` actions; excluded locked items from Watched tab badge, `All New Items` count, `Most New` sort, and `checkFoundItems`.\n- **Verification**: `Scripts\\Check.cmd` passed cleanly on `0.2.105` (Rust fmt, Clippy with `-D warnings`, all workspace tests including 6 new `watched` tests and DB migration 38 test, `tsc -b`, ESLint `--max-warnings 0`, and 422 Vitest tests across 34 files); `changelog::tests` re-ran and passed (7/7) after final `CHANGELOG.md` prose edit. Live Fanbox subscription/check check added in Koma.",
+      "created_at": "2026-12-11T22:56:39Z",
+      "updated_at": "2026-12-11T22:56:39Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-11T22:56:39Z",
+  "changelog_entry": "Locked Fanbox posts on watched sources now stay in a dedicated Requires Subscription section and All New Items tab, remain selectable anytime or explicitly skippable via Skip Selected, stay out of Watched badge counts, and auto-promote to New once unlocked on a future check.",
+  "created_at": "2026-12-11T13:18:41Z",
+  "updated_at": "2026-12-11T22:56:39Z",
+  "closed_at": null
+}

@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-quality-picker-live-stream-and-storyboa",
+  "title": "Previews and Picking: Quality Picker Live Stream and Storyboard Clip Preview",
+  "sections": {
+    "main": [
+      {
+        "header": "Preview Card & Trim Clip",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.234 or newer, paste a real YouTube link (e.g., https://www.youtube.com/watch?v=jNQXAC9IVRw).",
+            "expected": "The Preview Card opens cleanly."
+          },
+          {
+            "id": "m-2",
+            "text": "Expand Trim Clip on the Preview Card and test Play / Pause, Set Start Here, and Set End Here.",
+            "expected": "The visual preview loads compactly beside the scrubber and inputs without overlapping the view below, and Play / Pause, Set Start Here, and Set End Here work cleanly."
+          }
+        ]
+      },
+      {
+        "header": "Quality Picker Dialog",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Click Choose Quality… on the Preview Card.",
+            "expected": "A wider two-column dialog opens with compact Resolution pills and Codec & Format cards on the left, Trim Clip, Embed Subtitles (or Convert To), and Advanced Format Selector on the right, and a live summary pill beside Download."
+          },
+          {
+            "id": "m-4",
+            "text": "Pick 2160p VP9, then switch to 1080p.",
+            "expected": "VP9 stays selected."
+          },
+          {
+            "id": "m-5",
+            "text": "Scrub and play the clip preview (proxied video stream with Range chunks), then close the modal.",
+            "expected": "Playback stops immediately and audio does not continue in the background."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Fallbacks",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "In Choose Quality…, switch from a VP9 resolution to 360p (or another resolution without VP9).",
+            "expected": "The selection falls back cleanly to an available codec."
+          },
+          {
+            "id": "s-2",
+            "text": "Try a video without a progressive HTTP stream (DASH/HLS-only or auth-gated).",
+            "expected": "The preview falls back cleanly to scrubbed storyboard sprite sheets or the static video thumbnail."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-153"
+  ],
+  "runs": [
+    {
+      "id": "5cfa25f4-e095-44df-a178-4ea8fb996ed4",
+      "result": "partial",
+      "evidence": "Automated checks passed: Clippy 0 warnings, tsundoku_lib 19/19, tsundoku_core 1711/1712 (incl. loopback HTTP Range proxy & storyboard extraction tests; flaky pending burst test passed standalone 1/1 in 0.45s), tsc -b, ESLint 0 warnings, Vitest 85/85 (772 tests). Live Chromium verified Choose Quality… (two-column layout, codec preservation, Audio Only/Convert To, Advanced selector, interactive storyboard scrubbing, narrow single-column collapse, Dark/Light) and inline Preview Card (allInsideCard: true, single-row transport bar, 0 console/page errors). Remaining manual verification: real YouTube <video> proxy scrubbing and DASH/auth storyboard fallback in the desktop app.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-20T06:35:37Z"
+    }
+  ],
+  "created_at": "2026-12-20T06:34:34Z",
+  "updated_at": "2026-12-26T01:12:08Z"
+}

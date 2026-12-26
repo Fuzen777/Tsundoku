@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-tabbed-settings-layout-and-search",
+  "title": "Settings and Upkeep: Tabbed Settings Layout and Search",
+  "sections": {
+    "main": [
+      {
+        "header": "Tabs & Chapter Sidebar",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.145 or newer, open Settings.",
+            "expected": "Seven horizontal tabs appear at the top (General, Browser & Capture, Accounts, Downloads, Torrents, Advanced, Info) with General open by default, and sidebar Jump Within Settings lists only Appearance, In the Background, Notifications, and Interface & Behavior."
+          },
+          {
+            "id": "m-2",
+            "text": "Click through Browser & Capture, Accounts, Downloads, Torrents, Advanced, and Info.",
+            "expected": "Sidebar chapters update to match each tab. Browser Extension sits at the top above Adding Links in Browser & Capture; Health Colors, Connection, and SOCKS5 Proxy start collapsed under Advanced in Torrents; Advanced holds Performance and Data & Maintenance; and Info holds About, Keyboard Shortcuts, and Supported Sites."
+          }
+        ]
+      },
+      {
+        "header": "Cross-Tab Search",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Type \"proxy\" in Search Settings and click SOCKS5 Proxy.",
+            "expected": "The Torrents tab opens, SOCKS5 Proxy expands automatically, and the Host field receives focus."
+          },
+          {
+            "id": "m-4",
+            "text": "Search for \"mica\", \"pixiv\", and \"virtualize\" in Search Settings and click each result.",
+            "expected": "Each search result navigates directly to the matching tab and section cleanly."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Persistence & Deep Links",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Switch to another view (such as Pending) and return to Settings.",
+            "expected": "The previously active Settings tab is remembered."
+          },
+          {
+            "id": "s-2",
+            "text": "Open Rules and click Change Download Folder.",
+            "expected": "Settings opens directly to Downloads → Downloads."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-035"
+  ],
+  "runs": [
+    {
+      "id": "b3f11912-f2ac-4118-be27-ccbc22c1c40a",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed cleanly (all Rust unit tests, 55 Vitest suites / 551 tests including settingsCatalog.test.ts, tsc -b, eslint --max-warnings 0); Playwright verify_tsun035.py verified all 7 horizontal tabs, sidebar chapter syncing per tab, unified Notifications and Interface & Behavior cards, Performance and Data & Maintenance cards, collapsed Torrents Advanced disclosures, cross-tab Search Settings (proxy/mica/pixiv/virtualize), in-session tab persistence, and Rules -> Change Download Folder deep link. Manual verification in the built Tauri window remains.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T19:11:54Z"
+    }
+  ],
+  "created_at": "2026-12-13T19:11:54Z",
+  "updated_at": "2026-12-26T01:12:11Z"
+}

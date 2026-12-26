@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "running-in-the-background-extension-live-downloads-tab-and-p",
+  "title": "Running in the Background: Extension Live Downloads Tab and Progress Indicator",
+  "sections": {
+    "main": [
+      {
+        "header": "Popup Layout & Live List",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.222 or newer, install Tsundoku Extension 0.5.12 in Zen or Firefox and open its popup.",
+            "expected": "The popup is 400px wide with a sticky header and all 4 tabs on one row (Overview, Downloads, Images, Streams), with live count badges on Downloads and Streams."
+          },
+          {
+            "id": "m-2",
+            "text": "Start Tsundoku, queue a download and start a torrent, and open the popup's Downloads tab.",
+            "expected": "Both items appear with live progress bars, speed, size, and the Torrent pill, updating in real time while the popup stays open and stopping updates cleanly when closed."
+          }
+        ]
+      },
+      {
+        "header": "Filtering & Actions",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Use the search box, switch between the All, Active, and Finished chips, and click Pause All then Resume All.",
+            "expected": "The list filters live, and Pause All and Resume All sync with Tsundoku's Pause Everything state."
+          },
+          {
+            "id": "m-4",
+            "text": "On individual rows, test Pause/Resume, Retry on a failed item, two-step Cancel then Confirm, Show in Folder on a finished item, and Open in Tsundoku.",
+            "expected": "Each action updates the row live or opens the matching folder or view in Tsundoku."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Disconnected Behavior",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Close Tsundoku completely and open the extension popup.",
+            "expected": "Tsundoku stays closed (opening the popup never launches it), and Downloads shows \"Open Tsundoku to see live downloads.\" with Disconnected status."
+          }
+        ]
+      },
+      {
+        "header": "Toolbar Icon & Badge Priority",
+        "items": [
+          {
+            "id": "s-2",
+            "text": "Observe the browser toolbar icon while downloading, after a failure, when idle, and when disconnected.",
+            "expected": "The icon shows a subtle accent progress bar (red on failure) while connected and restores the default icon when idle or disconnected."
+          },
+          {
+            "id": "s-3",
+            "text": "Trigger overlapping badge states (Update, Flash Toast, Stream Count).",
+            "expected": "Badge text respects the priority order: Update over Flash Toast over Stream Count."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-135"
+  ],
+  "runs": [
+    {
+      "id": "46f6baba-f00a-4ae5-b7d9-e18ebabc4400",
+      "result": "partial",
+      "evidence": "Verified via Check.cmd (cargo fmt, clippy -D warnings, 19/19 app tests, 1,664/1,664 core tests incl. new helper non-launch, bridge snapshot/subscribe/control/progress tests & packs_the_extension_for_its_own_helper for 22 files & version 0.5.12 + standalone rerun of flaky pending burst test, no core/bindings), npm --prefix tsundoku run check (82/82 suites, 747/747 tests incl. 5 new extensionDownloads tests), and live Chromium on http://localhost:1420/browser-extension/popup.html (400x560 single-row 4-tab bar Overview | Downloads 2 | Images | Streams 1, filter chips, search, Pause All/Resume All, two-step Cancel->Confirm, Show in Folder & Open in Tsundoku feedback, 0 console/network errors, screenshot final_step_8.png inspected). Live Zen/Firefox non-launch check, real-time queue/torrent streaming, and OffscreenCanvas toolbar icon progress remain for manual testing.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T20:48:45Z"
+    }
+  ],
+  "created_at": "2026-12-19T20:48:07Z",
+  "updated_at": "2026-12-26T01:12:10Z"
+}

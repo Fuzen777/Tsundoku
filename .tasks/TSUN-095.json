@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-095",
+  "aliases": [],
+  "title": "Torrents: Block Starting Until a Root Folder Is Chosen",
+  "description": "## Current\n\n## Proposed\n\n## Notes\n\nSo no unwanted behavior happens.\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 25000.0,
+  "parent": "TSUN-083",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "da037e1d-225c-4403-92cc-24959382e719",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n1. **Strict Guard While `TorrentRoot::NotChosen`**: Whenever global `Settings → Torrents → Torrent Folder` is `TorrentRoot::NotChosen`, block **all** torrent starts — auto-start (`Start Immediately`, watch folder, browser hand-over), manual `Start`, `Start All`, and `Start When Read` — even if a folder rule or per-torrent folder is set, until the user explicitly chooses a root folder or clicks **Use Download Folder** (`TorrentRoot::DownloadFolder` or `TorrentRoot::Folder`).\n2. **Auto-Start Release After Choosing Root**: Torrents that were added while `Start Immediately` was on (or had `Start` pressed while reading) stay queued/marked to start automatically as soon as the user picks a root folder (or confirms **Use Download Folder**); other `Ready` torrents remain `Ready` for manual start.\n3. **UI Feedback**: While `TorrentRoot::NotChosen`, disable `Start` and `Start All` controls in `TorrentsView.tsx` with a clear tooltip/hint pointing to the Torrent Folder setup banner, and enforce the same guard in Rust core so no backend auto-start path can bypass it.\n\n**Current state**: `tsundoku/core/src/settings.rs` (lines 140–153) defines `TorrentRoot::{NotChosen, DownloadFolder, Folder { path }}` where `NotChosen` currently resolves to the main Download Folder (`torrents/mod.rs` lines 1805–1833), allowing torrents to download into the default folder before the user answers the setup banner from `TSUN-083`.\n\n**Assumed, not discussed**: Magnets and `.torrent` files can still be added and have their file lists read into `Ready` while `NotChosen` — only starting the download itself is held back. Add core tests covering blocked start/auto-start under `NotChosen` and automatic release of held auto-start torrents once `TorrentRoot` transitions to `DownloadFolder` or `Folder`.\n\n**Effort (`m`)**: Core start/auto-start guard + root-change release hook in `core/src/torrents/`, UI disabled state & tooltips in `TorrentsView.tsx`, `strings.ts`, and Rust + Vitest tests.",
+      "created_at": "2026-12-16T01:40:49Z",
+      "updated_at": "2026-12-16T01:40:49Z"
+    },
+    {
+      "id": "6b5fb2ca-ad83-4b9e-a0a5-7bc8f2dadd2a",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-095 (`v0.2.191`):\n- Core (`downloads/mod.rs`, `settings.rs`, `torrents/{mod,downloading}.rs`): added `DownloadError::TorrentRootNotChosen`; blocked `start`, `start_many`, `start_when_read` (while reading), and auto-start (`starts_once_read` across clipboard watch, shortcut, watch folder, Windows-opened, and browser hand-over) whenever `Settings.torrents.root == TorrentRoot::NotChosen` even with a rule or custom folder; preserved `start_when_read = true` on auto-start `Ready` entries and automatically started them via `start_waiting_for_root` when transitioning from `NotChosen` to `Folder` or `DownloadFolder`.\n- UI (`TorrentsView.tsx`, `TorrentBatchPanel.tsx`, `TorrentFilesPicker.tsx`, `ArrangedList.tsx`, `ContextMenu.tsx`, `Menu.tsx`, `torrentBatch.ts`, `errors.ts`, `strings.ts`): disabled row, context-menu, group-heading, batch-panel, and file-picker `Start` actions with tooltips pointing to the setup banner, plus status message for held auto-start torrents and updated banner/Settings copy.\n- Verified with `Scripts\\Check.cmd` (exit 0: all 1546+12 core tests incl. new root-guard & release tests, 18+1 lib, 20+8 libtorrent, `tsc -b`, ESLint 0 warnings, and 63 Vitest files / 631 tests) and live Vite browser UI verification (`final_step_24.png`, 0 console/page errors). Added Koma check `torrents-block-starting-until-torrent-folder-is-chosen`.",
+      "created_at": "2026-12-18T22:28:08Z",
+      "updated_at": "2026-12-18T22:28:08Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-18T22:28:08Z",
+  "changelog_entry": "Blocked all manual and automatic torrent starts while Torrent Folder is unset (`NotChosen`), keeping magnets/files reading into `Ready` and releasing held auto-start torrents once a root folder or Download Folder is chosen (TSUN-095).",
+  "created_at": "2026-12-15T01:03:01Z",
+  "updated_at": "2026-12-18T22:28:08Z",
+  "closed_at": null
+}

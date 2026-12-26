@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "portable-copy-and-first-start-portable-copy-and-the-first-ru",
+  "title": "Portable Copy and First Start: Portable Copy and the First-Run Setup",
+  "steps": "Was TESTING.md item 40 · 0.1.20, 0.1.22, 0.1.24, 0.1.25, 0.1.26.\n\n1. For a first start from nothing, quit Tsundoku, run `Scripts\\Tsundoku - Build-Portable.cmd D:\\Dev\\tsundoku\\portable-fresh` and start the `Tsundoku.exe` it makes there. The first screen asks where the tools, their caches and downloads go, with caches and downloads unpicked and Continue waiting for them; Tools offers In AppData, picked when the installed copy's tools are there, which are then used without downloading. Back from the tools screen keeps the picks; the tools screen includes gallery-dl and wraps long paths; Continue Without shows if only Deno or gallery-dl fails. Delete the folder afterwards.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:56Z",
+  "updated_at": "2026-12-10T04:56:56Z"
+}

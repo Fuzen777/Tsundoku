@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-virtualized-large-lists-and-threshold",
+  "title": "Pending and the Queue: Virtualized Large Lists and Threshold Setting",
+  "sections": {
+    "main": [
+      {
+        "header": "Threshold Setting",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku v0.2.139 or newer, open Settings > Appearance and inspect the Virtualize Lists Above setting.",
+            "expected": "The setting defaults to 300."
+          },
+          {
+            "id": "m-2",
+            "text": "Set Virtualize Lists Above to 0, switch views or restart the app, then check Pending, Downloads, and Torrents.",
+            "expected": "The value 0 persists and forces virtualization on Pending, Downloads, and Torrents."
+          }
+        ]
+      },
+      {
+        "header": "Pending, Downloads & Torrents",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "With more than 300 links in Pending (or the threshold set to 0), scroll through the list and test Group By, chapter jumps, and batch destination/rule lookups.",
+            "expected": "Scrolling is smooth with no 200-item Show More cap, and grouping, jumps, and lookups work accurately."
+          },
+          {
+            "id": "m-4",
+            "text": "In Downloads and Torrents above the threshold, expand a download log or password prompt, then scroll away and back.",
+            "expected": "Expanded state stays intact, and QueueSource rails and headers render cleanly."
+          },
+          {
+            "id": "m-5",
+            "text": "In Torrents above the threshold, switch between Slots, Rings, and Compact views and click sidebar status filters.",
+            "expected": "Rows and headers remain aligned across all view modes and filters."
+          }
+        ]
+      },
+      {
+        "header": "Other Virtualized Views",
+        "items": [
+          {
+            "id": "m-6",
+            "text": "Open a multi-page Channel/Account picker or Watched picker, a multi-folder Shared Files or Torrent Files Gallery, an expanded History post with more than 50 files, and Settings > Supported Sites, then scroll and test search and Load New.",
+            "expected": "Only on-screen rows and tiles render, scrolling stays smooth without stutter, and search plus Load New scroll-to-new behavior still work."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Validation, Animation & Cleanup",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "In Settings > Appearance, try entering an out-of-range value such as -1 or 5001 for Virtualize Lists Above.",
+            "expected": "Inline validation rejects saving the invalid value."
+          },
+          {
+            "id": "s-2",
+            "text": "With a list below the virtualization threshold (for example fewer than 300 items at default), add and remove items.",
+            "expected": "Below-threshold lists still animate on add and remove."
+          },
+          {
+            "id": "s-3",
+            "text": "Restore Virtualize Lists Above back to 300 after testing.",
+            "expected": "The setting returns to the default 300."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-007"
+  ],
+  "runs": [
+    {
+      "id": "d0f1a36e-82b4-41e1-ae67-17e39da89126",
+      "result": "partial",
+      "evidence": "Verified in browser E2E (`verify_virtualization.py`: all 8 checks passed with 0 errors), regression Playwright checks (`verify_previewer.py` and `verify_multi_images.py`: all passed with 0 errors), `Scripts\\Check.cmd` (cargo fmt, Clippy -D warnings, 13 tsundoku + 1410 tsundoku-core + 28 tsundoku-libtorrent Rust tests, tsc -b, eslint --max-warnings 0, and 54 Vitest files / 543 tests). Live Tauri app scroll feel and large real-site histories remain for manual verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T12:24:00Z"
+    }
+  ],
+  "created_at": "2026-12-13T12:24:00Z",
+  "updated_at": "2026-12-26T01:12:06Z"
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-pick-which-files-of-a-post-to-download",
+  "title": "Previews and Picking: Pick Which Files of a Post to Download",
+  "steps": "Was TESTING.md item 15 · 0.1.55.\n\n1. Paste the Instagram carousel → a strip of 6 small pictures with their numbers and a play mark on videos, all ticked. Untick 2 to 5 and Download → the queue row says \"2 of 6 files\", and only files 1 and 6 arrive.\n2. Paste it again → 2 to 5 are marked Not Picked (with a ring) and ticked, 1 and 6 Downloaded; Download Again gets just the rest.\n3. In Pending, a post's row has Pick Files, which opens the same strip. Untick some, restart: the ticks are kept, and Start downloads only those.\n4. Pick files of an X post with several images.\n\nKnown: Start All skips a post downloaded before, even partly; use its row's Download Again.\n\nLinks: The Instagram carousel: `https://www.instagram.com/p/DfPQchkG1tg/` (6 files: 2 images, 4 videos).",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "4de9acad-3566-4e4d-a946-dad2ae3d28cd",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.1.55): Claude tried the first check in the real app: exactly files 1 and 6 arrived. Pending's strip and X weren't tried.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:37Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:37Z",
+  "updated_at": "2026-12-10T04:56:37Z"
+}

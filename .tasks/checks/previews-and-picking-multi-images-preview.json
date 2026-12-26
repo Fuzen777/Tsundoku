@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-multi-images-preview",
+  "title": "Previews and Picking: Multi-Images Preview",
+  "sections": {
+    "main": [
+      {
+        "header": "Picker & Watched Gallery",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the live desktop build of Tsundoku v0.2.138 or newer, open a multi-image account or post listing (such as X, Instagram, or Pixiv) in Pending > Pick or Watched, then click the bottom-right Images N pill.",
+            "expected": "The full-window gallery lightbox opens instead of toggling the checkbox."
+          },
+          {
+            "id": "m-2",
+            "text": "Navigate through the gallery using the thumbnail strip, arrow keys, and mouse wheel, then press Esc.",
+            "expected": "Images step cleanly without errors and Esc closes the gallery."
+          },
+          {
+            "id": "m-3",
+            "text": "Add or open an unlocked Fanbox post in Watched and click its Images badge.",
+            "expected": "Fanbox images load on demand through post.info and render via sitepicture/downloads.fanbox.cc without full download probes or downloading full files until started."
+          }
+        ]
+      },
+      {
+        "header": "Pending, Downloads & History",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Add a multi-image Patreon or Fanbox post to Pending and inspect both tile and row views.",
+            "expected": "The Images N badge appears on both tile and row."
+          },
+          {
+            "id": "m-5",
+            "text": "In Downloads and History, open the multi-image gallery on a finished post and test Open in Default App and Show in Folder.",
+            "expected": "Local downloaded images load from preview:// even if remote CDN links expire, and Open in Default App and Show in Folder open or highlight the active image."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Secondary Open Triggers & Caching",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "On Pixiv, Instagram, or X multi-image posts in Pending, open the gallery via Space, right-click > Preview Images, and the clickable Images N pill.",
+            "expected": "All three triggers open the gallery smoothly and cache images lazily to disk."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-009"
+  ],
+  "runs": [
+    {
+      "id": "e9ec18a1-78c1-47a2-8c18-699860b791dd",
+      "result": "partial",
+      "evidence": "Scripts\\\\Check.cmd exited 0 (tsundoku_core 1407 passed, tsundoku_lib 13 passed, tsundoku_libtorrent 28 passed, tsc/eslint/vitest 533 passed) and Playwright stand-in E2E passed across Watched (X multi-image strip/arrows/wheel + Fanbox on-demand), Pending tile & row badges, Downloads, and History local images with zero console/page errors.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T11:28:25Z"
+    },
+    {
+      "id": "8d933b02-3ced-4e5d-963b-2baee84b8c44",
+      "result": "partial",
+      "evidence": "Working, but the full page light box is disruptive, and there is no simple way to close it (e.g. click outside the image) ; needs a new round of design.",
+      "author": "Fuzen",
+      "author_type": "human",
+      "ran_at": "2026-12-14T01:05:42Z"
+    },
+    {
+      "id": "42e214d7-8428-4d28-87c2-8190c7157782",
+      "result": "partial",
+      "evidence": "0.2.193 redesign verified in browser stand-in mode (final_step_20.png): borderless floating overlay over translucent bg-scrim (no solid header/footer bars), floating top-right pill, All Images contact-sheet grid toggle, floating prev/next arrows and compact bottom thumbnail strip, immediate click-outside dismissal in both MultiImageGallery and FilePreviewLightbox, zoom pan-drag release guard, Esc/Space close, 0 console errors. Re-verify in the live desktop app across Pickers, Feeds, Downloads, and History.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-18T22:51:38Z"
+    }
+  ],
+  "created_at": "2026-12-13T11:28:25Z",
+  "updated_at": "2026-12-26T01:12:07Z"
+}

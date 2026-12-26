@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "torrents-the-upload-speed-limit",
+  "title": "Torrents: The Upload Speed Limit",
+  "steps": "Was TESTING.md item 93 · 0.2.62.\n\n1. Set Settings → Torrents → Upload Speed Limit to 100 while a torrent downloads or seeds with peers on the internet → its ↑ speed settles around 100 KB/s within a few seconds, and goes back up once the field is emptied.",
+  "expected": "",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [
+    {
+      "id": "327ed6fd-32fc-45ea-9ca8-c67701cc0161",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.62): Claude tried Settings → Torrents in a test copy on this PC (both themes, a wrong value, a rule change ending a seed at once, the limit saved), but the limit leaves peers on the local network out, so it couldn't be seen on this PC alone.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:46Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:46Z",
+  "updated_at": "2026-12-10T04:56:46Z"
+}

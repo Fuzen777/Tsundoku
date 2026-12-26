@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-downloads-grouped-by-rule-on-your-own",
+  "title": "Pending and the Queue: Downloads Grouped by Rule, on Your Own Downloads",
+  "steps": "Was TESTING.md item 79 · 0.2.9.\n\n1. Open Downloads with your own downloads, grouped by Rule. Those added before 0.2.9 sit under the rule that still gives them the folder they have, else under \"Unknown Rule · <their folder>\": none of them under Games unless Games gave them their folder.\n2. Add a download, then add or move a rule that would now match it → it stays under the rule it was added with.\n\nTried by Claude in a test copy with its own downloads and rules, not on yours.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:44Z",
+  "updated_at": "2026-12-10T04:56:44Z"
+}

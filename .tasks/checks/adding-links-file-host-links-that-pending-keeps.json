@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-file-host-links-that-pending-keeps",
+  "title": "Adding Links: File Host Links That Pending Keeps",
+  "steps": "Was TESTING.md item 13 · 0.1.28, 0.1.29.\n\n1. With Watch Clipboard on, copy the link behind a MediaFire page's Download button (`download1234.mediafire.com/…`, the one your userscript copies) → it's read as that file and stays in Pending.\n2. Copy a MEGA link that isn't a file or a folder, such as `https://mega.nz/about` → it stays in Pending with \"This MEGA link isn't one Tsundoku recognizes\" instead of vanishing.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:35Z",
+  "updated_at": "2026-12-10T04:56:35Z"
+}

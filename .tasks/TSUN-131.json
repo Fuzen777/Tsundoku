@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-131",
+  "aliases": [],
+  "title": "Videos: Clip / Time-Range Trimmer in Preview Card and Quality Picker",
+  "description": "Let users choose start and end timestamps to download a clip instead of a full video, exposed via a collapsed Trim Clip toggle on the Preview Card and inside QualityPickerModal, powered by yt-dlp --download-sections. Inspired by Ghost Downloader 3's RangeSlider clip selector.",
+  "type": "feature",
+  "status": "review",
+  "priority": 6,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 44000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "related": [
+    "TSUN-113"
+  ],
+  "comments": [
+    {
+      "id": "f6dd2edd-6962-4add-a34b-8313084de27d",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **UI placement**: Show whenever a `yt-dlp` video has a known duration (`duration > 0`):\n   - **Preview Card** (`tsundoku/src/components/PreviewCard.tsx`): a compact, collapsed **Trim Clip** toggle/chip so routine full-video downloads stay uncluttered. Expanding it reveals a dual-handle range slider, editable `Start` / `End` `HH:MM:SS` inputs, and the resulting clip length.\n   - **Quality Picker Modal** (`tsundoku/src/components/QualityPickerModal.tsx`): the same shared trimmer component (carrying over any bounds already chosen on the Preview Card, and available from Pending/Feeds).\n2. **Cut mode**: Default to fast lossless stream-copy cuts (`yt-dlp --download-sections \"*<start>-<end>\"`), plus an opt-in **Exact Cut (Re-encode)** checkbox (`--force-keyframes-at-cuts`) for frame-accurate boundaries.\n3. **Filename & persistence**: Append a sanitized time-range suffix to the output filename when trimmed so a clip never collides with a full download of the same video. Persist optional `clip_range` and `exact_cut` on `QueueItem` so Pause/Resume and Retry keep the exact trim bounds.\n\n**Current state**: `PreviewCard.tsx` and `QualityPickerModal.tsx` (`TSUN-113`) already pass per-item download options into `tsundoku-core`; `ffmpeg` is already managed by Tsundoku.\n\n**Assumed, not discussed**: Hide Trim on items without known duration or non-yt-dlp downloads (posts, file hosts, direct files); resetting bounds to `0..duration` omits `--download-sections` entirely; regenerate `ts-rs` bindings and place all labels in `tsundoku/src/strings.ts`.\n\n**Effort (`m`)**: Reusable dual-handle `RangeSlider` + time input component, wiring in `PreviewCard` and `QualityPickerModal`, core `clip_range`/`exact_cut` fields + SQLite migration + `yt-dlp` args + filename suffix, and Rust/Vitest tests.",
+      "created_at": "2026-12-19T17:10:41Z",
+      "updated_at": "2026-12-19T17:10:41Z"
+    },
+    {
+      "id": "d0289f9c-6609-48c7-a8f8-e0f5e3b9c6b4",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Shipped v0.2.218 (TSUN-131): Added Clip / Time-Range Trimmer across Preview Card, Quality Picker, Downloads row badge, core clip module (`tsundoku/core/src/clip.rs`), SQLite migration 57 (`clip_range`, `exact_cut` on `queue_items`), yt-dlp runner (`--download-sections`, optional `--force-keyframes-at-cuts`, Windows-safe clip filename suffix), and `ts-rs` bindings. Verified with Check.cmd (all Rust tests passing), npm run check (78/78 suites, 719 tests), and live Chromium UI test (0 console/page errors). Linked check `previews-and-picking-video-clip-time-range-trimmer` with partial agent run for real yt-dlp/ffmpeg output verification.",
+      "created_at": "2026-12-19T19:04:42Z",
+      "updated_at": "2026-12-19T19:04:42Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-19T19:04:42Z",
+  "created_at": "2026-12-19T17:10:17Z",
+  "updated_at": "2026-12-19T19:04:42Z",
+  "closed_at": null
+}

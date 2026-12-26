@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "tools-an-antivirus-taking-a-tool",
+  "title": "Tools: An Antivirus Taking a Tool",
+  "steps": "Was in TODO.md's Testing list, under Tools.\n\nAn antivirus taking a tool. A quarantined or blocked yt-dlp should give the \"Windows Security or your antivirus blocked or removed it\" message, at setup and when it's already set up. Hard to cause on purpose.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:57Z",
+  "updated_at": "2026-12-10T04:56:57Z"
+}

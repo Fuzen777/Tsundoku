@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-073",
+  "aliases": [],
+  "title": "Listing Picker: Stream Posts as They Arrive & Show Load Progress",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 5000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "eefd4c28-9f91-465a-b81d-4f9c3efae8a6",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **Scope across all picker load actions**: Stream posts incrementally and show live progress for **`Load More`**, **`Load New`**, AND **`Load All`** across all listing sources (Instagram, X Media & Bookmarks/Likes, Pixiv, YouTube, Fanbox).\n2. **Incremental arrival**: Emit `MoreEvent::Items` page-by-page as pages arrive (rather than buffering an entire 48–75 item `gallery-dl` / `yt-dlp` batch before emitting). Incoming posts append live without jumping or resetting the user's current scroll position (`Load New` still scrolls to the first new item once finished). Clicking **Stop** mid-load keeps all arrived posts and saves the latest pagination cursor in `PendingListings` so a later **Load More** resumes cleanly.\n3. **Live progress UI in `LoadRow`**: Extend `MoreEvent` (`core/src/preview.rs:70`) with `Progress { progress: ListingProgress }` (reusing `GalleryTracker` / `YtDlpTracker` / `x_media` progress events and `useListingProgressDisplay`) and display live status text alongside the spinner inside `LoadRow` (e.g., `\"Loading more… Page 2 of 4 · 24 posts\"`, `\"Waiting 8s for Instagram…\"`, rate-limit countdowns) plus a thin progress bar whenever a target count is known (matching `RefreshProgressBanner`'s style).\n\n**Current state**: `ListingPicker.tsx:354-383` and `preview.rs:469-540` only emit `MoreEvent::Items`, `Paused`, and `Resumed`; `account_more` (`listing.rs:1177`) runs `gallery::run_logged` for the full `count` (48–75 items) before emitting a single batch, whereas `refreshPendingListing` already streams `ListingProgress`.\n\n**Assumed, not discussed**: Deduplicate incrementally streamed items by `(site, video_id)` and persist each arrived batch to `PendingListings` incrementally so stopping or closing never loses fetched pages.\n\n**Effort (`m`)**: Page-level streaming + `MoreEvent::Progress` in `listing.rs` / `preview.rs` / `src-tauri/src/history.rs`, regenerated TS bindings, `LoadRow` live status + thin progress bar in `ListingPicker.tsx`, strings, and core + UI tests.",
+      "created_at": "2026-12-14T13:54:02Z",
+      "updated_at": "2026-12-14T13:54:02Z"
+    },
+    {
+      "id": "c2978a9e-90ab-4c73-a6e1-028bd57bf61d",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-073 in v0.2.159:\n- Added `MoreEvent::Progress { progress: ListingProgress }` in `tsundoku/core/src/preview.rs` and `MoreSink` / `StepWindow` in `tsundoku/core/src/listing.rs`.\n- Streamed YouTube/yt-dlp entries in batches of 20 via `MetadataService::run_entries`, streamed Fanbox one 10-post page at a time, and updated Instagram/X paging with continuous `GalleryTracker::with_offset` counts and `Waiting` progress events.\n- Unified `Load More`, `Load 50 New`, and `Load All` progress banner/bar/Stop UX in `ListingPicker.tsx`, `api.ts`, and `standIns.ts`.\n- Verified with `Scripts\\Check.cmd` (exit 0: `cargo fmt`, `clippy`, Cargo unit tests, `tsc`, `eslint`, and 593 Vitest tests) and live UI check on Vite dev server (`http://localhost:1420`). Created check for real external sites in the desktop app.",
+      "created_at": "2026-12-14T15:52:51Z",
+      "updated_at": "2026-12-14T15:52:51Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-14T15:52:51Z",
+  "changelog_entry": "Streamed listing picker pages incrementally with live progress and a Stop button across yt-dlp, Fanbox, Instagram, and X.",
+  "created_at": "2026-12-14T01:09:19Z",
+  "updated_at": "2026-12-14T15:52:51Z",
+  "closed_at": null
+}

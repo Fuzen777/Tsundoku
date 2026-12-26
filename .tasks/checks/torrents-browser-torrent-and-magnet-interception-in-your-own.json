@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "torrents-browser-torrent-and-magnet-interception-in-your-own",
+  "title": "Torrents: Browser .torrent and Magnet Interception in Your Own Zen",
+  "sections": {
+    "main": [
+      {
+        "header": "Extension Update & Badge",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.109 or newer, update the shipped extension in your own Zen to 0.2.1 (Settings → Browser → Show Extension File, then install in about:addons), and toggle Take Browser Downloads on and off in Settings.",
+            "expected": "Take Browser Downloads defaults to On for new setups, and toggling it in Settings updates the extension live."
+          },
+          {
+            "id": "m-2",
+            "text": "Check the Torrents tab badge with 5 not-started and 5 Finished torrents.",
+            "expected": "The badge shows 5 instead of 10 because only non-finished torrents count."
+          }
+        ]
+      },
+      {
+        "header": "Torrent & Magnet Capture",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "On a signed-in tracker or public torrent site in Zen, click a .torrent download (including download.php?id=… links).",
+            "expected": "The .torrent goes straight into Torrents without creating an entry in Downloads or History, no .torrent file is left in Zen's download folder or download list, and an already-downloaded torrent stays Ready (Downloaded Before)."
+          },
+          {
+            "id": "m-4",
+            "text": "Plain left-click a page link with href=\"magnet:…\" in Zen.",
+            "expected": "Tsundoku intercepts it immediately without Firefox's protocol handler prompt, adds the magnet straight to Torrents, and marks it Taken in Seen in the Browser."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Fallbacks & Excluded Flows",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Trigger a 410/one-time .torrent refusal download in Zen.",
+            "expected": "The 410 .torrent is adopted into Torrents, deleted from disk, and erased from Zen's download list."
+          },
+          {
+            "id": "s-2",
+            "text": "Use Save Link As… on a .torrent file into a different folder in Zen.",
+            "expected": "Save Link As… stays completely untouched by Tsundoku and saves normally to the chosen folder."
+          },
+          {
+            "id": "s-3",
+            "text": "Click a magnet: link or download a .torrent file inside a Private Window in Zen.",
+            "expected": "Both magnet and .torrent handling in the Private Window stay completely untouched by Tsundoku."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-028"
+  ],
+  "runs": [
+    {
+      "id": "5c39e634-5378-4d10-a25a-6c9124b5749e",
+      "result": "partial",
+      "evidence": "0.2.109 (fc2c12a): Scripts\\Check.cmd passed (1320 Rust tests + 432 Vitest tests + tsc + eslint). Headless Zen 162.0 E2E (D:\\Dev\\tsundoku\\browser-step2\\run.mjs, debug test copy io.github.fuzen777.tsundoku.browsertest) passed 35/35: fresh Take-on default + Look toggle + all Step 2 cases + chunked cookie .torrent Take without Content-Length, 410 .torrent Adopt with disk delete & Zen download-list erase, picked-folder .torrent untouched, <a href=\"magnet:...\"> click via magnet.js, 302 Location: magnet redirect, zero .torrent leakage into Downloads or History, Torrents tab badge DOM count verified, and log privacy check clean. Left for real Zen: real signed-in private tracker download.php links and magnet clicks in your own Zen, plus checking the Torrents tab badge on existing finished torrents.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-12T03:39:46Z"
+    }
+  ],
+  "created_at": "2026-12-12T03:39:46Z",
+  "updated_at": "2026-12-26T01:12:12Z"
+}

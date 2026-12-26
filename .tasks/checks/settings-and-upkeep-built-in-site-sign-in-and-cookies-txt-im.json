@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-built-in-site-sign-in-and-cookies-txt-im",
+  "title": "Settings and Upkeep: Built-In Site Sign-In and cookies.txt Import",
+  "sections": {
+    "main": [
+      {
+        "header": "WebView2 Site Sign-In",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.206 or newer, open Settings → Accounts → Sign-Ins → Site Sign-Ins, click Sign In to a Site…, enter exhentai.org (or another login-gated site such as x.com), sign in inside the opened WebView2 window (using the inline address bar to navigate if needed), and click Save Sign-In.",
+            "expected": "The entry appears with a non-zero cookie count and captures HttpOnly cookies for gallery-dl and yt-dlp. No plaintext cookies exist under %LocalAppData%\\...\\accounts\\sites\\ or leak into settings, backups, or logs."
+          },
+          {
+            "id": "m-2",
+            "text": "With browser cookies set to Automatic, paste an exhentai.org gallery link (or another account-gated link) and preview and download it.",
+            "expected": "It previews and downloads using the saved Tsundoku Sign-In attribution ahead of automatic browser cookies, without falling back to locked browser databases."
+          }
+        ]
+      },
+      {
+        "header": "Cookie File Import",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Click Import cookies.txt… and select an exported Netscape cookies file that includes #HttpOnly_ entries.",
+            "expected": "The cookies import cleanly and save as Imported."
+          }
+        ]
+      },
+      {
+        "header": "Needs an Account Retry",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Clear or disconnect cookies on a gated site, paste a link so it lands in Pending → Needs an Account, click Sign In to <site>, finish signing in, and click Save Sign-In.",
+            "expected": "The Pending link retries automatically using the newly saved sign-in."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Fallback & Override Modes",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Set browser cookies to Off and paste an account-gated link for a site with a saved Tsundoku Sign-In.",
+            "expected": "It still previews and downloads using the saved Tsundoku Sign-In attribution without falling back to locked browser databases."
+          },
+          {
+            "id": "s-2",
+            "text": "Select an explicit Cookie Source via a Per-Site default, a Folder Rule, and a Pending item override pointing to a browser/profile or another saved Tsundoku Sign-In.",
+            "expected": "Each explicit override wins cleanly over the default built-in sign-in and switches to the chosen browser/profile or saved Tsundoku Sign-In."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-115"
+  ],
+  "runs": [
+    {
+      "id": "e0bc9f59-0188-4cc0-b5de-1d5b03aa387b",
+      "result": "partial",
+      "evidence": "Verified via Scripts\\Check.cmd (cargo fmt, clippy -D warnings, 1,622 tsundoku_core tests including site_accounts Netscape/DPAPI/temp-jar/domain tests & browsers built-in precedence tests, 19 tsundoku_lib tests, 8 tsundoku_libtorrent tests, tsc -b, eslint, and 678 Vitest tests including siteSignIns.test.ts, cookieSources.test.ts, and ipcContract.test.ts) plus live Chromium UI verification of Site Sign-Ins, Per-Site Cookie Sources (Tsundoku Sign-In group), and Needs an Account 1-click trigger (0 console errors). Live WebView2 CookieManager login against a real desktop window/site requires running the built Windows app on Fuzen-PC.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T04:56:45Z"
+    }
+  ],
+  "created_at": "2026-12-19T04:56:45Z",
+  "updated_at": "2026-12-26T01:12:10Z"
+}

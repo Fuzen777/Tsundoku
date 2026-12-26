@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "running-in-the-background-custom-stacking-notifications-over",
+  "title": "Running in the Background: Custom Stacking Notifications Overlay",
+  "sections": {
+    "main": [
+      {
+        "header": "Overlay Activation & Stacking",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.134 or newer, open Settings under Adding Links, confirm Use Custom Stacking Notifications starts unchecked, turn it on, minimize Tsundoku, and focus Notepad or a browser.",
+            "expected": "The setting starts unchecked and enables without stealing focus once minimized."
+          },
+          {
+            "id": "m-2",
+            "text": "With Watch Clipboard on, quickly copy 3 distinct supported links (or send links via the browser extension or shortcut).",
+            "expected": "Up to 5 toast cards stack smoothly above the bottom-right taskbar without stealing focus from the foreground app, and rapid links of the same kind coalesce into one card with an ×N badge and updated timer."
+          },
+          {
+            "id": "m-3",
+            "text": "Trigger a notification and click the toast card body.",
+            "expected": "Tsundoku comes to the foreground and navigates to the matching view (Pending, Downloads, Torrents, or Watched)."
+          }
+        ]
+      },
+      {
+        "header": "Toast Controls",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Hover over a visible toast card, then move the pointer away; on another card, click the × button or right-click the card.",
+            "expected": "The 4-second auto-dismiss timer pauses while hovered and resumes on mouse leave, and clicking × or right-clicking dismisses the card without focusing Tsundoku."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Full-Screen & Theme Handling",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Play a full-screen video or full-screen borderless game and copy a supported link in the background.",
+            "expected": "The custom overlay stays hidden while in full-screen."
+          },
+          {
+            "id": "s-2",
+            "text": "Toggle Theme (Light or Dark) or Accent Color while a toast card is open.",
+            "expected": "The open toast reflects the updated theme or accent color."
+          }
+        ]
+      },
+      {
+        "header": "Turn Off Cleanup",
+        "items": [
+          {
+            "id": "s-3",
+            "text": "Turn Use Custom Stacking Notifications back off in Settings under Adding Links and trigger a notification.",
+            "expected": "The overlay window disappears and Windows native toasts resume."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-040"
+  ],
+  "runs": [
+    {
+      "id": "36a35b5e-f001-470c-932e-f2790245b907",
+      "result": "partial",
+      "evidence": "Automated checks passed in Scripts\\Check.cmd (13 lib + 1 ignored, 1,362 core tests including toast_stack coalescing/capping tests, 13 src-tauri tests including bottom-right work-area clamping, 19+8 libtorrent tests, tsc, ESLint, 514 Vitest tests) and Playwright verification of Settings toggle + ?window=toasts UI interactions; live multi-window Windows WS_EX_NOACTIVATE focus behavior and SHQueryUserNotificationState full-screen suppression remain for Fuzen-PC verification.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T08:38:15Z"
+    }
+  ],
+  "created_at": "2026-12-13T08:38:15Z",
+  "updated_at": "2026-12-26T01:12:09Z"
+}

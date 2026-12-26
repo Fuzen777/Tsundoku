@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "torrents-torrents-saved-in-your-downloads-folder",
+  "title": "Torrents: Torrents Saved in Your Downloads Folder",
+  "steps": "Was TESTING.md item 97 · 0.2.67.\n\n1. Turn on Settings → Torrents → Add from a Folder → Add .torrent Files Saved in This Folder, with your Downloads folder as its folder → the .torrent files already in Downloads stay where they are and nothing is added.\n2. In Zen, click the link to Ubuntu's .torrent file on releases.ubuntu.com (`ubuntu-26.04.1-live-server-amd64.iso.torrent`) so Zen saves it in Downloads → within a few seconds it's in Torrents, Ready, and with the window hidden a notification says \"Added to Torrents\". Remove it.\n3. Quit Tsundoku, save it again in Zen, then start Tsundoku → it's added at the start.\n4. Turn on Move Each File to the Recycle Bin Once Added and save it once more → it's added, and the file is in the Recycle Bin. Turn both off afterwards if you don't want them.",
+  "expected": "",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [
+    {
+      "id": "e39dfe6d-1817-4c9b-be17-524d983ec5c3",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.67): Claude tried Add from a Folder in a test copy on a folder of its own under `D:\\Dev\\tsundoku` (temporary names, a file saved while closed, the Recycle Bin, the folder gone and back), but never on your Downloads folder nor with a browser saving into it.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:48Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:48Z",
+  "updated_at": "2026-12-10T04:56:48Z"
+}

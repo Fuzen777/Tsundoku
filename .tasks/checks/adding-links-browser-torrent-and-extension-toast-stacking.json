@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-browser-torrent-and-extension-toast-stacking",
+  "title": "Adding Links: Browser Torrent and Extension Toast Stacking",
+  "sections": {
+    "main": [
+      {
+        "header": "Setup & Custom Stacking",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.226 or newer, reinstall or reload Tsundoku Extension 0.5.13 in Zen or Firefox, open Settings → General → Notifications, turn Use Custom Stacking Notifications On, and keep Tsundoku behind Zen with Take Browser Downloads on.",
+            "expected": "Extension 0.5.13 is connected with custom stacking notifications enabled."
+          },
+          {
+            "id": "m-2",
+            "text": "Download a .torrent file, click a magnet: link (such as a Linux ISO magnet), or right-click a torrent or magnet link and choose Send Link to Tsundoku.",
+            "expected": "Only Tsundoku's desktop notification (\"Added to Torrents\" or \"Already in Torrents\") appears, and the extension shows no duplicate in-page \"Taken by Tsundoku\" or \"Sent to Torrents\" toast."
+          },
+          {
+            "id": "m-3",
+            "text": "Download a normal file and right-click a non-torrent link with Send Link to Tsundoku back-to-back.",
+            "expected": "Both confirmations (\"Taken by Tsundoku\" and \"Sent to Pending\") appear stacked inside Tsundoku's single bottom-right overlay window instead of overlapping in-page, and clicking one opens the matching Downloads or Pending view."
+          },
+          {
+            "id": "m-4",
+            "text": "Re-download a file already in History.",
+            "expected": "Only one \"Already Downloaded\" warning toast appears in Tsundoku's overlay with no duplicate extension card."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Fallback With Stacking Off",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Turn Use Custom Stacking Notifications Off and repeat a normal download and a Send Link action (including on a restricted page if available).",
+            "expected": "The extension falls back to its own bottom-right in-page toast stack, and uses the toolbar badge on restricted pages."
+          },
+          {
+            "id": "s-2",
+            "text": "While Use Custom Stacking Notifications is Off, trigger a handled browser torrent download or magnet link.",
+            "expected": "Handled browser torrents still show only Tsundoku's notification with no duplicate extension toast."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-145"
+  ],
+  "runs": [
+    {
+      "id": "41c20823-6afc-44cc-9e63-14435256b183",
+      "result": "partial",
+      "evidence": "0.2.226 (ext 0.5.13) verified via automated tests: Scripts\\Check.cmd passed (tsundoku_lib 19/19, tsundoku_core 1665/1666 + flaky pending::tests::a_burst_of_changes_sends_a_few_notices_and_then_the_last passed standalone in 0.52s, core/bindings absent), including new toast_stack, torrents::add_browser_magnets, bridge::syncs_custom_notifications_and_routes_extension_toasts, helper non-launching showToast, and extension XPI 0.5.13/no-innerHTML tests. npm run check passed (tsc -b, eslint --max-warnings 0, 82/82 Vitest files / 751 tests including 10/10 extensionConfirmations.test.ts and 9/9 extensionTwoPhase.test.ts). Live Zen/Firefox + desktop overlay verification remains for Fuzen.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-20T03:20:41Z"
+    }
+  ],
+  "created_at": "2026-12-20T03:20:20Z",
+  "updated_at": "2026-12-26T01:12:02Z"
+}

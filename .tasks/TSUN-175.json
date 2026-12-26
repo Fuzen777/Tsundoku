@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-175",
+  "aliases": [],
+  "title": "Navigation: Auto-Switch to Relevant Tab When Items Arrive in Background",
+  "description": "## Goal\n\nNew torrent added, Tsundoku moves to torrent, pending is added, Tsundoku moves to pending ; download is added, tsundoku moves to download, daily check finishes (auto + manual) ⇒ Tsundoku moves there.\n\nFor watched check, toggleable, default on.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 45000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-171",
+    "TSUN-172"
+  ],
+  "comments": [
+    {
+      "id": "b7762444-a6fb-46de-81b9-bdd91ad15b88",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Unfocused-only silent tab switching**:\n   - Auto-switch tabs **only while Tsundoku's main window is NOT focused** (background, minimized, or hidden in the tray — tracked via `onWindowFocusChanged` / `isFocused()`), so active in-app work (editing Rules/Presets, picking in Pending, clicking Start on multiple items, or browsing Settings/History) is never yanked away.\n   - Tab switches are strictly silent inside the app and never steal OS window focus (aligned with `TSUN-172`).\n2. **Triggers**:\n   - New torrent added (new ID observed in `torrents-changed`) → **Torrents** (`torrents`).\n   - New pending link added (new ID observed in `pending-changed`) → **Pending** (`pending`).\n   - New download added (new ID observed in `queue-changed`) → **Downloads** (`queue`).\n   - Feeds check wave completes (auto or manual — full wave transitions from checking → idle via `watchedCheckWave` / `watched-changed`) **only when the wave actually found new items** (`checkFoundItems`, respecting disabled sites) → **Feeds** (`watched`). Finishing with 0 new items stays on the current tab.\n3. **Settings controls (under Settings → General → Interface & Behavior)**:\n   - Master toggle (default **on**): e.g., **Switch to Relevant Tab When Items Arrive**.\n   - Sub-toggle (default **on**, disabled when master is off): e.g., **Switch to Feeds When a Check Finds New Items**.\n4. **Startup & multi-event edge cases**:\n   - Initial startup hydration seeds baseline IDs without triggering any tab switch, preserving `TSUN-171`'s Start Page on boot.\n   - When an item enters Pending and immediately auto-starts into Downloads (**Download Right Away**), the later `queue-changed` addition naturally leaves Tsundoku on **Downloads**.\n   - Switching clears transient targets (`historyTarget`, `rulesTarget`, `presetsTarget`, `chapterTarget`) via `setView`.\n\n**Current state**:\n- `tsundoku/src/queueEvents.ts` already subscribes to `onQueueChanged`, `onPendingChanged`, `onTorrentsChanged`, and `onWatchedChanged`, tracks `syncCheckWave`, and flips Feeds internally to **All New Items** via `checkFoundItems` (`showAllNewWhenFound`).\n- `tsundoku/src/api.ts:499-504` (`onWindowFocusChanged`) already tracks main window focus state.\n- `tsundoku/src/views/settings/InterfaceSection.tsx` hosts **Settings → General → Interface & Behavior**.\n\n**Assumed, not discussed**:\n- Wait until the entire Feeds check wave finishes (checking → idle) before evaluating whether new items were found during that wave, rather than switching mid-wave after source 1 of N.\n- Persist both toggles in `settings.json` with `ts_rs` generated bindings and update `FEATURES.md`.\n\n**Effort (`m`)**: Adds two settings booleans in `tsundoku-core` + `ts_rs` bindings, **Interface & Behavior** checkboxes + `strings.ts`, unfocused-only reactive diff/wave-completion tracking in `queueEvents.ts` / `App.tsx`, and unit tests covering focus gating, startup hydration, and Feeds wave completion.",
+      "created_at": "2026-12-24T02:00:09Z",
+      "updated_at": "2026-12-24T02:00:09Z"
+    },
+    {
+      "id": "0ac7da5e-bfd2-4224-bbc0-322837605cf1",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.11 as designed. `NavigationSettings` gains `switchWhenItemsArrive` and `switchToFeedsWhenFound` (default true; manual Default). `arrivalSwitch.ts`: `hasNewIds` (first look is a baseline, so Start Page wins), `arrivalView` (focused → never; Downloads > Torrents > Pending > Feeds), `stepFeedsWave` (found accumulates until no source checks), and `useArrivalSwitch(setView)` in App with focus from `onWindowFocusChanged` (assumed focused until Windows says). Settings checkboxes (Feeds one disabled while the master is off) + catalog entry. Vitest + clippy + UI checks passed. Real-app behaviour (switching while unfocused) is in the batched real-app pass.",
+      "created_at": "2026-12-24T05:32:17Z",
+      "updated_at": "2026-12-24T05:32:17Z"
+    },
+    {
+      "id": "3b003267-de6f-4d3c-96f2-d37ad66fdbf5",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Real app (0.3.12 test copy, window minimized): a link added turned it from Torrents to Pending; starting it turned it to Downloads; a Feeds check started from Downloads stayed there while checking and turned to Feeds once it found an item. The focused case is covered by Vitest (no way to focus the window without taking Fuzen's screen).",
+      "created_at": "2026-12-24T06:00:36Z",
+      "updated_at": "2026-12-24T06:00:36Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "created_version": "0.3.5",
+  "done_version": "0.3.12",
+  "review_since": "2026-12-24T05:32:17Z",
+  "changelog_entry": "**Switch to Where Items Arrive** - While Tsundoku is in the background, a new download, link or torrent opens its tab, and a Feeds check that finds something opens Feeds. Both can be turned off in Settings → Interface & Behavior.",
+  "created_at": "2026-12-24T01:49:41Z",
+  "updated_at": "2026-12-24T06:00:36Z",
+  "closed_at": "2026-12-24T06:00:36Z"
+}

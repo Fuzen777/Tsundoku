@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-a-folder-for-one-download",
+  "title": "Pending and the Queue: A Folder for One Download",
+  "steps": "Was TESTING.md item 49 · 0.1.71.\n\n1. Preview card: the folder icon after the destination line → pick a folder → the line shows it \"· Picked for This One\"; Download → it's saved there, whatever the rules say. The arrow icon goes back to the usual folder. Same for a post and a shared folder.\n2. Pending: Change Folder… on a read link, restart, the folder is still there; Start → it downloads there. Grouped by Folder or Rule, it sits under its folder or \"Picked Folder · …\".\n3. Queue: ⋯ → Change Folder… on a waiting or failed download → it downloads there (a failed one after Retry). On a stopped one it asks first, then starts over in the new folder, leaving no `.tsundoku-<n>` folder behind in the old one. Use the Usual Folder puts it back.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:43Z",
+  "updated_at": "2026-12-10T04:56:43Z"
+}

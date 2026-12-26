@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-133",
+  "aliases": [],
+  "title": "Browser Extension: Floating Video Download Button With Passive Stream Attribution",
+  "description": "Add an opt-in draggable floating download button anchored to playing <video> elements on web pages (remembering corner placement per domain), backed by passive MSE/fetch/XHR media header attribution so users can send videos from arbitrary sites in one click. Inspired by Ghost Downloader 3's media-button and mse-probe.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 46000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "related": [
+    "TSUN-060"
+  ],
+  "comments": [
+    {
+      "id": "49cd0f7c-a09b-4b5a-8f31-1bcf004dd83a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19 — Partial)\n\n1. **Split & scope**: Separated from `@TSUN-098` into its own `browser-extension` task building on `@TSUN-060` video stream detection.\n\n**Open questions (to grill before implementation)**:\n- How should it interact with existing `tsundoku-send-buttons.user.js` and already-supported sites (YouTube, X, Instagram) — replace the userscript, hide on suppressed hosts by default, or offer a per-site toggle?\n- Should clicking the floating button send the best resolved stream directly to Pending, or show a compact quality/stream picker popover?\n- Default on/off state and per-domain dismissal UX.\n\n**Effort (`m`)**: Shadow DOM draggable overlay + passive MSE/fetch/XHR attribution bridge + per-domain placement storage.\n\n*`agent-ready` intentionally withheld until extension UX forks above are grilled.*",
+      "created_at": "2026-12-19T17:10:56Z",
+      "updated_at": "2026-12-19T17:10:56Z"
+    },
+    {
+      "id": "91681e84-e7d6-486f-a948-f12e261b9de9",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Site coverage & toggles**: Run on **all sites**, **enabled by default**, with a global **Show Floating Video Button** toggle under `This Browser` in the popup (`Overview` tab) plus a hover `×` dismiss / **Hide on This Site** action persisted per domain in `browser.storage.local` (manageable in `options.html` alongside Restyle paused sites). Leave `tsundoku-send-buttons.user.js` untouched as an optional companion for static thumbnails/post cards.\n2. **Site-aware resolution**:\n   - On natively supported hosts (`SUPPRESSED_STREAM_HOSTS` in `streams.js` such as YouTube, X, Instagram, TikTok, Vimeo, Bilibili), resolve and send the canonical video/post page URL (`sendPage`/`sendLink`) so `yt-dlp`/`gallery-dl` handles metadata, presets, and Rules cleanly.\n   - On arbitrary sites, attribute network media requests to the active `<video>` element via a passive `MAIN`-world MSE/fetch/XHR probe (zero extra network requests while browsing) combined with `handover.js`'s `tabStreams`, selecting the highest-res non-DRM stream (`pickBestStreamForContext`).\n3. **Click UX**: One click sends straight to Tsundoku Pending with inline state feedback on the button itself (idle → spinner → Sent checkmark / error), without opening an extra stream picker popover (raw alternates remain accessible in the popup's Streams tab).\n4. **Overlay mechanics**: Render inside an isolated Shadow DOM host (`<tsundoku-video-btn>`) built strictly via `createElement`/`createElementNS` (no `innerHTML`, safe under YouTube's Trusted Types), themed with synced `ExtensionAppearance` tokens. Show on hover over visible `<video>` elements (`>= 120×80 px`), fade after ~3 s idle, support dragging with per-domain remembered corner anchor (`anchorX`/`anchorY` + offset), and stay disabled in private/incognito windows (`inIncognitoContext`).\n\n**Current state**: `tsundoku/browser-extension/manifest.json` (`0.5.8`) already injects `restyleOverlay.js` and `page.js` at `document_start` across `<all_urls>`; `streams.js` holds `SUPPRESSED_STREAM_HOSTS` and `pickBestStreamForContext`; `tokens.css` and `theme.js` sync `ExtensionAppearance`.\n\n**Assumed, not discussed**: Bump extension version and add Vitest unit tests covering placement math, site-aware resolution, and per-domain hide list.\n\n**Effort (`m`)**: Shadow DOM draggable overlay + passive MSE/fetch/XHR probe + site-aware strategy + popup/options toggles and tests.",
+      "created_at": "2026-12-19T17:34:56Z",
+      "updated_at": "2026-12-19T17:34:56Z"
+    },
+    {
+      "id": "4f183289-4531-4932-88a1-90a0753d936c",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented v0.2.220 (browser extension 0.5.10): floating draggable Shadow DOM video download button (videoOverlay.js + videoButton.js), passive MAIN-world MediaSource/fetch/XHR attribution probe (mediaProbe.js), handover message handlers with incognito guards and top-level tab host keying, popup/options toggles & Hidden Video Button Sites chips & Reset Button Positions, manifest & Rust packaging updates (19 files), 12 unit tests in extensionVideoButton.test.ts, CHANGELOG & FEATURES updates. Verified Rust/frontend checks and live Chromium preview of popup.html and options.html; created & linked check adding-links-extension-floating-video-download-button (partial agent run).",
+      "created_at": "2026-12-19T20:14:23Z",
+      "updated_at": "2026-12-19T20:14:23Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "subproject": "browser-extension",
+  "review_since": "2026-12-19T20:14:23Z",
+  "created_at": "2026-12-19T17:10:42Z",
+  "updated_at": "2026-12-19T20:14:23Z",
+  "closed_at": null
+}

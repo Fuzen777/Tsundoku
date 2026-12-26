@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-085",
+  "aliases": [],
+  "title": "Torrents: Archive-Only Torrents Unpacking at Once Mix Their Contents",
+  "description": "## Problem\n\nFound while testing @TSUN-083 (0.2.169, debug test copy, `D:\\Dev\\tsundoku\\root-test`). Two archive-only torrents (Pack A, Pack B: one zip each, one text file inside each) finished together and unpacked into the same destination (a rule's `downloads\\Extracted`). Both texts landed in `Extracted\\Pack A\\` (`Pack A inside.txt` and `Pack B inside.txt`), instead of each archive's Smart placement.\n\n## Likely Cause\n\n`finishing.rs` unpacks every split-archive torrent through `target.join(WORK_FOLDER)`, one work folder per destination. Two torrents unpacking at once into the same destination share it, so one run picks up the other's files (Smart then sees two entries and makes a folder named after its own archive). This predates TSUN-083: it depends only on two torrents sharing an extraction folder.\n\n## Fix Idea\n\nA work folder per torrent (e.g. `WORK_FOLDER` plus the torrent's ID), or serialize unpacking per destination. Add a core test with two pure-archive torrents finishing together into one folder.",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 15000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-044",
+    "TSUN-083"
+  ],
+  "comments": [
+    {
+      "id": "5ef73871-cf3e-413e-b1ef-81adf62d28d2",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n**Current state**: `tsundoku/core/src/torrents/finishing.rs` (lines 29, 118, 196) unpacks every split pure-archive torrent into the shared `target.join(\".tsundoku-unpacking\")` work folder per destination, so two archive-only torrents finishing concurrently into the same folder mix their unpacked entries before Smart placement runs.\n\n**Assumed, not discussed**: Isolate the unpack work directory per torrent (e.g. `.tsundoku-unpacking-<torrent_id>`) and clean up the per-torrent directory on completion/error (plus any orphaned `.tsundoku-unpacking-*` work folders as needed). Add a core concurrency regression test with two pure-archive torrents finishing simultaneously into the same destination folder.\n\n**Effort (`s`)**: Focused fix in `finishing.rs` plus a core concurrency test.",
+      "created_at": "2026-12-16T01:40:49Z",
+      "updated_at": "2026-12-16T01:40:49Z"
+    },
+    {
+      "id": "211ffdac-d2e3-4633-b90d-1ecaf3480eb1",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Fixed TSUN-085 in v0.2.177:\n\n- `tsundoku/core/src/torrents/finishing.rs`: isolated unpacking temp directories per torrent (`work_folder(base, id)` using `.tsundoku-unpacking-<id>`) for both split pure-archive extraction and standard archive unpacking.\n- `tsundoku/core/src/unpack/files.rs`: serialized final placement (`put_beside` + `free_name`/`free_folder_name` + rename) per destination folder while keeping decompression concurrent across torrents.\n- `tsundoku/core/src/torrents/tests.rs`: updated existing test assertion for `.tsundoku-unpacking-<id>` cleanup and added `concurrent_pure_archive_torrents_unpacking_into_same_folder_do_not_mix_contents` covering concurrent multi-file archives and colliding filenames into a shared destination folder.\n- Verified with `Scripts\\\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, `tsundoku_core` all passing, 20 + 8 `libtorrent`, `tsc -b`, `eslint --max-warnings 0`, and 61 Vitest files / 609 tests passing).",
+      "created_at": "2026-12-18T17:48:45Z",
+      "updated_at": "2026-12-18T17:48:45Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-18T17:48:45Z",
+  "changelog_entry": "Isolated per-torrent unpacking work folders and serialized final placement per destination so archive torrents finishing together never mix their contents (v0.2.177).",
+  "created_at": "2026-12-15T00:24:19Z",
+  "updated_at": "2026-12-18T17:48:45Z",
+  "closed_at": null
+}

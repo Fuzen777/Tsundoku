@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-078",
+  "aliases": [],
+  "title": "Watched: Don't Auto-Switch to Requires Subscription in All New Items",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 9000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "f1e3b399-4b39-448d-bb1a-584e45111e7f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14)\n\n1. **Never Auto-Select `Requires Subscription`**: Remove the automatic fallback to `\"locked\"` when `newItems` is empty and `lockedItems` is non-empty. Both right after finishing/skipping the last batch of All New Items (`runNew` clearing `chosenTab`) and when opening All New Items fresh with 0 new items and locked items waiting, default to **`Selected`** instead of jumping to **`Requires Subscription`**. Users can still manually click the **`Requires Subscription (N)`** tab whenever they want (and staying on `\"locked\"` when explicitly chosen remains unchanged as long as locked items exist).\n2. **Empty-New State Layout**: Keep the full `PickerToolbar` and tab bar (`Selected (0)` / `Discarded (0)` / `Requires Subscription (N)`) visible above `\"Nothing new on any source. Check All looks for more.\"` (`strings.watched.allNewNone`) so there is zero layout jump and `Requires Subscription (N)` stays immediately reachable.\n\n**Current state**: `tsundoku/src/pickerTabs.ts` (`resolveActiveTab`, line 128) forces `if (!state.hasNew && state.hasLocked) return \"locked\"`. `tsundoku/src/views/WatchedView.tsx` (`TabbedWatchedPicker`, line 1276) resets `chooseTab(null)` after `runNew` (`Download Selected` / `Skip All`), triggering that fallback; lines 1416–1417 already render `text.allNewNone` inside the toolbar layout when `items.length === 0`. `tsundoku/src/pickerTabs.test.ts` (line 221) currently asserts `\"locked\"` for this case and should be updated to assert `\"selected\"` (plus check whether `hasNew` in `resolveActiveTab` is still needed).\n\n**Assumed, not discussed**: If the user manually selects `Requires Subscription` and clears the last locked item so `hasLocked` becomes `false`, falling back to `\"selected\"` stays unchanged.\n\n**Effort (`xs`)**: Single-line fallback removal in `pickerTabs.ts` plus unit test updates; no backend or string changes.",
+      "created_at": "2026-12-14T18:08:57Z",
+      "updated_at": "2026-12-14T18:08:57Z"
+    },
+    {
+      "id": "05d0eeda-9710-4b50-b492-22394e6234b1",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Completed TSUN-078 (`v0.2.165`):\n- Removed `hasNew` and the automatic fallback to `\"locked\"` in `resolveActiveTab` (`tsundoku/src/pickerTabs.ts`), updated its call site in `tsundoku/src/views/WatchedView.tsx`, and updated `tsundoku/src/pickerTabs.test.ts` to assert `\"selected\"` stays default when no new items exist while locked items remain reachable via manual click.\n- Updated `FEATURES.md` and `CHANGELOG.md` (`0.2.165`).\n- Verified with full `Scripts\\Check.cmd` pass (`cargo fmt --check`, Clippy, 18 lib + 1476 core + 28 libtorrent tests, `tsc -b`, `eslint --max-warnings 0`, 59 Vitest files / 599 tests) and live Vite UI inspection of **Feeds → All New Items** & **Requires Subscription (2)** (0 console errors; note `Skip All` requires the Tauri desktop app rather than browser stand-in mode).",
+      "created_at": "2026-12-14T19:53:26Z",
+      "updated_at": "2026-12-14T19:53:26Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "review_since": "2026-12-14T19:53:26Z",
+  "changelog_entry": "Feeds → All New Items now stays on Selected instead of automatically switching to Requires Subscription when no new items remain.",
+  "created_at": "2026-12-14T14:35:50Z",
+  "updated_at": "2026-12-14T19:53:26Z",
+  "closed_at": null
+}

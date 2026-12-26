@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-015",
+  "aliases": [],
+  "title": "Add \"Site\" to hover details.",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 11000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "d5c15ace-c185-46cd-9fa1-75eee1150159",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Missing hover tooltips to update**:\n   - **Downloads (`QueueTile`, `components/QueueTiles.tsx:147`)**: Add `uploader · siteName` (via `joinDetails([video.uploader, video.siteName])`, matching Pending and History tiles).\n   - **`ListingPicker` & `WatchedView` `All New Items` (`components/ListingPicker.tsx:929-940, 1039`)**: Include `video.siteName` in `listedDetails` / tile hover tooltip (especially helpful in `All New Items` where multiple sites mix).\n   - **Unread / failed / unfetched `PendingTile` (`views/PendingView.tsx:889-901`)**: Show the host domain (`hostOf(link.link)`) in the details line when `video` isn't read yet.\n\n**Current state**: Read `PendingTile` and `HistoryTile` already include `video.siteName` in their multi-line `data-tooltip` hover details. `item.video.siteName` and `hostOf(link.link)` are already available on all target models.\n\n**Effort (`xs`)**: Small tooltip-string updates in `QueueTiles.tsx`, `ListingPicker.tsx`, and `PendingView.tsx` + Vitest assertions.",
+      "created_at": "2026-12-11T14:19:43Z",
+      "updated_at": "2026-12-11T14:19:43Z"
+    },
+    {
+      "id": "1c2fb252-0773-48d5-b858-be3e0235ef07",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Shipped in 0.2.104: added `joinDetails([video.uploader, video.siteName])` in `QueueTile`, extracted `listedDetails` to `listingPicker.ts` to append `siteName` when not already named in `source` (covering pickers and Watched's `NewItems`/`AllNewItems`/`SkippedItems`), and updated unread/unfetched `PendingTile` details to `joinDetails([link.creator?.name, hostOf(link.link)])`. Added unit tests in `listingPicker.test.ts`; verified cleanly with `Scripts\\Check.cmd`.",
+      "created_at": "2026-12-11T19:01:58Z",
+      "updated_at": "2026-12-11T19:01:58Z"
+    }
+  ],
+  "effort": "xs",
+  "review_since": "2026-12-11T19:01:58Z",
+  "changelog_entry": "Added the site (and uploader in Downloads) to picture hover details in Downloads, pickers, Watched and unread Pending links.",
+  "created_at": "2026-12-05T15:04:00Z",
+  "updated_at": "2026-12-11T19:01:58Z",
+  "closed_at": null
+}

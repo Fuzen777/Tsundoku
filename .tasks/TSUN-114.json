@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-114",
+  "aliases": [],
+  "title": "Pending: Remember Removed Links Under a 'Removed Before' Status Category",
+  "description": "## Goal\n\nSo a link that ended up in Tsundoku in pending (e.g. from the clipboard monitor) but was removed by the user doesn’t crowd the new section anymore if the user copies it again.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 41000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "570575ee-808c-49c4-a9e3-3f580a43c16d",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n1. **Dedicated `Removed Before` Group (No Auto-Drop)**: Re-adding a previously removed link places it in Pending under a dedicated **`Removed Before`** status category (matching how other non-ready links appear) rather than dropping it silently or auto-blocking. It stays collapsed across launches (`foldedGroups`), is excluded from **`Start All`**, and is excluded from the top-bar Pending badge (@TSUN-100) so ignored re-scraped links stay quiet. Manually submitting a single link through the Add bar promotes it back to `Ready` cleanly; batch/Feed/picker re-additions land in `Removed Before` until explicitly started.\n2. **Matching & Retention**: Store removed links indefinitely in SQLite (`removed_links` table, no expiry) matching both normalized URL and `(site, video_id)` (like History duplicate detection).\n3. **Clearing / Reversing**:\n   - Clicking **Undo** on the remove toast deletes the `removed_links` record (an accidental remove won't mark future re-adds as `Removed Before`).\n   - Explicitly starting a `Removed Before` link moves it to Downloads and clears its `removed_links` marker.\n   - Add a **`Clear Removed Links`** maintenance action in **Settings → Advanced → Data & Maintenance** to wipe the table if desired.\n\n**Current state**: Removing links from Pending (`tsundoku/core/src/pending/mod.rs` + `PendingView.tsx`) removes the pending row without leaving any durable memory, so later Feed checks or channel listings re-add the same skipped links as brand-new `Ready` items.\n\n**Assumed, not discussed**: Re-using Pending's status-group machinery keeps List/Masonry/Gallery views, batch Remove, and `Start` actions uniform without inventing a separate modal or dialog. Add Rust unit tests (`removed_links` migration, normalized URL & `(site, video_id)` matching, Undo/Start/Clear cleanup) and Vitest tests for `Removed Before` rendering and `Start All` exclusion.\n\n**Effort (`m`)**: SQLite schema migration + core matching/undo/clear API + Pending `Removed Before` status bucket + Settings cleanup button + Rust/Vitest tests.",
+      "created_at": "2026-12-18T17:33:44Z",
+      "updated_at": "2026-12-18T17:33:44Z"
+    },
+    {
+      "id": "5fed487e-9bcb-4a26-861b-1080b8840e80",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-114 (v0.2.196): added SQLite migration 52 `removed_links` (url + partial site/video_id index), Pending `Removed Before` status group (default folded via `foldedHeaders.pending`, excluded from Pending badge, `Start All`, `Download Right Away`, and group `Start`), silent filtering for `Watch Clipboard` / link files, single-link manual promotion + Undo / explicit Start cleanup, and `Settings -> Advanced -> Data & Maintenance -> Removed Links` (`Clear Removed Links`). Verified via `Scripts\\Check.cmd` (1563 core + 19 lib + 20+8 libtorrent + tsc/eslint + 638 Vitest) and live Vite browser preview check.",
+      "created_at": "2026-12-18T23:59:24Z",
+      "updated_at": "2026-12-18T23:59:24Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-18T23:59:24Z",
+  "created_at": "2026-12-18T10:39:14Z",
+  "updated_at": "2026-12-18T23:59:24Z",
+  "closed_at": null
+}

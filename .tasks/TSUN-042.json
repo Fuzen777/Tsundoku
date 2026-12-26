@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-042",
+  "aliases": [],
+  "title": "Torrents: Search Bar, Multi-Select, Marquee, and Bulk Actions",
+  "description": "## Goal\n\n- Search Bar to filter\n- Marquee selection\n- Quick access to torrent rules ? Either have a torrent-specific section in Rules and filter for that, or search for any rules that is about torrents. Unsure.\n- The idea is that if I have 30 torrents with a given keyword, I can search for them and assign them in bulk a rule or folder.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 29000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-024",
+    "TSUN-005",
+    "TSUN-023",
+    "TSUN-049"
+  ],
+  "comments": [
+    {
+      "id": "06487db6-0ee5-4ec7-b4f6-3a8cc97f9779",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Split scope**: Kept `TSUN-042` focused on the Torrents view (Search + Multi-select / Marquee + Bulk Rule/Folder & Actions + torrent-first rule ordering in `Apply a Rule…`). Split `RulesView` search, source filter chips, and the `Torrent Rules` jump button into `@TSUN-049`.\n2. **Search bar**: Add a debounced live search bar to `TorrentsView.tsx` that combines with the sidebar status filter and matches against **torrent name, tracker names, destination folder (`moveTo ?? downloadFolder`), and file names inside the torrent (`video?.sharedFiles`)**.\n3. **Multi-select & Marquee**:\n   - Add per-row selection checkboxes (across `Slots`, `Rings`, and `Compact` layouts), a toolbar `Select All` checkbox for the currently visible filtered/searched torrents, group header checkboxes when grouped, plus **Shift-click range selection and Marquee drag selection** sharing the reusable hook/overlay designed in `@TSUN-024`.\n   - Changing or clearing the search query or sidebar status filter drops hidden items from the active selection so off-screen torrents are never edited by mistake.\n4. **Full bulk controls (parity with Pending `@TSUN-005` / `@TSUN-023`)**:\n   - **Batch `DetailsDock` panel** when **2+ torrents are selected** and no single torrent's details are open (`!detailed && selected.length >= 2`), plus **multi-select RMB menu** (right-clicking a selected torrent acts on all selected) and **group-header RMB actions**.\n   - **Bulk actions**: `Apply a Rule…`, `Use the Matching Rules`, `Change Folder…`, `Use the Usual Folder`, plus applicable lifecycle actions (`Start`, `Pause`, `Resume`, `Stop Seeding`, `Remove` / `Remove & Delete Files`).\n   - Add atomic core/Tauri commands (`set_torrent_rules`, `set_torrent_folders` — plus bulk start/pause/resume/stop-seeding if needed) that apply to both unstarted and started movable torrents (`canMoveFiles`), skipping `moving` / `unpacking` / `filesMissing` / `moveFailed` entries and showing an `\"Applies to X of Y selected\"` note when mixed.\n5. **Torrent-relevant ordering in `Apply a Rule…`**: In Torrents' `Apply a Rule…` menus (single-row, details panel, and batch), prioritize **Manual rules** and **torrent-applicable rules** (rules with `Source = Torrent`, a `Tracker` condition, or a `seed` action) ahead of unrelated site-specific automatic rules (still keeping remaining rules accessible below so any rule can still be chosen).\n\n**Current state**: `TorrentsView.tsx` has zero search or selection state today (`removeTorrents(ids)` already accepts an array; `setTorrentRule`/`setTorrentFolder` are single-ID only, backed by `relocating`). `useTorrentMoves` (`tsundoku/src/torrentMoves.ts`) builds `Apply a Rule…` via `ruleChoices()`.\n\n**Assumed, not discussed**: Clicking a torrent row still opens its single-item `TorrentDetailsPanel` (unclicking returns to the batch panel when 2+ remain selected, matching `@TSUN-005`); `Delete` key outside text fields triggers bulk `Remove (Keeping Files)` with Undo toast when torrents are selected (matching `PendingView`).\n\n**Effort (`l`)**: Search filter, selection + marquee/Shift-click integration across 3 torrent layouts, batch `DetailsDock` panel + multi-select/group-header RMB menus, torrent-prioritized rule choices, bulk Rust/Tauri commands, and Rust + Vitest tests.",
+      "created_at": "2026-12-13T02:38:18Z",
+      "updated_at": "2026-12-13T02:38:18Z"
+    },
+    {
+      "id": "f173d515-58ab-439a-b1e0-880183adb9b6",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented Torrents search, multi-select, marquee/Shift-click selection, bulk actions, and torrent-prioritized rule choices in v0.2.132 (`b1e4e26`, tag `v0.2.132`).\\n\\n- **Core & Tauri**: added `set_rules`, `set_folders`, `start_many`, `stop_many`, `resume_many`, `stop_seeding_many`, `resume_seeding_many`, and `try_again_many` in `tsundoku-core` (with shared eligibility/relocation guards skipping `NotATorrentFile`/`FilesMissing`/`Moving`/`Unpacking` entries and two new Rust unit tests) + 8 Tauri commands in `src-tauri` and typed `api.ts` wrappers.\\n- **UI & Rules**: added debounced `Search Torrents` bar (`matchesTorrentSearch` matching name, trackers, destination/download folder, and inner `sharedFiles`), per-row checkboxes across `Slots`/`Rings`/`Compact`, toolbar `Select All` with auto-pruning when search/filter hides items, `useMarqueeSelection` + `Shift+click` range + group checkboxes/actions, `TorrentBatchPanel` inside `DetailsDock` (including `\"Applies to X of Y selected\"` mixed eligibility), multi-select row RMB menus, `Delete` shortcut for `Remove Selected`, and `prioritizeTorrents` ordering (`Manual Rules` → `Torrent Rules` → `Other Rules`) in Torrents `Apply a Rule…` menus.\\n\\nVerified with `Scripts\\\\Check.cmd` (12 lib, 1,344 passed + 12 ignored core, 19+8 libtorrent, `tsc -b`, `eslint --max-warnings 0`, 47 Vitest suites / 511 tests including `torrentBatch.test.ts` and `ruleChoices.test.ts`) and Playwright E2E (`PLAYWRIGHT_TSUN042_OK`).",
+      "created_at": "2026-12-13T07:55:06Z",
+      "updated_at": "2026-12-13T07:55:06Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-13T07:55:06Z",
+  "changelog_entry": "Search bar, multi-select, marquee selection, bulk actions, and torrent-prioritized Apply a Rule menus in Torrents.",
+  "created_at": "2026-12-13T02:00:16Z",
+  "updated_at": "2026-12-13T07:55:06Z",
+  "closed_at": null
+}

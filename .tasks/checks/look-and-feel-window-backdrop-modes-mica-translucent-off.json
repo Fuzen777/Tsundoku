@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-window-backdrop-modes-mica-translucent-off",
+  "title": "Look and Feel: Window Backdrop Modes (Mica, Translucent, Off)",
+  "sections": {
+    "main": [
+      {
+        "header": "Default & Control",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Open Tsundoku (0.2.125 or newer) with default appearance settings or after upgrading from an earlier version.",
+            "expected": "The window opens cleanly with Off (solid opaque background matching the active Light or Dark theme) and no Mica flash during startup."
+          },
+          {
+            "id": "m-2",
+            "text": "Open Settings > Appearance > Window Backdrop.",
+            "expected": "Mica, Translucent, and Off sit in a segmented control directly below Theme, with Off selected."
+          }
+        ]
+      },
+      {
+        "header": "Backdrop Modes",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Click Mica in both Light and Dark themes on Windows 11.",
+            "expected": "The wallpaper-tinted Mica backdrop applies live behind the window without restarting or flickering, and text and title bar controls stay sharp."
+          },
+          {
+            "id": "m-4",
+            "text": "Click Translucent in both Light and Dark themes with a bright or busy window placed behind Tsundoku.",
+            "expected": "Frosted Acrylic translucency shows the window behind through the title bar and sidebar, while the content layer and cards stay legible and text remains crisp."
+          },
+          {
+            "id": "m-5",
+            "text": "Click Off to confirm solid mode returns cleanly.",
+            "expected": "The solid opaque background matching the active theme is restored live."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Restart Persistence",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Select Translucent (or Mica), quit Tsundoku completely, and relaunch it.",
+            "expected": "The chosen backdrop persists from the first frame on relaunch with no flash."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-053"
+  ],
+  "runs": [
+    {
+      "id": "fdd8585e-2221-4ecd-832d-b46544b0ba08",
+      "result": "partial",
+      "evidence": "Verified automated suite via Scripts\\Check.cmd (cargo fmt, clippy, 1312 core tests + 12 lib tests + 19+8 libtorrent tests, tsc, eslint --max-warnings 0, 473 Vitest tests) and Playwright DOM/computed-style checks in mocked Tauri mode across Windows 11 (Off -> Mica -> Translucent -> Light/Dark surface color shifts -> Off) and Windows 10 (Mica disabled, Translucent enabled). Live Windows 11 DWM visual inspection across Mica/Acrylic over busy windows remains for user review.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T05:32:33Z"
+    }
+  ],
+  "created_at": "2026-12-13T05:32:17Z",
+  "updated_at": "2026-12-26T01:12:04Z"
+}

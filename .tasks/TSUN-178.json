@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-178",
+  "aliases": [],
+  "title": "Lists: Show Size Totals in View, Group, and Bundle Headers",
+  "description": "## Goal\n\nDownloads, Pending, Torrent, Feeds (All Items) ; defaults on, toggleable.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 48000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-179"
+  ],
+  "comments": [
+    {
+      "id": "7a4259e9-82f7-493d-b300-145314fc56b7",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Header coverage**: Show size totals in all three header levels across **Downloads**, **Pending**, **Torrents**, and **Feeds (All New Items)**:\n   - Top view toolbar summary\n   - Group / nested subgroup headings (`GroupHeading` in `GroupedList` and `VirtualGroupedListBody`)\n   - Package / source bundle headers (`QueuePackageHeader`, `PendingPackageHeader`, `QueueSourceHeader`)\n2. **Partial and unknown sizes**:\n   - When every item in a header has a known size, show plain `formatBytes` (`tabular-nums`).\n   - When some items are known and some are unknown, show the known total with a trailing `+` (e.g. `1.4 GB+`) plus a hover tooltip breakdown (e.g. `1.4 GB across 3 of 5 items · 2 unknown`).\n   - When 0 items have a known size, omit the total completely.\n3. **Setting**: One global toggle (`show_header_size_totals: bool`, default `true` via serde default) in `tsundoku-core` (`settings.rs` + regenerated `ts_rs` bindings), placed under **Settings → General → Interface & Behavior** (`InterfaceSection.tsx`) and indexed in `settingsCatalog.ts` (and exposed in `TSUN-179` quick-settings popovers).\n4. **Shared pure size resolution**: Add `tsundoku/src/sizeTotals.ts` returning `{ bytes, known, total }`:\n   - **Downloads (`QueueItem`)**: `result.fileSize` → live/saved `progress.totalBytes` → `video.direct.archiveSize` or picked `sharedFiles[].size` / `postFiles[].size` / `video.files.bytes` (skipping `direct.sizeUnknown`); count full expected/wanted size.\n   - **Pending (`PendingLink`)**: picked `preview.video.sharedFiles[].size` (or `direct.archiveSize`) → picked `postFiles[].size` → `video.files.bytes` (skipping `direct.sizeUnknown` and unread/failed links).\n   - **Torrents (`Torrent`)**: `progress.wanted` once started → picked `video.sharedFiles[].size` (or `video.files.bytes`) once read → unknown while reading metadata or needing attention without metadata.\n   - **Feeds (All New Items)**: sum of known `video.files.bytes` / picked `sharedFiles` / `postFiles` across shown items in the active tab.\n\n**Current state**: Views and headers live in `ArrangedList.tsx`, `QueueView.tsx`, `PendingView.tsx`, `TorrentsView.tsx`, `WatchedView.tsx`, `InterfaceSection.tsx`, `settingsCatalog.ts`, and `settings.rs` (with `ts_rs` bindings including `QueueItem.ts`, `PendingLink.ts`, `Torrent.ts`, `WatchedItem.ts`, `VideoInfo.ts`, `DirectDetails.ts`, `FileContents.ts`, `PostFile.ts`).\n\n**Assumed, not discussed**: All new UI labels/tooltips live in `tsundoku/src/strings.ts` in Title Case where appropriate; reuse `formatBytes` and `tabular-nums`; update `FEATURES.md`.\n\n**Effort (`m`)**: Adds one core setting + regenerated binding, a shared pure `sizeTotals.ts` helper, and consistent total rendering/tooltips across four views and three header levels.",
+      "created_at": "2026-12-24T04:17:58Z",
+      "updated_at": "2026-12-24T04:17:58Z"
+    },
+    {
+      "id": "dc47741b-a6d4-479e-9780-e98b243a1fa7",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.12. `sizeTotals.ts` (`sumSizes`, `formatSizeTotal`, `sizeTotalTooltip`, `videoBytes`, `queueItemBytes`, `pendingLinkBytes`, `torrentBytes`; Vitest) + `SizeOfContext` provided by Queue/Pending/Torrents views; `SizeTotalLabel` after `GroupHeading`'s count (GroupedList and VirtualGroupedListBody pass the group's items), in QueuePackageHeader, QueueSourceHeader, PendingPackageHeader and each view's count line. Setting: `AppearanceSettings.showSizeTotals` (design said its own setting in settings.rs; it sits with the other display settings) under Interface & Behavior + catalog. **Deviation**: All New Items shows one \"Total Size: …\" line for all its new items rather than the active tab's (the tab state lives inside TabbedWatchedPicker). Verified in the browser UI with stand-ins (\"24 downloads · 3.5 GB+\", bundle \"… · 122.1 MB+\", group \"Other Links 18 · 440.1 MB+\"). Check.cmd passed.",
+      "created_at": "2026-12-24T05:50:52Z",
+      "updated_at": "2026-12-24T05:50:52Z"
+    },
+    {
+      "id": "5671aa1e-4698-4368-88eb-837a6213fb2a",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Verified in the browser UI with stand-ins (view counts, group headings, source bundles) and the real app's views rendered without errors in the 0.3.12 test copy.",
+      "created_at": "2026-12-24T06:00:37Z",
+      "updated_at": "2026-12-24T06:00:37Z"
+    },
+    {
+      "id": "006bcabf-5b69-42c2-a93e-ca16146a418e",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Follow-up in 0.3.14 (8c1b84d), Fuzen's ask: All New Items' Total Size now counts the open tab's shown items (Selected, Unreviewed, Discarded, Requires Subscription), as designed. `TabSizeTotal` inside `TabbedWatchedPicker`, on through `showTabSize`. Checked per tab in the browser UI with made-up sizes.",
+      "created_at": "2026-12-24T09:27:00Z",
+      "updated_at": "2026-12-24T09:27:00Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "created_version": "0.3.5",
+  "done_version": "0.3.12",
+  "review_since": "2026-12-24T05:50:52Z",
+  "changelog_entry": "**Size Totals** - Downloads, Pending, Torrents and All New Items show how much their items weigh together, after the counts of the view, its groups and its bundles. A + means some sizes aren't known yet; Settings → Interface & Behavior can hide them.",
+  "created_at": "2026-12-24T03:20:13Z",
+  "updated_at": "2026-12-24T09:27:00Z",
+  "closed_at": "2026-12-24T06:00:37Z"
+}

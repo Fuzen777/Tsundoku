@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-038",
+  "aliases": [],
+  "title": "Notifications from Tsundoku show a broken image placeholder",
+  "description": "",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 26000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-040"
+  ],
+  "comments": [
+    {
+      "id": "7e5d1868-dd10-4a0d-a132-d3fee9d0baa5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n**Current state**: `background::tell()` (`tsundoku/src-tauri/src/background.rs:897`) fires Windows toasts via `tauri-plugin-notification` 2.8.0 (`app.notification().builder().title(title).body(body).show()`) with no icon path and no `HKCU\\Software\\Classes\\AppUserModelId\\<identifier>` registration. On Windows (especially in a portable copy without an NSIS Start Menu shortcut registering the AUMID), this causes Windows to render a broken image placeholder in the notification header/logo slot.\n\n**Assumed, not discussed**: Inspect the toast XML / AUMID behavior of `tauri-plugin-notification` 2.8.0 on Windows; register `HKCU\\Software\\Classes\\AppUserModelId\\<app-identifier>` (`DisplayName = \"Tsundoku\"`, `IconUri` pointing to a bundled PNG extracted into the data folder) at startup (scoped by app identifier so test copies never clobber the real copy, matching browser-helper/handler registration) and clean up on NSIS uninstall, and/or pass a valid icon path to the builder so both installed and portable copies display Tsundoku's real icon.\n\n**Effort (`s`)**: Small Windows AUMID/icon registration + extracted icon asset + uninstall cleanup in `src-tauri` with a Koma manual check for the live Windows toast.",
+      "created_at": "2026-12-13T02:22:10Z",
+      "updated_at": "2026-12-13T02:22:10Z"
+    },
+    {
+      "id": "355394b4-5e64-44e3-9b9d-1c8f7f26f594",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented TSUN-038 in v0.2.120 (commit 653316b, tag v0.2.120):\n\n- Added `tsundoku_core::notifications` and `DataPaths::notification_icon_file` (`notification-icon.png`), skipping Cargo `target\\debug` and `target\\release` builds (`should_register_aumid`) so dev runs never overwrite the real copy's AUMID.\n- Extracted bundled `128x128.png` atomically to `notification-icon.png` and registered `HKCU\\Software\\Classes\\AppUserModelId\\<identifier>` (`DisplayName`, `IconUri`, `IconBackgroundColor = \"0\"`).\n- Initialized process `AppUserModelId` (`SetCurrentProcessExplicitAppUserModelID`) in `src-tauri`, repaired stale Start Menu `Tsundoku.lnk` shortcuts sharing that AUMID when their target `.exe` is missing, cleaned up installed AUMID keys on `--remove-handlers` (NSIS uninstall), and cleaned up `.browsertest` AUMID keys in `Scripts/browser-test/run.mjs`.\n- Verified with `Scripts\\Check.cmd` (1,312 core tests + 12 `src-tauri` tests including 2 live COM `.lnk` repair tests + 19 & 8 libtorrent tests + 459 Vitest tests + Clippy `-D warnings`) and added Koma manual check `running-in-the-background-notification-icon-shows-tsundoku-l`.",
+      "created_at": "2026-12-13T04:28:21Z",
+      "updated_at": "2026-12-13T04:28:21Z"
+    }
+  ],
+  "effort": "s",
+  "template": "bug",
+  "review_since": "2026-12-13T04:28:21Z",
+  "changelog_entry": "v0.2.120 | Register Windows notification AUMID and icon (TSUN-038)",
+  "created_at": "2026-12-13T01:49:13Z",
+  "updated_at": "2026-12-13T04:28:21Z",
+  "closed_at": null
+}

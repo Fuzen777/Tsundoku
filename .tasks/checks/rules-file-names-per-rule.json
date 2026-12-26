@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "rules-file-names-per-rule",
+  "title": "Rules: File Names Per Rule",
+  "steps": "Was TESTING.md item 68 · 0.1.96, 0.1.97, 0.1.99.\n\n1. Rules → Edit a rule: File Name under Save In looks like Settings → Posts of Images' (the same buttons, {numberIfMany} included, and an example), shows \"Using Default\" while empty, and the example then shows Settings' name. With a Matches condition such as title matches `(RJ\\d+)`, a {1} button follows. A name with `:` or an unknown placeholder is refused on Save.\n2. A MEGA or MediaFire link to one file named like \"SomefileRJ123456.rar\", with that rule and the name `{1}` → it's saved as \"RJ123456.rar\". Not tried: the portable copy was running, so the app couldn't be started.\n3. A rule for Instagram named `{account} {1}` → a post's files get the post's ID and number added. Not tried: it needs a signed-in browser.\n4. Settings → Posts of Images with `{account} {post} {numberIfMany}`: a carousel's files are numbered, a single photo isn't. Not tried.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:51Z",
+  "updated_at": "2026-12-10T04:56:51Z"
+}

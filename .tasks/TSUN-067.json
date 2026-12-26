@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-067",
+  "aliases": [],
+  "title": "Rules: Add Adopt Mode to Take Browser Downloads (Small Browser Downloads Default)",
+  "description": "## Goal\n\nAdd an **Adopt** choice to Automatic rules' **Take Browser Downloads** action (`Leave as Is` | `Take` | `Adopt` | `Leave`) so downloads matching a rule — such as the starter **Small Browser Downloads** rule (`< 5 MB`) — download directly in the browser with zero probe latency or extra HTTP request, then get automatically adopted by Tsundoku (moved/renamed by Rules, unpacked, recorded in History) once finished.\n\n## Behavior\n\n- Matching downloads skip `look::probe`, download uninterrupted in the browser, and are adopted automatically on `browserFinished`.\n- Duplicates matching History are caught locally upfront (<1 ms, zero network probe) before the browser downloads (unless `Shift+Alt+click` is held) and routed to **Pending (`Downloaded Before`)**.\n- Once adopted, Tsundoku moves/renames the file by Rules, unpacks archives if configured, records History, erases the browser's download entry, updates Page Restyling status, and shows an `\"Adopted by Tsundoku\"` in-page toast.\n- The starter **Small Browser Downloads** rule (`browser-small-files`) defaults to **Adopt** for new installs and still-disabled untouched copies.\n\n## Out of Scope\n\n- Changing **Settings → Browser & Capture**'s global Take switch into a multi-mode selector.\n- Overriding manual `Save As…` picked folders, `Alt+click` bypasses, or `@TSUN-059`'s hard built-in `Leave to Browser` skip rule.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 46000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-059"
+  ],
+  "comments": [
+    {
+      "id": "0e57bd34-2435-4640-98cf-1c3bbe65bed6",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Rule editor & starter default**:\n   - Upgrade `FolderRule.take_browser` (`core/src/rules.rs:112`) from `Option<bool>` to `Option<TakeBrowserAction>` (`Take` | `Adopt` | `Leave`) with backward-compatible custom serde (`true` → `Take`, `false` → `Leave`, plus `\"take\"` / `\"adopt\"` / `\"leave\"`).\n   - Expose as a 4-way `SegmentedControl` (**`Leave as Is` | `Take` | `Adopt` | `Leave`**) on Automatic rules' **Advanced** tab (`RuleEditor.tsx:72, 373`).\n   - Switch `small_browser_downloads_rule()` (`id: \"browser-small-files\"`, `rules.rs:568`) to default to **`Adopt`** for new installs, and gently migrate existing untouched disabled copies (`id == \"browser-small-files\"`, `!enabled`, unchanged default conditions, `take_browser == Leave`) to `Adopt` on load/save. Keep **Settings → Browser & Capture**'s global Take switch unchanged.\n2. **Zero-probe Adopt flow & upfront local duplicate check**:\n   - In `core/src/browser/bridge.rs` (`offer` handler, lines 494–556), when an offer matches an `Adopt` rule (and `offer.size.is_some()` if any `take_browser` rule depends on `Size`):\n     - Unless `offer.skip_duplicate` (`Shift+Alt+click`) or `.torrent`, check `sink.find_browser_duplicate(&offer, offer.size)` locally upfront (<1 ms SQLite lookup, zero network probe).\n     - If duplicate: answer `take: true, match: true, duplicate: true` (creating the `PendingTake` entry without a probe body) so the extension cancels the browser download and routes it to **Pending (`Downloaded Before`)** just like `TSUN-056`.\n     - If not duplicate: skip `look::probe` entirely, synchronously call `remember_adoptable(&offer.id, ...)`, record the offer in `Seen in the Browser`, and reply `take: false` so the browser downloads uninterrupted.\n   - On `browserFinished`, update `maybe_adopt` (`bridge.rs:996–1120`) so both `Take` and `Adopt` rule decisions allow adoption (even if global `Take Browser Downloads` is off), running the existing post-finish duplicate check as a fallback when `offer.size` was unknown at offer time.\n   - When `depends_on_size` is true and `offer.size` is `None` (missing `Content-Length`), fall back cleanly to existing probe/post-finish size evaluation without breaking unknown-size downloads.\n3. **Browser feedback & download history cleanup**:\n   - Stay silent in-page while the browser downloads.\n   - Once `maybe_adopt` finishes adopting the file, erase the browser's download entry (`eraseDownload`, existing behavior), log `\"Adopted by Tsundoku\"` in **Seen in the Browser**, and send an `adopted` message over native messaging so `handover.js` shows an `\"Adopted by Tsundoku\"` in-page confirmation toast (`confirmations.js`, respecting `confirmInPage`) and updates Page Restyling URL statuses (`downloaded`). Bump the shipped extension version in `manifest.json`.\n\n**Current state**:\n- `rules.rs:568` ships a disabled starter rule `\"Small Browser Downloads\"` (`id: \"browser-small-files\"`, `Source is Browser AND Size under 5 MB`) with `take_browser: Some(false)` (`Leave to the Browser`).\n- `bridge.rs:499–528` returns early without calling `remember_adoptable` when `!rule.take_browser`, and `maybe_adopt` (`bridge.rs:1025–1038`) only adopts when `should_take` is true.\n- `handover.js:1103–1116` already sends `browserFinished` (`offerId`, `downloadId`, `path`, `bytes`) for all offered downloads.\n\n**Assumed, not discussed**:\n- Manual `Save As…` picked folders remain untouched (`picked_check` in `bridge.rs:1009`).\n- `Alt+click` bypasses Tsundoku completely (neither takes nor adopts).\n- `@TSUN-059`'s hard built-in `Leave to Browser` skip rule takes precedence over `Adopt` (leaves matching downloads completely untouched).\n- Update `RuleRow` sentence descriptions (`ruleLabels.ts`), `RuleTester`, `strings.ts`, `DESIGN.md`, and `FEATURES.md`.\n\n**Effort (`m`)**: Serde-compatible `TakeBrowserAction` enum + starter rule upgrade in `rules.rs`, `bridge.rs` upfront duplicate check + zero-probe Adopt path + `adopted` native message, extension toast + restyle update (`handover.js`/`confirmations.js`), regenerated TS bindings, `RuleEditor`/`ruleLabels`/strings, and core + extension + UI tests.",
+      "created_at": "2026-12-13T19:26:24Z",
+      "updated_at": "2026-12-13T19:26:24Z"
+    },
+    {
+      "id": "b04d00ef-3a8f-45e5-ab5d-ea731aacc688",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented TSUN-067 in v0.2.149 (commit 6ed6101, tag v0.2.149). Verified full Scripts\\Check.cmd (exit 0), regenerated bindings (`TakeBrowserAction.ts`), and Playwright UI smoke verification (`verify_tsun067.py`). Added manual check `rules-adopt-mode-for-browser-downloads`.",
+      "created_at": "2026-12-13T20:39:42Z",
+      "updated_at": "2026-12-13T20:39:42Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-13T20:39:42Z",
+  "changelog_entry": "Added Adopt mode (`Leave as Is` | `Take` | `Adopt` | `Leave`) to Automatic rules' Take Browser Downloads action, defaulted the disabled Small Browser Downloads starter rule to Adopt, implemented zero-probe browser adoption with upfront duplicate detection, and updated browser extension 0.5.2 with Adopted by Tsundoku toast and Page Restyling support (v0.2.149).",
+  "created_at": "2026-12-13T19:25:33Z",
+  "updated_at": "2026-12-13T20:39:42Z",
+  "closed_at": null
+}

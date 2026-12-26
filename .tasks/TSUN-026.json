@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-026",
+  "aliases": [],
+  "title": "Rename Files through RMB menu when it’s single-file, rename folder otherwise.",
+  "description": "## Goal\n\n## Behavior\n\nShould work on both pending and downloading/downloaded. For downloading, it’s queued until the download completes.\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 18000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-023",
+    "TSUN-014"
+  ],
+  "comments": [
+    {
+      "id": "6c5f2746-5306-47b1-b47e-92e62743303b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Views & states covered**: Support `Rename File…` (single-file) / `Rename Folder…` (multi-file) in the RMB menu across **Pending**, **Downloads** (waiting, downloading, paused, finished), **History**, AND **Torrents** (before start, downloading, paused, seeding, finished) — on both Tiles and List rows (building on `@TSUN-023`).\n   - **Pending / Waiting / Paused**: Stores the custom name override (persisted in SQLite, with a Reset-to-Default option while not yet downloaded) and applies it when the download runs (yt-dlp `-o`, `file_runner`, `post_runner`, `novel_runner`, and single-file archives renamed before unpack so Smart/Folder unpacking uses the new name too).\n   - **Downloading**: Queues the rename on `QueueItem` (persisted across pause/restart) and applies it as soon as the download completes so History records the final renamed path directly.\n   - **Finished (Downloads & History)**: Immediately renames on disk (`fs::rename`) and updates `downloads.file_path`, `download_files.file_path`, and `QueueItem.result.filePath` so Open File, Show in Folder, Move Files, and duplicate checks stay intact.\n   - **Torrents**: Expose `torrent_handle::rename_file` across the C++ libtorrent cxx bridge (`tsundoku/libtorrent/src/shim.h`, `shim.cc`, `lib.rs`) and `TorrentEngine` so single-file and multi-file root-folder renames work safely for before-start, active/downloading (queued or live), seeding, and finished torrents without breaking seeding (`Files Missing`), keeping `Entry` paths, resume data, and History in sync.\n2. **Loose multi-file posts without a dedicated subfolder**: Multi-image posts (`gallery-dl`: Instagram, X, Pixiv) save loose files straight into the destination folder (`Downloads\\<Site>\\…`) rather than their own subfolder. Renaming these puts/moves the post's files into a **new subfolder** named `<New Name>` inside the destination folder (never renaming the shared parent `Downloads\\<Site>` folder). Dedicated-subfolder items (shared folders, folder-unpacked archives, multi-file torrents) rename their existing subfolder directly.\n3. **File extension handling**: For single-file items, edit the **name stem only** and preserve the file extension automatically (works identically before and after download, even before yt-dlp chooses `.mkv`/`.mp4`/`.webm`).\n4. **Display title sync**: Renaming also updates the item's **displayed title** in Tsundoku (Downloads, History, and consistently Pending / Torrents) to match the new file/folder name, while preserving underlying video/post IDs and `archive.txt` keys so duplicate detection continues working.\n\n**Current state**: `PendingLink` and `QueueItem` have folder/rule overrides (`folder`, `rule_id`), `History::move_files` / `files_moved` relocate files between folders, and `torrents/relocating.rs` moves torrent folders; there is no per-item file/folder rename command yet and `tsundoku-libtorrent` does not yet expose `rename_file`.\n\n**Assumed, not discussed**: Compact rename prompt/dialog pre-filled with the current stem/folder name selected (`Enter` confirms, `Esc` cancels); sanitize/validate against Windows forbidden filename characters and refuse cleanly on existing-name collision instead of overwriting; `NeedsPicking` (channels/playlists/accounts) items omit Rename.\n\n**Effort (`xl`)**: Spans Pending, Downloads (4 runners + unpacking + queued completion rename), History (disk + DB path & title updates), Torrents + C++ libtorrent `rename_file` bridge, and RMB + rename UI across 4 views with Rust, C++, and Vitest tests.",
+      "created_at": "2026-12-11T14:37:43Z",
+      "updated_at": "2026-12-11T14:37:43Z"
+    },
+    {
+      "id": "5c7575a9-b973-4fd3-bab8-0dd0c68ca0aa",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented **TSUN-026** in `v0.2.136` (`985cd14`, tagged `v0.2.136`):\n\n- **Rust Core & DB**: Added `rename` validation/extension helpers (`tsundoku/core/src/rename.rs`), DB migration #44 (`custom_name`, `original_title`, `original_name`), Pending `custom_name` persistence & enqueue forwarding, Downloads `rename` (Waiting/Stopped/Failed immediate, Running queued and applied automatically in `finish()` via `apply_queued_rename`, Done immediate via History), `History::rename_download` & `rename_video_title` (single-file extension preservation & multi-file subfolder rename with foreign-entry/case-only/collision safety), and `Torrents::rename` (before start, live in engine via `rename_file` with resume data & rollback, paused/finished on disk, and split-seeding `extracted_to` folders).\n- **libtorrent 2.1 (`tsundoku-libtorrent`)**: Added `DownloadParams::file_paths`, `apply_file_paths`, `files_changed` support for `renamed_files`, and `rename_download_files` (`rename_file` + `file_renamed_alert`/`file_rename_failed_alert` + rollback); verified with loopback test `renaming_active_torrent_files_moves_them_and_keeps_resume_data`.\n- **Tauri & React UI**: Added `rename_pending_link`, `rename_queue_item`, `rename_history_item`, and `rename_torrent` commands, `RenameDialog`, and context/`⋯` menu actions in Pending, Downloads (List + Tiles), History, and Torrents.\n- **Verified**: `Scripts\\Check.cmd` passed cleanly (`cargo fmt --check`, `clippy -D warnings`, `tsundoku-lib`: 13 passed, `tsundoku-core`: 1375 passed, `tsundoku-libtorrent`: 20 + 8 passed, `tsc -b`, `eslint --max-warnings 0`, Vitest: 50 files / 524 tests), plus Playwright E2E UI verification across Pending, Downloads (Tile & List), History, and Torrents (`verify_rename.py`).",
+      "created_at": "2026-12-13T10:03:20Z",
+      "updated_at": "2026-12-13T10:03:20Z"
+    }
+  ],
+  "effort": "xl",
+  "template": "feature",
+  "review_since": "2026-12-13T10:03:20Z",
+  "changelog_entry": "Added Rename File… (for single-file items, preserving extensions) and Rename Folder… (for multi-file items) across Pending, Downloads, History, and Torrents, including live libtorrent rename and split-archive folder handling.",
+  "created_at": "2026-12-11T14:02:16Z",
+  "updated_at": "2026-12-13T10:03:20Z",
+  "closed_at": null
+}

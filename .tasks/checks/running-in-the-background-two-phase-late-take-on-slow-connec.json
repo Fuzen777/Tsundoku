@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "running-in-the-background-two-phase-late-take-on-slow-connec",
+  "title": "Running in the Background: Two-Phase Late Take on Slow Connections",
+  "sections": {
+    "main": [
+      {
+        "header": "Extension Setup & Slow Take",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.188 or newer with Take Browser Downloads enabled, install Tsundoku Extension 0.5.6 from Settings under Browser & Capture in Zen.",
+            "expected": "The updated extension 0.5.6 is installed and connected."
+          },
+          {
+            "id": "m-2",
+            "text": "Trigger a direct file download on a slow connection or throttled tab taking 4 to 25 seconds to answer.",
+            "expected": "The browser does not freeze past 3 seconds, no premature red \"Left to the browser\" toast flashes while Tsundoku checks, and once Tsundoku answers it cancels the browser copy and takes the download."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Late Adoption Cases",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Repeat a slow direct download where the browser finishes downloading before Tsundoku answers.",
+            "expected": "Tsundoku adopts the file with an \"Adopted by Tsundoku\" toast and updates the popup record."
+          },
+          {
+            "id": "s-2",
+            "text": "Trigger a 410 or refused download that the browser finishes.",
+            "expected": "An \"Adopted by Tsundoku\" toast appears and the popup's Latest list updates to \"adopted by Tsundoku\"."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-117"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T21:23:16Z",
+  "updated_at": "2026-12-26T01:12:10Z"
+}

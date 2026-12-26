@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-051",
+  "aliases": [],
+  "title": "Move Watched Source Card Layout Controls to Top-Level Header",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 37000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "4df68907-0657-487d-bf8e-359c9d60a8fc",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Top-level view controls for `Sources` cards only**:\n   - Render `PickerViewControls` (List / Masonry / Gallery + tile size) in `WatchedView`'s `<Page viewControls={...}>` when `sources.length > 0 && arrangement.show === \"sources\"`, and **remove** `PickerViewControls` from all individual `SourceCard` toolbars (`NewItems`, `LockedItems`, `SkippedItems`).\n   - Keep `PickerViewControls` inside the **`All New Items`** card's `PickerToolbar` (hiding `<Page viewControls>` while `arrangement.show === \"allNew\"` so layout controls aren't duplicated on screen at once).\n   - Keep `PickerViewControls` inside Pending's `ListingPicker` popup/full-page card by making `PickerToolbar`'s `layout` / `onLayoutChange` props optional (omitted by `SourceCard` pickers, passed by `AllNewItems` and `ListingPicker`).\n2. **Independent saved layout in `PickerLayouts`**:\n   - Add a dedicated `watched: PickerLayout` field to `PickerLayouts` (`tsundoku/core/src/settings.rs:1586`) so `WatchedView` (both `Sources` cards and `All New Items`) remembers its List/Masonry/Gallery layout and tile size independently from Pending's `ListingPicker` (`PickerLayouts.items`), matching how `pending`, `history`, and `queue_sources` each save their own.\n\n**Current state**: `WatchedView.tsx:181` passes no `viewControls` to `<Page>`; every `TabbedWatchedPicker` (`WatchedView.tsx:813`) and `PlainItemPicker` (`WatchedView.tsx:1129`) reads/mutates `usePickerLayout(\"items\")` and renders its own `PickerViewControls` inside `PickerToolbar` (`PickerToolbar.tsx:125`).\n\n**Assumed, not discussed**: Initialize missing `pickerLayouts.watched` in older `settings.json` files from `PickerLayout::default()` (or carry over `items` on first read so existing Watched users keep their current preference), regenerate TypeScript bindings (`src/bindings/PickerLayouts.ts`), and update `usePickerLayout` / `standIns.ts`.\n\n**Effort (`s`)**: Add `watched` field to `PickerLayouts` + TS bindings, make `PickerToolbar` layout controls optional, hoist `PickerViewControls` to `WatchedView`'s `<Page viewControls>` in `Sources` mode, and add Rust + Vitest tests.",
+      "created_at": "2026-12-13T03:12:18Z",
+      "updated_at": "2026-12-13T03:12:18Z"
+    },
+    {
+      "id": "75a5d110-03db-424e-aa14-c90638c50fc6",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Shipped in `c633af5` (`v0.2.118`, tagged and pushed to `origin`):\n\n- **Independent `pickers.watched` layout**: Added `watched: PickerLayout` to `PickerLayouts` in `tsundoku/core/src/settings.rs` (defaulting cleanly for older `settings.json` files), regenerated `tsundoku/src/bindings/PickerLayouts.ts`, and updated `DEFAULT_PICKER_LAYOUTS` (`pickerLayout.ts` + `pickerLayout.test.ts`) and `standIns.ts`.\n- **Top-level Watched header layout controls**: Made `PickerToolbar`'s `layout` / `onLayoutChange` props optional (`PickerToolbar.tsx`), rendered `PickerViewControls` in `WatchedView`'s `<Page viewControls>` when viewing **Sources** (`sources.length > 0 && !showingAll`), removed duplicated layout controls from individual `SourceCard` pickers (`NewItems`, `Requires Subscription`, `Skipped Before`), and kept them inside **All New Items** (`showLayoutControls`) using the shared `\"watched\"` layout.\n- **Verification**: `Scripts\\Check.cmd` passed cleanly (1,308 core + 10 lib + 19+8 libtorrent tests, `tsc -b`, ESLint, and 37 Vitest files / 454 tests) plus Playwright verifying header-only `PickerViewControls` in **Sources** mode, live List toggle updating the shared `\"watched\"` layout, and toolbar-only `PickerViewControls` in **All New Items** with zero console/page errors.",
+      "created_at": "2026-12-13T03:49:58Z",
+      "updated_at": "2026-12-13T03:49:58Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "review_since": "2026-12-13T03:49:58Z",
+  "changelog_entry": "Moved Watched source card layout and size controls into the top-level Watched header (keeping them in All New Items without duplication) and saved Watched's layout independently from Pending's picker.",
+  "created_at": "2026-12-13T02:54:07Z",
+  "updated_at": "2026-12-13T03:49:58Z",
+  "closed_at": null
+}

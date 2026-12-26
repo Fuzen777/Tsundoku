@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-182",
+  "aliases": [],
+  "title": "Browser downloads: choose Take, Adopt or Leave in Settings, keep adopted downloads in the browser's list",
+  "description": "1. Settings → Browser & Capture → Take Browser Downloads becomes a choice of Take (default), Adopt or Leave, used when no rule decides.\n2. A rule's Leave as Is says what Settings is on and links to it.\n3. An adopted download keeps its entry in the browser's downloads list; taken ones and adopted .torrent files are still erased.",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "a02c7646-bfde-43c3-951f-61ad0234386e",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Landed in 0.3.15 (a1ff01e), test script follow-up in a second commit.\n\n- `browser.take` is now Take, Adopt or Leave (default Take; old true reads as Take, false as Leave). Leave as Is in a rule names the current default and links to the setting.\n- Adopted downloads keep their browser entry. Taken ones, adopted `.torrent` files and duplicates caught after finishing are still erased.\n\n**Tests**\n- Core: 1760 passed, 1 timed out under load and passed alone. Clippy, tsc, eslint and vitest (793) pass.\n- `Scripts/browser-test/run.mjs`, real app + Zen 1.28b, best run: Leave, Adopt and Take as defaults, adopted entries staying and taken ones erased (7b), adopted `.torrent` erased (16b), and rules overriding the default (20b, 22a) all passed.\n- In that run 16, 21, 22b, 23a and 23b failed. 16 (2 s bin delay) and 23 (duplicates go to Pending) looked outdated against the code; 21 and 22b look like they checked for the file too early. All were updated but **not re-run**, and 23c to 26 and 19 were never reached.\n\n**Outstanding (agent):** one full run of the script. Blocked because the PC intermittently freezes new processes at launch: a bare Zen with no Tsundoku or extension can't load a page either (its tab processes stay at 1 thread).",
+      "created_at": "2026-12-24T10:56:31Z",
+      "updated_at": "2026-12-24T10:56:31Z"
+    },
+    {
+      "id": "2f581caa-d9ea-44f1-9ee9-da4d41b65be5",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Re-ran `Scripts/browser-test/run.mjs`: every check up to 25b passed, including 16, 21, 22b, 23a and 23b, which failed before. That run had the test Zen's content sandbox off (`MOZ_DISABLE_CONTENT_SANDBOX=1`, throwaway profile, local pages only), since only its sandboxed processes froze.\n\nIt stopped at 26 (pasted direct link) on an outdated `fetch_preview` call, now fixed but not run. **Outstanding (agent):** 26 and 19, after a PC restart: the app's WebView2 froze on the five attempts since.",
+      "created_at": "2026-12-24T14:27:53Z",
+      "updated_at": "2026-12-24T14:27:53Z"
+    },
+    {
+      "id": "f4f290a1-ddb5-46f7-adf2-82facb811ba6",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "After the PC restart, the full `Scripts/browser-test/run.mjs` run passed: 46 of 46, with the test Zen's sandbox on. Nothing outstanding.",
+      "created_at": "2026-12-24T15:01:39Z",
+      "updated_at": "2026-12-24T15:01:39Z"
+    }
+  ],
+  "template": "improvement",
+  "created_version": "0.3.15",
+  "done_version": "0.3.16",
+  "review_since": "2026-12-24T10:56:31Z",
+  "changelog_entry": "**Take Browser Downloads** - Settings → Browser & Capture now lets you choose Take, Adopt or Leave as the default for browser downloads, and adopted downloads stay in the browser's own list.",
+  "created_at": "2026-12-24T09:51:32Z",
+  "updated_at": "2026-12-24T15:01:39Z",
+  "closed_at": "2026-12-24T15:01:39Z"
+}

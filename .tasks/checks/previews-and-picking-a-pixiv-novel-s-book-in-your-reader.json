@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-a-pixiv-novel-s-book-in-your-reader",
+  "title": "Previews and Picking: A Pixiv Novel's Book in Your Reader",
+  "steps": "Was TESTING.md item 80 · 0.2.29.\n\n1. Signed in to Pixiv, paste a novel's link (`https://www.pixiv.net/novel/show.php?id=…`) and download it. Open the `.epub` it saves in the reader you use: the cover first, then the novel's pages in order, its chapters listed in the reader's table of contents, furigana shown above their words, and links that open.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "97f9ba84-5f85-4c67-b243-c0740966eba8",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.29): Claude checked the book's files, not how a reader shows it.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:42Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:42Z",
+  "updated_at": "2026-12-10T04:56:42Z"
+}

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-134",
+  "aliases": [],
+  "title": "Browser Extension: Bulk Page Image Scanner Tab in Popup",
+  "description": "Add an Images scanner tab to Tsundoku's browser extension popup that scans images on the active webpage with resolution/format filters, preview grid, and multi-select, sending selected images to Tsundoku Pending. Inspired by Ghost Downloader 3's ImagesPage.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 47000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "related": [
+    "TSUN-135",
+    "TSUN-068"
+  ],
+  "comments": [
+    {
+      "id": "b20a0990-f188-49f3-a38f-14c29d668c4e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19 — Partial)\n\n1. **Split & scope**: Separated from `@TSUN-098` into its own `browser-extension` task.\n\n**Open questions (to grill before implementation)**:\n- Popup tab navigation layout once the popup hosts multiple views (Streams / Images / Downloads / Status).\n- Default minimum dimension / icon-filtering thresholds and whether to scan CSS background images and pick highest-res `srcset` candidates.\n- Whether sending multiple images auto-creates a Named Package (`TSUN-068`) from the page title by default.\n\n**Effort (`m`)**: Content-script image scanner + popup Images tab with filter/grid/multi-select + native messaging batch send.\n\n*`agent-ready` intentionally withheld until extension UX forks above are grilled.*",
+      "created_at": "2026-12-19T17:10:56Z",
+      "updated_at": "2026-12-19T17:10:56Z"
+    },
+    {
+      "id": "fa893909-910c-496e-8918-6903eb138680",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Shared popup tab shell (co-owned with `@TSUN-135`)**: Introduce a compact tab bar directly under the popup header (**Overview | Downloads | Images | Streams**), widening `popup.html` from `356px` to `400px` (`max-height ~560px`, sticky header + tab bar, scrollable tab content). Keep **Overview** as the default tab (Status, `Send This Page`, Capture/Floating Button/Restyle toggles, `Latest` verdicts) and move `Detected Videos` into **Streams** with a live count badge. Whichever of `TSUN-134` or `TSUN-135` ships first creates the tab bar without rendering an empty placeholder tab for the other.\n2. **On-demand scanning only**: Scan the active tab only when the user opens the **Images** tab (zero background scanning while browsing), with a **Rescan** button for lazy-loaded pages. Collect `<img>` (preferring highest-res `srcset`, `currentSrc`, common lazy-load `data-src`, and full-res parent `<a href>` image targets), `<picture><source>`, and CSS `background-image` URLs; ignore tiny inline `data:` icons and deduplicate by normalized URL.\n3. **Filtering & selection UI**: Provide search/host filter, format chips (`All`, `JPG`, `PNG`, `WebP`, `GIF`, `AVIF`), minimum dimension presets (`All`, `>= 150px` default to skip UI icons, `>= 500px`, `>= 1000px`), Select All / Invert / Clear controls, and a thumbnail grid showing natural dimensions (`1920×1080`).\n4. **Named Package batching (`@TSUN-068`)**: Include an opt-in **Group into Package** checkbox in the send bar (**unchecked by default**). When checked, reveal an editable Package Name field pre-filled with the active tab's title.\n5. **Sending & auth**: Send selected images in a single native-messaging batch (`sendImages` / `sendLinks`) carrying tab `Referer`, `Origin`, and container `storeId` cookies so hotlink-protected or signed-in pages download reliably in Tsundoku Pending.\n\n**Current state**: `popup.html` (`356px`) and `popup.js` are vanilla HTML/CSS/ES modules synced via `tokens.css` and `theme.js` with `standalonePreviewState`; `bridge.rs` handles `sendLink`/`sendStream` and Pending supports Named Packages (`TSUN-068`).\n\n**Assumed, not discussed**: Stay pure vanilla HTML/CSS/ES modules (no bundler), preserve `standalonePreviewState` for offline Playwright preview, keep Title Case UI labels, and bump extension version + add unit tests for URL extraction/dedupe/filtering.\n\n**Effort (`m`)**: Shared popup tab bar + on-demand content-script image scanner + popup Images grid/filters/package option + native messaging batch send and tests.",
+      "created_at": "2026-12-19T17:34:56Z",
+      "updated_at": "2026-12-19T17:34:56Z"
+    },
+    {
+      "id": "e9712c65-b5db-40a5-8e84-99584ef890c2",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented v0.2.221 (browser extension 0.5.11): shared 400x560 sticky popup tab shell (Overview | Images | Streams), pure images.js helpers and passive on-demand imageScan.js DOM scanner, handover scanTabImages/sendImages handlers, Rust core BrowserImage/BrowserImageBatch/SentImagesOutcome/video_for_browser_image/PendingLinks::add_browser_images with optional Named Package creation/reuse and in-memory headers, Tauri background/browser wiring, manifest & Rust packager updates (21 files), unit tests in offer.rs/bridge.rs/pending/tests.rs/extensionImages.test.ts, CHANGELOG & FEATURES updates. Verified Rust/frontend checks and live Chromium preview; created & linked check adding-links-extension-bulk-page-image-scanner (partial agent run).",
+      "created_at": "2026-12-19T20:34:20Z",
+      "updated_at": "2026-12-19T20:34:20Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "subproject": "browser-extension",
+  "review_since": "2026-12-19T20:34:20Z",
+  "created_at": "2026-12-19T17:10:42Z",
+  "updated_at": "2026-12-19T20:34:20Z",
+  "closed_at": null
+}

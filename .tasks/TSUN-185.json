@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-185",
+  "aliases": [],
+  "title": "Feeds: Remove Unsupported Size Totals from All New Items and Settings Copy",
+  "description": "",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 54000.0,
+  "parent": "TSUN-178",
+  "blocked_by": [],
+  "related": [
+    "TSUN-179"
+  ],
+  "comments": [
+    {
+      "id": "4528229c-d02e-4130-b6e2-f48aa47d13c2",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-25)\n\n1. **Remove Feeds / All New Items from Show Size Totals**: None of Tsundoku's 5 Feed listing sources provide file byte sizes during a Feed check (YouTube uses `yt-dlp --flat-playlist`; Instagram, Pixiv, and X listing APIs omit byte sizes; Fanbox `post.listCreator` / `post.listHome` / `post.listSupporting` return summary cards with `files: { count: 0, bytes: 0 }`). Rather than leaving dead wiring and a misleading Settings promise, drop Feeds from Show Size Totals and keep byte totals strictly on **Downloads**, **Pending**, and **Torrents** (where real byte sizes exist).\n2. **Code & copy cleanup**:\n   - In `tsundoku/src/views/WatchedView.tsx`, remove `TabSizeTotal`, the `showTabSize` prop on `TabbedWatchedPicker`, its two render sites (`lockedShown` and `tabItems`), and the now-unused `sizeTotals` imports (`formatSizeTotal`, `sizeTotalTooltip`, `sumSizes`, `videoBytes`).\n   - In `tsundoku/src/strings.ts`, update `settings.interface.showSizeTotalsHint` to drop *\"and All New Items\"* (listing **Downloads, Pending and Torrents** only), and remove the now-unused `strings.sizeTotals.totalSize` helper.\n   - Update `FEATURES.md` (and `DESIGN.md` if referenced) so Show Size Totals documents Downloads, Pending, and Torrents only.\n\n**Current state**: `AllNewItems` (`tsundoku/src/views/WatchedView.tsx` L1866, L1969–1979, L2148, L2224) renders `<TabSizeTotal>` summing `videoBytes(item.video)`, which always evaluates `known === 0` and returns `null` for all 5 supported Feed sites (`listing.rs`, `listing/fanbox.rs`, `hosts/fanbox.rs`, `gallery.rs`). `tsundoku/src/strings.ts` L43 defines `sizeTotals.totalSize` (used only by `TabSizeTotal`) and L3255–3256 mentions *\"All New Items\"* in `showSizeTotalsHint`. `TSUN-179` also listed Show Size Totals under Feeds' quick-settings popover and has been annotated to omit it there.\n\n**Assumed, not discussed**: Leave `sizeTotals.ts` (`pickedPostBytes`) untouched in this quick cleanup; verify with `Scripts\\Check.cmd`.\n\n**Effort (`xs`)**: Small frontend cleanup removing dead `TabSizeTotal` code/imports in `WatchedView.tsx`, tightening one hint string and removing one unused string in `strings.ts`, and updating docs.",
+      "created_at": "2026-12-25T01:11:23Z",
+      "updated_at": "2026-12-25T01:11:23Z"
+    },
+    {
+      "id": "cd948e53-5b61-499f-9709-0fdba1d80adb",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Removed `TabSizeTotal`, the `showTabSize` prop, and unused `sizeTotals` / `useAppearanceOptions` imports from `tsundoku/src/views/WatchedView.tsx`. Removed the unused `strings.sizeTotals.totalSize` helper and updated `settings.interface.showSizeTotalsHint` in `tsundoku/src/strings.ts` to cover Downloads, Pending, and Torrents only. Updated `FEATURES.md` accordingly.\n- **Verification**: `Scripts\\Check.cmd` passed (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tsc -b`, `eslint . --max-warnings 0`, and Vitest — 89 files, 792 tests passed). Bumped version to `0.3.19`.",
+      "created_at": "2026-12-25T01:40:19Z",
+      "updated_at": "2026-12-25T01:40:19Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "bug",
+  "created_version": "0.3.17",
+  "done_version": "0.3.19",
+  "changelog_entry": "**Feeds** - Removed unsupported size totals from All New Items and updated Show Size Totals settings text.",
+  "created_at": "2026-12-25T01:03:35Z",
+  "updated_at": "2026-12-25T01:40:19Z",
+  "closed_at": "2026-12-25T01:40:19Z"
+}

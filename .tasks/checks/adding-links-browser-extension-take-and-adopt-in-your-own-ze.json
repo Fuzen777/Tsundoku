@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-browser-extension-take-and-adopt-in-your-own-ze",
+  "title": "Adding Links: Browser Extension Take and Adopt in Your Own Zen",
+  "sections": {
+    "main": [
+      {
+        "header": "Setup & Look Mode",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.108 or newer, open Settings → Browser and install or update the shipped 0.2.0 extension file in your own Zen via about:addons → Install Add-on From File….",
+            "expected": "Status shows extension 0.2.0 connected, and Take Browser Downloads starts off."
+          },
+          {
+            "id": "m-2",
+            "text": "Start a normal direct file download in Zen with Take Browser Downloads off.",
+            "expected": "Seen in the Browser shows Would Take, Zen keeps and finishes the file, and Downloads stays empty."
+          }
+        ]
+      },
+      {
+        "header": "Take & Adopt",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Turn on Take Browser Downloads in Settings → Browser and open the extension's toolbar button.",
+            "expected": "The popup switch shows On / Off and indicates Tsundoku is now Taking without restarting Zen."
+          },
+          {
+            "id": "m-4",
+            "text": "Click a normal direct .zip or archive download and a download on a site you are signed in to in Zen.",
+            "expected": "Zen's copy cancels cleanly (any blank download tab closes), Seen in the Browser shows Taken, and Tsundoku resolves site cookies when queued, downloads into your Rules or Downloads folder (unpacking if enabled), and records it in History."
+          },
+          {
+            "id": "m-5",
+            "text": "Trigger a fast small download link (a download attribute) or a one-time or bot-checked download that Tsundoku leaves to the browser.",
+            "expected": "Zen finishes it, Tsundoku moves and renames it into your destination folder, records it in Downloads and History, erases it from Zen's download list, and marks it Adopted with no check window opening."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Untouched Browser Downloads",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Right-click a file link and choose Save Link As… into a different folder.",
+            "expected": "The download finishes in Zen and stays untouched in the chosen folder, marked Picked Folder."
+          },
+          {
+            "id": "s-2",
+            "text": "Submit a form POST download.",
+            "expected": "The download finishes in Zen and stays untouched in its folder, marked POST."
+          },
+          {
+            "id": "s-3",
+            "text": "Start a download in a Private Window.",
+            "expected": "The download finishes in Zen and stays untouched and unseen by Tsundoku."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-028"
+  ],
+  "runs": [
+    {
+      "id": "9592ef96-4b89-4a47-8513-435a2b0d8308",
+      "result": "partial",
+      "evidence": "0.2.108 (05a7a38): Scripts\\Check.cmd passed (1305 Rust tests + 431 Vitest tests + tsc + eslint). Headless Zen 162.0 E2E (D:\\Dev\\tsundoku\\browser-step2\\run.mjs, debug test copy io.github.fuzen777.tsundoku.browsertest) passed 25/25: Look default, live Take Browser Downloads toggle, plain/cookie/3.8s-redirect Take, tiny <a download> race + repeat Adopt, 410 & HTML refusal Adopt, archive unpack, eraseDownload verified in Zen Downloads list, picked folder Left(pickedFolder), POST Left(form), waiting getCookies across rotated cookie, History, log privacy, and light/dark UI screenshots. Left for real Zen: real signed-in sites, manual Save Link As dialog, and portable copy.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-12T01:30:44Z"
+    }
+  ],
+  "created_at": "2026-12-12T01:30:44Z",
+  "updated_at": "2026-12-26T01:12:01Z"
+}

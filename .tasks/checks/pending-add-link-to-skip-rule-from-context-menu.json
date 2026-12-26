@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "id": "pending-add-link-to-skip-rule-from-context-menu",
+  "title": "Pending: Add Link to Skip Rule from Context Menu",
+  "sections": {
+    "main": [
+      {
+        "header": "Context Menu & Modal",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku v0.2.189 or newer, right-click a link in Pending (List view).",
+            "expected": "Add to Skip Rule… is listed above Remove."
+          },
+          {
+            "id": "m-2",
+            "text": "Open Add to Skip Rule… on a clipboard/web link (for example youtube.com with multiple matching cards) and click the Host, Root Domain, Host + Path, and Exact Link quick-pick chips.",
+            "expected": "The smart default picks Skip from Clipboard, each chip updates the operator, pattern, and live match preview, and the cleanup box expands to Remove All N Matching Links from Pending."
+          },
+          {
+            "id": "m-3",
+            "text": "Submit the modal with cleanup enabled.",
+            "expected": "The modal closes, matching links are removed from Pending, and Rules shows the new deduplicated Link condition enabled under the chosen skip rule."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Alternative Views & Link Types",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Right-click links in Pending Masonry, Gallery, and Failed / Needs Attention cards.",
+            "expected": "Add to Skip Rule… is listed above Remove in each view."
+          },
+          {
+            "id": "s-2",
+            "text": "Open Add to Skip Rule… on a direct browser link.",
+            "expected": "The smart default picks Leave to Browser."
+          }
+        ]
+      },
+      {
+        "header": "Undo & Theme Contrast",
+        "items": [
+          {
+            "id": "s-3",
+            "text": "After submitting with matching links removed, trigger Undo.",
+            "expected": "The removed links are restored to Pending."
+          },
+          {
+            "id": "s-4",
+            "text": "Inspect the Add to Skip Rule… modal in both Light and Dark themes.",
+            "expected": "All text, chips, previews, and controls have clear readable contrast in both themes."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-069"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T21:45:29Z",
+  "updated_at": "2026-12-26T01:12:07Z"
+}

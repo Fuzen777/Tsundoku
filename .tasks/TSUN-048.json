@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-048",
+  "aliases": [],
+  "title": "Browser Extension: Opt-In Restyling of Already-Downloaded Links and Images",
+  "description": "## Goal\n\nOpt-in browser extension feature to visually restyle links and images on web pages that have already been downloaded by Tsundoku (split from @TSUN-041 for its own grill pass).\n\n## Open Questions to Grill\n\n- Which Tsundoku lists count as already downloaded (History only vs History + Pending / Downloads / Torrents)?\n- Scope and privacy: global opt-in vs per-site allowlist vs supported sites only, and batching URL lookups over native messaging without hammering pages on scroll.\n- Visual styling for links vs images (subtle badge, dimmed opacity, border, or custom CSS) and URL normalization rules.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 34000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-041"
+  ],
+  "comments": [
+    {
+      "id": "47627b0a-110e-4ba0-9c8a-a7197ff1cdc3",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Matched lists & two distinct states**: Query **History** (`videos` JOIN `downloads`) AND active **Pending / Downloads / Torrents**, returning two distinct states (with `downloaded` taking precedence if both match):\n   - `downloaded`: already recorded in History (finished download or completed torrent).\n   - `queued`: currently in `Pending`, active `Downloads`, or unfinished/reading `Torrents`.\n2. **Opt-in & site scope**: **Off by default**. Turning it on enables restyling across **all sites**, with a one-click **\"Pause on this site\"** per-host exclusion toggle in the extension popup (stored in `browser.storage.local`). Never runs in private/incognito windows, and silently no-ops when Tsundoku isn't running (never launches Tsundoku just for page browsing).\n3. **Visual restyling presets + Custom CSS**:\n   - Ship three built-in presets with distinct visual cues for `downloaded` vs `queued`:\n     - **Dimmed + Badge (default)**: ~50% opacity (recovering to full opacity on hover) + small corner badge (`✓` for downloaded, subtle queue/clock icon for queued) on images/linked thumbnails; muted/tinted text + inline indicator on text links.\n     - **Outline + Badge**: colored border/outline + corner badge (keeps image brightness intact).\n     - **Badge Only**: minimal corner badge on images and indicator on text links.\n   - Include an **optional Custom CSS override** box targeting stable attributes (`data-tsundoku-status=\"downloaded\"` / `data-tsundoku-status=\"queued\"`), applied via constructed `CSSStyleSheet` with `<style>` fallback (CSP/Trusted Types safe, no `innerHTML`), plus a subtle tooltip (e.g. `\"Downloaded in Tsundoku\"` / `\"In Tsundoku\"`).\n4. **Extension-only configuration UI**: Keep **all** toggles and styling controls inside the browser extension itself (global on/off + per-site \"Pause on this site\" toggle in `popup.html`/`popup.js`, and style preset selector + Custom CSS editor + paused-sites list in an extension options page `options.html`/`options.js` linked from the popup — zero extra settings added to Tsundoku's `Settings → Browser`).\n5. **Matching & live updates**:\n   - Add a local batch `checkUrls` RPC over the existing native-messaging pipe (`core/src/browser/bridge.rs` + `TakeSink` + `src-tauri/src/browser.rs`).\n   - Match by: (a) canonical URL (`history::canonical_url`, stripping query/fragment), (b) `(site, video_id)` extracted from URL patterns for major supported sites (YouTube, X/Twitter, Instagram, Pixiv, Fanbox, Patreon, Reddit, Danbooru/Gelbooru/e621, etc.), and (c) magnet `btih`/`btmh` info-hashes against History and Torrents.\n   - Scanning `<a href>` automatically restyles both text links and thumbnail `<img>`s wrapped in links; standalone `<img src>` matches direct downloaded image URLs / recorded `thumbnail_url`s.\n   - `page.js` batches newly visible/added URLs (debounced ~250ms via `MutationObserver`, cached per-tab so scrolling doesn't re-query unchanged links), and updates matching elements immediately in-place when `@TSUN-041` confirms a link was just taken or sent on the current page.\n\n**Current state**: `tsundoku.db` indexes `videos` (`UNIQUE (site, video_id)`, `url`, `thumbnail_url`) + `downloads`, `pending_links`, `queue_items`, and `torrents` (`v1_hash`, `v2_hash`, `link`). `core/src/browser/bridge.rs` maintains the persistent native-messaging pipe, and `core/src/browser/extension.rs` bundles the files in `tsundoku/browser-extension/` (any new `options.html`/`options.js` files must be added to `extension.rs` and `manifest.json`'s `options_ui`, bumping the extension version).\n\n**Assumed, not discussed**: Keep `TSUN-048`'s current title (`Browser Extension: Opt-In Restyling of Already-Downloaded Links and Images`), ensure click handlers and page layouts aren't broken by badge wrappers/pseudo-elements, and cap batch sizes cleanly (e.g. chunking large pages) so IPC frames stay small and fast.\n\n**Effort (`l`)**: Batch URL canonicalizer & lookup across `history`/`pending`/`downloads`/`torrents` + `checkUrls` native-messaging RPC in `core` and `src-tauri`, debounced `MutationObserver` DOM scanner + per-tab cache + preset/Custom CSS restyler in `page.js`, popup + options page UI in `browser-extension` + `extension.rs` bundling, and Rust + extension tests.",
+      "created_at": "2026-12-13T02:46:02Z",
+      "updated_at": "2026-12-13T02:46:02Z"
+    },
+    {
+      "id": "764814f2-d558-4585-8517-5e49c1fe9e24",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented TSUN-048 in v0.2.135 (commit 458c90b, tag v0.2.135) with zero extra settings added to Tsundoku's React UI:\n- Added `History::match_urls` and pure-Rust `browser::url_status` batch resolver (`resolve_url_statuses`, `extract_site_id`, false-positive-guarded `normalize_canonical_url`, `normalize_exact_url`, `magnet_hashes`, and `Downloaded` > `Queued` precedence over History, Pending, DownloadQueue, and Torrents including hybrid hashes).\n- Updated `browser::helper` so quiet `checkUrls` / `noLaunch: true` probes return `noApp` immediately without launching Tsundoku when closed; added `TakeSink::check_urls` & `\"checkUrls\"` RPC in `Bridge` and `src-tauri/src/browser.rs`.\n- Added `browser-extension/restyle.js`, `options.html`, `options.js`, updated `popup.html`, `popup.js`, `handover.js`, `page.js` (debounced MutationObserver, constructed `CSSStyleSheet`, `position: absolute` guard, non-destructive tooltips, live `tsundokuUrlStatus` push, private-window exclusion, clean teardown), bumped shipped `.xpi` to `0.5.0`, and updated `browser::extension`.\n- Verified via `Scripts\\Check.cmd` (13 lib + 1 ignored, 1,378 core + 12 ignored, 19+8 libtorrent, `tsc -b`, ESLint `--max-warnings 0`, 49 Vitest files / 518 tests including `extensionRestyle.test.ts`) and Playwright E2E verification (`PLAYWRIGHT_TSUN048_OK`).",
+      "created_at": "2026-12-13T08:58:01Z",
+      "updated_at": "2026-12-13T08:58:01Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-13T08:58:01Z",
+  "changelog_entry": "Added opt-in page restyling to the shipped browser extension (`0.5.0`) so already-downloaded and queued links, thumbnail cards, standalone images, and magnets are visually marked via non-launching native messaging with 3 presets, CSP-safe Custom CSS, per-site pause, live updates, and extension-only configuration.",
+  "created_at": "2026-12-13T02:37:59Z",
+  "updated_at": "2026-12-13T08:58:01Z",
+  "closed_at": null
+}

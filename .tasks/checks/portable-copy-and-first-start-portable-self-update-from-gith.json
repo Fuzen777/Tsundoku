@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "portable-copy-and-first-start-portable-self-update-from-gith",
+  "title": "Portable Copy and First Start: Portable Self-Update From GitHub Release",
+  "sections": {
+    "main": [
+      {
+        "header": "Update Detection",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In a portable test folder only, place a portable build of Tsundoku 0.3.2 (with .portable.txt and an existing data/ folder) beside a newer published GitHub Release containing Tsundoku-<version>-portable.zip and portable-latest.json, then launch it and open Settings > Info > About.",
+            "expected": "Check for Updates is visible (no \"doesn't update itself yet\" notice) and the update banner offers the newer version."
+          },
+          {
+            "id": "m-2",
+            "text": "Click View Update on the update banner.",
+            "expected": "The Update Offer modal shows Install and Restart rather than a manual-replace notice."
+          }
+        ]
+      },
+      {
+        "header": "In-Place Update & Cleanup",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Click Install and Restart with no active downloads and wait for the update to complete.",
+            "expected": "Progress streams, Tsundoku.exe verifies the Minisign signature and signed version and replaces itself in place, the new version relaunches cleanly without focusing/exiting on the single-instance lock, and .portable.txt and data/ remain intact."
+          },
+          {
+            "id": "m-4",
+            "text": "Inspect the portable folder after the relaunch.",
+            "expected": "Stale Tsundoku.exe.*.old binaries are cleaned up (or cleared on the following launch if held by a browser helper)."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Active Download Confirmation",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Start Install and Restart while a download is active.",
+            "expected": "A confirmation dialog appears before interrupting the active download to install and restart."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-164"
+  ],
+  "runs": [
+    {
+      "id": "badb6e2c-525b-491c-b078-1c81dd50dbb1",
+      "result": "partial",
+      "evidence": "0.3.2. Verified release workflow YAML changes, Rust core unit tests (5/5 portable_update tests incl. real Minisign verify/tamper/wrong-key/signed-version-mismatch/legacy rejection, safe ZIP extraction & traversal rejection, atomic .old swap + rollback + stale cleanup, --wait-for-pid parsing, and mock HTTP server download/verify/stage/swap), Clippy 0 warnings, tsundoku_lib 20/20, tsundoku_core 1726/1727 + standalone pending burst test 1/1 in 0.45s, npm run check 85/85 files (768/768 tests incl. ipcContract.test.ts and whatsNewOffer.test.ts), and live Chromium check of /?portable&update in Dark and Light themes at 1280x850 (Check for Updates visible, old portable notice gone, UpdateBanner + Update Available modal showing Install & Restart, 0 console/page errors, final_step_16.png). Live self-update against a signed GitHub Release ZIP left for manual check.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-20T23:05:24Z"
+    }
+  ],
+  "created_at": "2026-12-20T23:05:24Z",
+  "updated_at": "2026-12-26T01:12:07Z"
+}

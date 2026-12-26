@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-118",
+  "aliases": [],
+  "title": "Downloads: Use Distinct Icons and Styling for Clear vs Cancel",
+  "description": "## Current\n\nBoth use a trash can icon, but clear is not destructive (just moves to history) while cancel removes the in-progress download altogether.\n\n## Proposed\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 44000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "d44e9024-cbae-4440-ad32-c166a04205cd",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Distinct Icons & Visual Semantics**:\n   - **Clear / Remove from Downloads** (non-destructive: removes finished items from the Downloads list while keeping files on disk and in History, with Undo): use **`X`** (`lucide-react`) with **neutral** styling (remove `danger: true` from `removeFinished` in row/tile context menus so only destructive actions appear red).\n   - **Cancel / Cancel All** (destructive: aborts unfinished downloads and deletes partial files): keep **`Trash2`** with **`danger: true`** in context menus.\n2. **Consistent Application Across All Downloads Surfaces**:\n   - Update `QueueRow.tsx` (lines 217, 401), `QueueTiles.tsx` (line 256), `queueBatches.ts` (`ICONS.clear = X`, line 60), `QueueSourceGroup.tsx` (line 135 `clearFinished`), and `PackageGroup.tsx` (line 158 `clearFinished`).\n\n**Current state**: `QueueRow.tsx`, `QueueTiles.tsx`, `queueBatches.ts`, `QueueSourceGroup.tsx`, and `PackageGroup.tsx` all use `Trash2` for both Clear/Remove from Downloads and Cancel, and `QueueRow.tsx` / `QueueTiles.tsx` also mark `removeFinished` with `danger: true`.\n\n**Assumed, not discussed**: Keep scope focused on the Downloads view (Torrents' Remove vs Delete Files stays separate). Preserve existing `strings.ts` tooltips/labels (`Remove from Downloads`, `Clear Finished`, `Cancel`) and Undo behavior. Update/add Vitest checks covering the distinct icons and non-danger Clear menu styling.\n\n**Effort (`xs`)**: Small icon and `danger`-flag swap across 5 Downloads UI files plus Vitest assertions.",
+      "created_at": "2026-12-19T03:16:12Z",
+      "updated_at": "2026-12-19T03:16:12Z"
+    },
+    {
+      "id": "baed1a8c-54d4-4c2d-9cd1-238b03a6c40b",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Shipped in v0.2.203 (`TSUN-118`).\n\nUpdated all 5 Downloads surfaces so non-destructive **Remove from Downloads** / **Clear Finished** use a neutral `X` icon while destructive **Cancel** / **Cancel All** keep `Trash2` and `danger: true`:\n- `tsundoku/src/queueBatches.ts` (`ICONS.clear = X`, keeping `danger: kind === \"cancel\"`).\n- `tsundoku/src/components/QueueRow.tsx` (row button + right-click menu `case \"remove\"` neutral `X`).\n- `tsundoku/src/components/QueueTiles.tsx` (tile right-click menu `case \"remove\"` neutral `X`).\n- `tsundoku/src/components/QueueSourceGroup.tsx` (`clearFinished` button `X`).\n- `tsundoku/src/components/PackageGroup.tsx` (`QueuePackageHeader` `clearFinished` button `X`).\n- Added Vitest assertions in `tsundoku/src/queueBatches.test.ts` and updated `DESIGN.md`, `FEATURES.md`, and `CHANGELOG.md`.\n\nVerified with `Scripts\\Check.cmd` (exit 0: `cargo fmt --check`, Clippy `-D warnings`, 1605 core + 19 lib + 8 libtorrent Rust tests, `tsc -b`, ESLint `--max-warnings 0`, 69 Vitest files / 670 tests) and live browser check on `http://localhost:1420` across List, Gallery, source/group headings, and context menus (0 console errors).",
+      "created_at": "2026-12-19T03:38:27Z",
+      "updated_at": "2026-12-19T03:38:27Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "review_since": "2026-12-19T03:38:27Z",
+  "changelog_entry": "Distinct icons and neutral styling for Clear vs Cancel in Downloads (`0.2.203`)",
+  "created_at": "2026-12-18T19:23:31Z",
+  "updated_at": "2026-12-19T03:38:27Z",
+  "closed_at": null
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-open-file-and-show-in-folder",
+  "title": "Previews and Picking: Open File and Show in Folder",
+  "steps": "Was in TODO.md's Testing list, under Previews and Picking.\n\nOpen File and Show in Folder on the duplicate warning and the queue, and Open Log: that they open the right file, folder and log. Their errors (file gone, unknown download) are tested.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:57Z",
+  "updated_at": "2026-12-10T04:56:57Z"
+}

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-138",
+  "aliases": [],
+  "title": "Streams: Live Stream Recording and Dedicated HLS/DASH Controls",
+  "description": "Support recording live HLS/M3U8 streams (allowing clean stop while keeping recorded footage) and dedicated raw HLS/DASH manifest controls (track selection, side-file subtitles, optional decryption keys) instead of refusing live streams. Inspired by Ghost Downloader 3's m3u8_pack.",
+  "type": "feature",
+  "status": "parked",
+  "priority": 4,
+  "labels": [
+    "later"
+  ],
+  "order": 51000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "b5fb9c31-01ec-415b-9ff4-418392315064",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "**Deferred**\n\n- **Why Deferred:** Deferred to Later during 2026-12-19 TSUN-098 Ghost Downloader 3 audit; VOD stream capture (TSUN-060) covers primary needs first.\n- **Trigger:** Revisit when recording live streams or advanced raw manifest track/key controls become a regular need.",
+      "created_at": "2026-12-19T17:11:13Z",
+      "updated_at": "2026-12-19T17:11:13Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "created_at": "2026-12-19T17:10:58Z",
+  "updated_at": "2026-12-19T17:11:13Z",
+  "closed_at": null
+}

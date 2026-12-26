@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-extension-bulk-page-image-scanner",
+  "title": "Adding Links: Extension Bulk Page Image Scanner",
+  "sections": {
+    "main": [
+      {
+        "header": "Popup Layout & Scanning",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.221 or newer, install Tsundoku Extension 0.5.11 in Zen or Firefox and open its popup.",
+            "expected": "The popup is 400px wide with a sticky header and 3 tabs (Overview, Images, Streams); Overview opens by default and Streams shows the live detected stream count badge."
+          },
+          {
+            "id": "m-2",
+            "text": "Open a gallery page containing srcset, picture elements, lazy-loaded images, thumbnails wrapped in full-resolution image links, and CSS backgrounds, then click the Images tab.",
+            "expected": "Images scan on demand with zero background scanning; the default >= 150px filter hides tiny UI icons, and thumbnails display dimensions and format badges."
+          },
+          {
+            "id": "m-3",
+            "text": "Test the search or host filter, format chips (All, JPG, PNG, WebP, GIF, AVIF), min-dimension presets (All Sizes, >= 150px, >= 500px, >= 1000px), and Select All, Invert, and Clear.",
+            "expected": "The image grid and Send to Pending (N) count update live."
+          }
+        ]
+      },
+      {
+        "header": "Sending Images to Pending",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Select multiple images, leave Group into Package unchecked, and click Send to Pending.",
+            "expected": "Images arrive in Pending (Ready) without creating a package, carrying Referer, Origin, and container cookies in memory so hotlink-protected sites download cleanly."
+          },
+          {
+            "id": "m-5",
+            "text": "Select multiple images, check Group into Package, edit or keep the tab-title Package Name, and click Send to Pending.",
+            "expected": "Images arrive grouped in that named package in Pending."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Duplicates & Streams Tab",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Resend the same selected images to Pending again.",
+            "expected": "Duplicates are reported without double-adding items."
+          },
+          {
+            "id": "s-2",
+            "text": "Switch to the Streams tab on a page with detected videos.",
+            "expected": "Detected Videos renders cleanly with Try This Video."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-134"
+  ],
+  "runs": [
+    {
+      "id": "82841652-451e-4686-8a09-a72824b02a20",
+      "result": "partial",
+      "evidence": "Verified via Check.cmd (cargo fmt, clippy -D warnings, 19/19 app tests, 1,663/1,663 core tests incl. new offer/bridge/pending image batch tests & packs_the_extension_for_its_own_helper for 21 files & version 0.5.11 + standalone reruns for flaky pending burst & torrents archive tests, no core/bindings), npm --prefix tsundoku run check (81/81 suites, 742/742 tests incl. 8 new extensionImages tests), and live Chromium on http://localhost:1420/browser-extension/popup.html (400x560 sticky header & 3-tab bar, default >=150px filter, PNG & >=500px chips, Select All/Invert/Clear, Group into Package pre-filled with tab title, Send to Pending confirmation, Streams tab; 0 console/network errors; screenshot final_step_12.png inspected). Live Zen/Firefox gallery scanning, hotlink header auth, and real Named Package delivery remain for manual testing.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T20:34:20Z"
+    }
+  ],
+  "created_at": "2026-12-19T20:33:36Z",
+  "updated_at": "2026-12-26T01:12:02Z"
+}

@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-saved-preview-images-on-disk",
+  "title": "Pending and the Queue: Saved Preview Images on Disk",
+  "sections": {
+    "main": [
+      {
+        "header": "Lazy Caching & Masonry Display",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.128 or later, add a multi-image Instagram or Pixiv post (for example a multi-photo Instagram post) and a locked Fanbox post in Pending, then inspect <data>\\preview-thumbnails\\ and Pending Masonry view once read.",
+            "expected": "Each post's primary thumbnail or cover image file is saved on disk while the multi-image post's extra postFiles images are not downloaded yet, and portrait or tall covers preserve their natural aspect ratio without 16:9 cropping."
+          },
+          {
+            "id": "m-2",
+            "text": "Click Pick Files on the multi-image post and inspect Gallery, Masonry, List, and <data>\\preview-thumbnails\\.",
+            "expected": "Extra postFiles thumbnails load in all three views and their files appear on disk inside <data>\\preview-thumbnails\\."
+          }
+        ]
+      },
+      {
+        "header": "Persistence & Handoff",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Restart Tsundoku and inspect Pending and Downloads.",
+            "expected": "Cached primary previews, locked Fanbox covers, and expanded postFiles thumbnails render immediately without upstream refetch."
+          },
+          {
+            "id": "m-4",
+            "text": "Start the post so it moves to Downloads and wait past the 10-second prune debounce.",
+            "expected": "Cached preview files stay on disk across the move from Pending to Downloads."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Automatic Cleanup",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Remove, cancel, or clear the item from Pending or Downloads, let the Undo window expire, and wait about 12 seconds (or restart Tsundoku).",
+            "expected": "Unreferenced files inside <data>\\preview-thumbnails\\ are deleted automatically."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-022"
+  ],
+  "runs": [
+    {
+      "id": "d6b773d5-c59d-4587-a879-0a850d154228",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (1,336 core tests including 7 preview_thumbnails unit tests covering caching, lazy postFiles, SSRF checks, Pixiv/Fanbox Referer, ffmpeg aspect ratio & fallback, concurrent Condvar deduplication, and Pending->Queue->prune lifecycle; plus 42 Vitest files / 488 tests), and Playwright mocked-Tauri verification (PLAYWRIGHT_TSUN022_OK) confirmed previewthumbnail.localhost rendering, live fallback on 404, lazy postFiles loading, and Queue List/Gallery rendering.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T06:19:20Z"
+    }
+  ],
+  "created_at": "2026-12-13T06:19:20Z",
+  "updated_at": "2026-12-26T01:12:06Z"
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-176",
+  "aliases": [],
+  "title": "Feeds: Right-Click Tab to Check All",
+  "description": "",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 46000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "285634c2-b9e3-4242-a9dd-18354ae2e4f8",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n**Current state**:\n- `tsundoku/src/components/ViewTabs.tsx` renders top-bar tabs (`ViewTab`) with `onClick={() => onSelect(item.id)}` and `data-tooltip`, without `onContextMenu` handling yet.\n- `tsundoku/src/views/WatchedView.tsx:256-259, 267, 305-312` computes enabled non-disabled sources (`enabledShown`), disables Check All when `allChecking`, and invokes `checkWatchedSources(ids)`.\n- `tsundoku/src/App.tsx:671-690` renders `<ViewTabs>` and already has `watched`, `watchedOptions`, `feedsCheckWave`, and `setAddError`.\n\n**Assumed, not discussed**:\n- Right-clicking the **Feeds** top-bar tab suppresses the default browser context menu (`preventDefault()`) and directly triggers `checkWatchedSources` across all enabled sources (excluding sources on `watchedOptions.disabledSites` and individually `disabled` sources, matching `WatchedView`'s **Check All** button) without switching away from the current tab.\n- Quiet no-op if there are no enabled sources or all enabled sources are already checking. Surface backend errors via `setAddError(describeWatchedError(caught))`.\n- Add an optional per-tab `onContextMenu` prop to `ViewTabs` and include a concise right-click hint in the idle **Feeds** tab tooltip in `tsundoku/src/strings.ts` (keeping `feedsCheckWave.tabTooltip` while a check wave is active).\n\n**Effort (`xs`)**: Small wiring change across `ViewTabs.tsx`, `App.tsx`, and `strings.ts` (reusing the enabled-sources filter helper from `watchedSources.ts`) plus a quick unit test.",
+      "created_at": "2026-12-24T02:00:10Z",
+      "updated_at": "2026-12-24T02:00:10Z"
+    },
+    {
+      "id": "783023fa-67b8-4efe-9089-8035f2f92514",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.9: `ViewTabs` takes `contextActions`; App's Feeds action runs `checkAllSources` (new shared helper, also used by WatchedView's button: enabled sources in arranged order, ignoring Only With New) and is a no-op when `checkAllIdle`. Idle tooltip: \"Feeds / Right-Click to Check All\". Vitest + UI checks passed; real-app pass batched.",
+      "created_at": "2026-12-24T05:04:58Z",
+      "updated_at": "2026-12-24T05:04:58Z"
+    },
+    {
+      "id": "74e15187-3e2e-407a-9edd-eac4ea0609d3",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Real app (0.3.12 test copy): right-clicking Feeds from Downloads started the check (tab tooltip \"Checking jawed…\") without leaving Downloads; with no sources it does nothing.",
+      "created_at": "2026-12-24T06:00:34Z",
+      "updated_at": "2026-12-24T06:00:34Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "feature",
+  "created_version": "0.3.5",
+  "done_version": "0.3.12",
+  "review_since": "2026-12-24T05:04:58Z",
+  "changelog_entry": "**Check All From the Feeds Tab** - Right-click the Feeds tab to check every source without leaving the view you're in.",
+  "created_at": "2026-12-24T01:49:52Z",
+  "updated_at": "2026-12-24T06:00:34Z",
+  "closed_at": "2026-12-24T06:00:34Z"
+}

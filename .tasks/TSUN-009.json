@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-009",
+  "aliases": [],
+  "title": "Multi-Images Preview",
+  "description": "Fetch on demand, need a readily available way to do that. ",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 1250.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-008",
+    "TSUN-022"
+  ],
+  "comments": [
+    {
+      "id": "39b4168c-3f9a-4de5-a7a0-d3a611d72a85",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Scope (every view + Fanbox/Patreon)**:\n   - Available everywhere multi-image posts appear: `ListingPicker`, `WatchedView` pickers, `PendingView` (tiles & rows), `QueueView` (Downloads), and `HistoryView`.\n   - Populate per-image thumbnail URLs (`postFiles` / preview entries) for **Fanbox & Patreon** posts too, and support on-demand `post.info` fetching for **Fanbox listing items** (which don't call `post.info` during listing today).\n2. **Trigger & viewer UX**:\n   - Show a clickable `<Images /> N` pill/button on every multi-image tile and row (including adding the missing count badge to `PendingTile`), plus RMB `Preview Images` and `Spacebar` on a focused tile/row.\n   - Opens a full-window **lightbox gallery overlay** (prev/next arrow keys, wheel/buttons, thumbnail strip, `Esc` to close) sharing the lightbox shell with `@TSUN-008`. Image URLs are fetched only when opened (and cached lazily on disk for Pending/Queue per `@TSUN-022`).\n3. **Preview-only in ListingPicker & Watched**: Keep individual file picking in Pending and the Preview Card so `ListingPicker` and `Watched` stay fast and simple.\n\n**Current state**: Gallery-dl posts (Pixiv, X, Instagram, etc.) already populate `VideoInfo.postFiles[].thumbnailUrl` in memory (including inside `ListingPicker` and `Watched`), but those views have no UI to browse them; `PendingTile` has no count badge; Fanbox/Patreon single reads only populate text-only `sharedFiles`.\n\n**Assumed, not discussed**: In `HistoryView`, local downloaded post images load via the local preview/thumbnail path rather than expired remote URLs; in Pending, `Pick Files` remains available for actually toggling which files to download.\n\n**Effort (`l`)**: Shared lightbox gallery component, triggers across 5 views, Fanbox/Patreon per-image thumbnail mapping + on-demand Fanbox `post.info` command, and tests.",
+      "created_at": "2026-12-11T14:19:16Z",
+      "updated_at": "2026-12-11T14:19:16Z"
+    },
+    {
+      "id": "c457c022-b922-4228-a7ce-c983a45b6289",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Shipped Multi-Images Preview across ListingPicker, Watched, Pending, Downloads, and History in commit `9c46357` (`v0.2.138`, pushed to `origin/main` with tag `v0.2.138`).\n\nVerified via `Scripts\\\\Check.cmd` (`tsundoku_core` 1407 passed / 12 ignored, `tsundoku_lib` 13 passed / 1 ignored, `tsundoku_libtorrent` 28 passed, `tsc -b`, `eslint --max-warnings 0`, `vitest` 52 files / 533 passed) plus Playwright stand-in E2E (`verify_multi_images.py` across Watched X + Fanbox on-demand, Pending tile & row badges, Downloads, History local images, and regression `verify_previewer.py` with zero errors).",
+      "created_at": "2026-12-13T11:28:25Z",
+      "updated_at": "2026-12-13T11:28:25Z"
+    },
+    {
+      "id": "c4cfd945-78b3-43de-9c54-7535b0dc23a4",
+      "author": "Fuzen",
+      "author_type": "human",
+      "body": "**Sent Back by Check:** Previews and Picking: Multi-Images Preview (Partial)\n\nWorking, but the full page light box is disruptive, and there is no simple way to close it (e.g. click outside the image) ; needs a new round of design.",
+      "created_at": "2026-12-14T01:05:42Z",
+      "updated_at": "2026-12-14T01:05:42Z"
+    },
+    {
+      "id": "c532b11e-4f92-4cf9-b608-417909e7e088",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions Update (2026-12-14 — Redesign After Check Feedback)\n\nAddressing the 2026-12-14 check feedback (*\"full page light box is disruptive, and there is no simple way to close it (e.g. click outside the image)\"*):\n\n1. **Borderless floating overlay (Discord / X style)**: Replace the full-viewport solid header/footer `Lightbox` presentation in `MultiImageGallery.tsx` with a lightweight **borderless floating overlay** over a translucent scrim (`bg-black/65`, keeping the underlying view faintly visible for spatial context):\n   - Centered fitted image with no edge-to-edge opaque header or footer bars.\n   - Floating minimal translucent top-right control pill (`counter` e.g. `2 / 6`, zoom toggle, **All Images Grid** toggle when `N > 1`, `Open Link` / local file actions, and `×`), floating prev/next arrows, and a compact floating translucent bottom thumbnail pill strip (hidden when `N <= 1`, auto-centering active thumb).\n2. **Click-outside-to-close (fixing both `MultiImageGallery` & `FilePreviewLightbox` / `TSUN-008`)**:\n   - Fix the root cause in `ImagePreview.tsx:49` and `MultiImageGallery.tsx:164` where `size-full` wrappers swallowed every click around the `<img>` (preventing `Lightbox.tsx:112`'s `event.target === event.currentTarget` check from ever firing). Clicking anywhere outside the actual image or floating controls closes immediately (while protecting zoomed pan-drag releases from accidental closes).\n   - Keep **`Esc`**, **`Space`** (closes when focused), and **`×`** as dismissal controls, plus mouse wheel and Left/Right arrow keys for flipping.\n3. **Preview-only + optional Contact Sheet Grid**:\n   - Stay preview-only (no Tick/Untick toggle inside the overlay).\n   - Provide a **Grid** toggle button (when `N > 1`) in the floating top pill to view all images of the post at once as a centered contact sheet (clicking an image jumps to it in single-image view; clicking outside the grid dismisses).\n\n**Current state**: All backend/Fanbox/Patreon/local preview data loading and all 5 view triggers shipped in `v0.2.138`; this pass only refactors the overlay UX in `MultiImageGallery.tsx`, `ImagePreview.tsx`, and `Lightbox.tsx`.\n\n**Effort (`m`)**: Borderless floating gallery overlay + Contact Sheet grid toggle + shared `ImagePreview` click-outside fix (also benefiting `TSUN-008`) + updated UI tests.",
+      "created_at": "2026-12-14T13:54:02Z",
+      "updated_at": "2026-12-14T13:54:02Z"
+    },
+    {
+      "id": "0061ccb1-113f-4b1d-b3c8-432ad710a725",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Redesigned TSUN-009 (`v0.2.193`) per 2026-12-14 review feedback:\n- `tsundoku/src/index.css`: added semantic `--color-scrim` token (`bg-scrim`).\n- `tsundoku/src/components/preview/MultiImageGallery.tsx`: replaced the opaque `<Lightbox>` header/footer shell with a borderless floating overlay over translucent `bg-scrim` featuring a top-right floating pill (counter, zoom controls when zoomed + zoom toggle, **All Images** contact-sheet grid toggle, local/source actions, and `×`), floating circular prev/next arrows, compact floating thumbnail strip, and responsive Contact Sheet Grid mode (clicking a tile jumps to single-image view; clicking outside grid or image dismisses).\n- `tsundoku/src/components/preview/ImagePreview.tsx`, `Lightbox.tsx`, `FilePreviewLightbox.tsx`, `multiImagePreview.ts`: implemented pointer-down/click backdrop dismissal (`shouldDismissOnBackdropClick` + zoom pan-drag guard >4 px), `shouldDismissGalleryOnKey` (`Esc`/`Space` without hijacking buttons/inputs), and wired `onBackdropClick={onClose}` for single images in `FilePreviewLightbox` (`TSUN-008`).\n- Verified in browser against Vite (`final_step_20.png`, 0 console/page errors) and updated `koma check` `previews-and-picking-multi-images-preview` run evidence.",
+      "created_at": "2026-12-18T22:51:42Z",
+      "updated_at": "2026-12-18T22:51:42Z"
+    }
+  ],
+  "effort": "m",
+  "review_since": "2026-12-18T22:51:42Z",
+  "changelog_entry": "Redesigned Multi-Images Preview into a borderless floating overlay with Contact Sheet Grid view over a translucent scrim and fixed click-outside-to-close across both Multi-Images Preview and File Preview Lightbox (TSUN-009, TSUN-008).",
+  "created_at": "2026-11-30T03:32:47Z",
+  "updated_at": "2026-12-18T22:51:42Z",
+  "closed_at": null
+}

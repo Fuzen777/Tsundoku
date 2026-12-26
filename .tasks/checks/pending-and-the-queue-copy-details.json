@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-copy-details",
+  "title": "Pending and the Queue: Copy Details",
+  "steps": "Was TESTING.md item 23 · 0.1.41, 0.1.46.\n\n1. On a failed row (the `Z:\\` rule above), hovering Copy Details says its name, and it says Copied after a click. Pasted in Notepad: Tsundoku's version, each tool's version, Windows' version and build, the link, the error and the log's last lines, with your user name blanked out.\n\nLinks: A download that fails on purpose (the `Z:\\` rule): add a rule \"When the title contains zoo\" with Save In set to a drive you don't have, such as `Z:\\Nowhere`. The short video then fails with \"Couldn't create the download folder.\" Turn the rule off when you're done.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:43Z",
+  "updated_at": "2026-12-10T04:56:43Z"
+}

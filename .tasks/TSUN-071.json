@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-071",
+  "aliases": [],
+  "title": "Bandwidth in Use Shows 0 for X & Instagram Downloads (gallery-dl)",
+  "description": "",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 3000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "1999118f-fcc1-412a-9fb3-457277f988c0",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14 — Already Clear)\n\n**Current state**: `post_runner.rs:69, 173-179` (`gallery-dl`, used for X, Instagram, Pixiv, Tumblr, etc.) emits only file-count `fraction` and leaves `DownloadProgress.speed` as `None`, while `bandwidth.ts:36` sums `progressOf(item)?.speed ?? 0`.\n\n**Assumed, not discussed**: Measure live bytes written during `post_runner::run` by sampling `job.temp_folder` partial file bytes plus completed file sizes through a `Meter` (mirroring `file_runner.rs`) on a ~500 ms ticker so **Bandwidth in Use** reports real transfer speeds across every `gallery-dl` site without changing `output.mode=pipe` (and naturally shows `0 B/s` while idle during pacing sleeps).\n\n**Effort (`m`)**: Live byte-sampling `Meter` + clean ticker teardown in `post_runner.rs` plus core and bandwidth unit tests.",
+      "created_at": "2026-12-14T13:54:02Z",
+      "updated_at": "2026-12-14T13:54:02Z"
+    },
+    {
+      "id": "5819a0ac-0775-43ef-868b-86f35bf3c7f3",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented live byte-sampling `PostMeter` in `tsundoku/core/src/downloads/post_runner.rs` powered by `process::run_events` (`RunEvent::Tick`), updated `sizeDetails` in `tsundoku/src/queueItems.ts` to show downloaded bytes + speed when `totalBytes` is unknown, and added unit tests across `process.rs`, `post_runner.rs`, `queueItems.test.ts`, and `bandwidth.test.ts`. Verified via `Scripts\\Check.cmd` (exit 0).",
+      "created_at": "2026-12-14T14:32:46Z",
+      "updated_at": "2026-12-14T14:32:46Z"
+    }
+  ],
+  "effort": "m",
+  "template": "bug",
+  "review_since": "2026-12-14T14:32:46Z",
+  "changelog_entry": "Fixed **Bandwidth in Use** showing `0` during X and Instagram (`gallery-dl`) downloads by sampling live partial and completed file bytes (`TSUN-071`).",
+  "created_at": "2026-12-14T00:56:57Z",
+  "updated_at": "2026-12-14T14:32:46Z",
+  "closed_at": null
+}

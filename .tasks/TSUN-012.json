@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-012",
+  "aliases": [],
+  "title": "Batch dismiss \"couldn’t be read\" and \"downloaded before\"",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [],
+  "order": 8000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "e86f8870-1899-4a6c-b8fb-ea8f928e4f3f",
+      "author": "Fuzen",
+      "author_type": "human",
+      "body": "Generally speaking, RMB menus for batch actions per header, with the \"obvious\" ones reachable directly through small buttons next to the headers. (Icons only, not \"squared\" so they read well next to the relatively small headers.)",
+      "created_at": "2026-12-10T15:16:20Z",
+      "updated_at": "2026-12-10T15:16:20Z"
+    },
+    {
+      "id": "15b02530-0d75-4d35-9fa5-5deabb1381d1",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.2.90, commit 3ddc415.\n\n- Group headings get a right-click menu of batch actions (also the menu key or Shift+F10 on the fold button), with the obvious ones as small icons after the count.\n- Pending: Start, Try Again and Remove as icons; the menu adds Download Again and Copy Links. Couldn't Be Read shows Try Again and Remove, Downloaded Before shows Remove. Remove has Undo.\n- Downloads: Pause, Resume, Retry, then Cancel (asks first) or Clear (Undo); the menu adds Copy Links; a source card opens the same menu.\n- Watched: Check All Under a site is now the heading's icon and menu.\n\nTried in a debug test copy (dark and light): every heading's icons, tooltips and menus in Pending (List, Masonry, Site within Status), Try Again, Remove plus Undo, Copy Links, keyboard menu, Start and Download Again (stubbed, right ids, replace question asked), Downloads' Resume, Retry, Cancel question, Clear plus Undo, source card menu, Watched's icon and menu. Pause wasn't tried (it needs a running download); its ids are covered by Vitest. Check.cmd passed.",
+      "created_at": "2026-12-10T17:00:47Z",
+      "updated_at": "2026-12-10T17:00:47Z"
+    }
+  ],
+  "review_since": "2026-12-10T17:00:47Z",
+  "created_at": "2026-11-30T05:57:11Z",
+  "updated_at": "2026-12-10T17:00:47Z",
+  "closed_at": null
+}

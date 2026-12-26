@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-profile-picker-thumbnail-disk-caching",
+  "title": "Pending and the Queue: Profile Picker Thumbnail Disk Caching and History Reuse",
+  "sections": {
+    "main": [
+      {
+        "header": "Caching & Picker Serving",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.163 or later, enable Pre-Fetch Profiles Automatically (or manually choose Pre-Fetch Listing) on a Pending channel or creator link (for example a Pixiv or Fanbox creator URL) and inspect %LocalAppData%\\...\\preview-thumbnails\\.",
+            "expected": "The avatar caches immediately and up to 60 initial item thumbnails save to disk."
+          },
+          {
+            "id": "m-2",
+            "text": "Open the saved Pending picker, scroll past item 60, click Load More, and open Preview Images on a multi-image post.",
+            "expected": "Cached thumbnails serve cleanly offline and instantaneously via previewthumbnail://, and additional pages and gallery images cache lazily on first view."
+          }
+        ]
+      },
+      {
+        "header": "Reuse & Pruning",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Pick and download a video item from the profile, then remove or finish the Pending link and wait about 10 seconds.",
+            "expected": "Unpicked item thumbnails are pruned from preview-thumbnails\\, the downloaded item keeps its cached thumbnail in Downloads, and History generates its thumbnail by reusing the cached file without re-downloading from the site."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Pause & Cancellation",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Activate Pause Everything → Pause Downloads while initial profile thumbnails are caching, then unpause.",
+            "expected": "Low-priority thumbnail caching pauses while Pause Downloads is active and resumes when unpaused."
+          },
+          {
+            "id": "s-2",
+            "text": "Click Re-Fetch, switch the Pending link's cookie container, pick items, or remove the Pending link while background thumbnails are still queued.",
+            "expected": "Queued low-priority thumbnail fetches cancel immediately."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-074"
+  ],
+  "runs": [
+    {
+      "id": "3db5a52d-2229-41fd-8aa5-c640bf5d441e",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed at v0.2.163: cargo fmt --check, cargo clippy --workspace --all-targets -- -D warnings, all tsundoku_core + tsundoku_lib + tsundoku_libtorrent tests (including worker_caps_listing_prioritizes_high_pauses_and_cancels, cancel_listing_and_requeue_only_affect_target_pending_id, and FfmpegMaker cache reuse), tsc -b, eslint --max-warnings 0, and 59 Vitest files / 597 tests (including previewThumbnails.test.ts). Real network CDN/Pixiv/Fanbox live fetching and disk pruning timing remain for desktop verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T19:29:38Z"
+    }
+  ],
+  "created_at": "2026-12-14T19:29:38Z",
+  "updated_at": "2026-12-26T01:12:06Z"
+}

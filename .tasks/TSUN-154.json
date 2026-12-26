@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-154",
+  "aliases": [],
+  "title": "UI: Rename 'Choose Quality' to 'Download Options'",
+  "description": "## Current\n\n## Proposed\n\n## Notes\n\nIt involves more than just quality.\n",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 35000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-155",
+    "TSUN-156"
+  ],
+  "comments": [
+    {
+      "id": "c60dacc2-af43-4c75-9cdc-9f09ca31868e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Rename User-Facing Labels to `Download Options`**:\n   - Update `tsundoku/src/strings.ts` (`strings.qualityPicker.chooseQuality`: `\"Choose Quality…\"` → **`\"Download Options…\"`**, `strings.qualityPicker.title`: `\"Choose Quality\"` → **`\"Download Options\"`**), which updates all entry points consistently (`PreviewCard`, `PendingView`, `WatchedView`/Feeds, `ListingPicker`, and `QualityPickerModal`).\n   - Review nearby user-facing copy referencing `\"Choose Quality\"` / `\"choosing a quality\"` (such as `Ask Every Time`'s preset hint in `strings.ts` line 2235, tooltips, and `FEATURES.md`) so user-facing wording stays cohesive.\n\n**Current state**:\n- `tsundoku/src/strings.ts` lines 2329–2331 define `chooseQuality: \"Choose Quality…\"` and `title: \"Choose Quality\"`, used across `PreviewCard.tsx`, `PendingView.tsx`, `WatchedView.tsx`, `ListingPicker.tsx`, and `QualityPickerModal.tsx`.\n\n**Assumed, not discussed**:\n- Keep internal code identifiers (`QualityPickerModal`, `qualityPicker.ts`, `strings.qualityPicker`, `QualitySelection`) unchanged per `AGENTS.md` naming conventions.\n- Update any Vitest assertions matching the old `\"Choose Quality\"` label, update `FEATURES.md`, and pass `Scripts\\Check.cmd`.\n\n**Effort (`xs`)**: String-only rename in `strings.ts`, test assertion updates, and doc refresh.",
+      "created_at": "2026-12-20T06:59:30Z",
+      "updated_at": "2026-12-20T06:59:30Z"
+    },
+    {
+      "id": "bb63c4d0-4f15-4263-8534-ca27a1e9a788",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented TSUN-154 in v0.2.235: renamed user-facing labels `strings.qualityPicker.chooseQuality` → \"Download Options…\", `strings.qualityPicker.title` → \"Download Options\", and updated `askIntro` / `askArgumentsNote` and `FEATURES.md` / `CHANGELOG.md`. Internal identifiers unchanged. Verified with `cargo check --workspace` and `npm run check` (85/85 files, 772/772 tests, 0 warnings).",
+      "created_at": "2026-12-20T15:24:17Z",
+      "updated_at": "2026-12-20T15:24:17Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "created_version": "0.2.234",
+  "done_version": "0.2.235",
+  "changelog_entry": "Renamed Choose Quality to Download Options across the preview card, Pending, Feeds, Listing Picker, and Presets guidance (v0.2.235).",
+  "created_at": "2026-12-20T06:49:02Z",
+  "updated_at": "2026-12-20T15:24:17Z",
+  "closed_at": "2026-12-20T15:24:17Z"
+}

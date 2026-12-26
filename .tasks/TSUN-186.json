@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-186",
+  "aliases": [],
+  "title": "Torrents: Probe Loopback Instead of 0.0.0.0 When Picking a Free Port",
+  "description": "## Problem\n\n`can_bind_tcp_and_udp` and its unit test in `tsundoku/core/src/torrents/downloading.rs` (added in commit `64480b9`) bind TCP and UDP sockets to `Ipv4Addr::UNSPECIFIED` (`0.0.0.0`). On Windows, binding `0.0.0.0` triggers a Windows Defender Firewall prompt whenever Windows sees a new executable path:\n\n- Every patch version bump gives `tsundoku_core-<hash>.exe` a brand-new Cargo hash, popping a Windows Firewall alert on every `cargo test` / `Scripts\\Check.cmd` run.\n- In the real app, `Torrents::options()` calls `kept_port()` → `pick_free_port()`, which can trigger a premature Windows Firewall prompt just from opening **Settings → Torrents** before any torrent has started.\n\n## Settled Approach\n\nAlways probe loopback (`Ipv4Addr::LOCALHOST` / `127.0.0.1`) in both production and tests:\n\n1. In `tsundoku/core/src/torrents/downloading.rs`, update `can_bind_tcp_and_udp` (around lines 440–447) to bind `(Ipv4Addr::LOCALHOST, port)` for both `TcpListener::bind` and `UdpSocket::bind`.\n2. In the same file, update the unit test `can_bind_tcp_and_udp_rejects_port_bound_on_either_protocol` (around lines 2435–2445) to bind `(Ipv4Addr::LOCALHOST, 0)` for both TCP and UDP.\n\nWhy this is safe:\n- Windows excluded port ranges (`Hyper-V` / `WinNAT`) reject `127.0.0.1` binds with `WSAEACCES` just like `0.0.0.0`.\n- If a chosen port happens to be held exclusively on a LAN adapter, libtorrent already falls back automatically to another port.\n- Keeps production and test behavior identical with no `cfg!(test)` branch.\n\n## Out of Scope\n\n- `tsundoku/libtorrent/tests/downloads.rs` (separate integration test binary).\n- Cleaning up existing stale Windows Firewall rules.\n\n## Verification\n\n1. Run `Scripts\\Check.cmd` (`cargo fmt`, `cargo clippy`, `cargo test --workspace`, `npm run check`) and confirm all checks pass.\n2. Confirm no new `tsundoku_core-<hash>.exe` Windows Defender Firewall prompt/rule is created for the freshly built test binary.\n3. No manual human check is required — once automated verification passes, this task can move directly to `Done`.",
+  "type": "bug",
+  "status": "done",
+  "priority": 10,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 53000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "8bb6fc5b-cfef-4b75-a19f-d2e6b52241ef",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-25)\n\n1. **Probe address**: Always probe `Ipv4Addr::LOCALHOST` (`127.0.0.1`) in both production and tests (Fuzen confirmed this over a `#[cfg(test)]`-only branch or a `TorrentServices` fake).\n2. **Changelog**: Internal/dev-test fix (`include_in_changelog: false`); no `FEATURES.md` update needed.\n\n**Current state**: Audited all of `tsundoku/core/src`; `can_bind_tcp_and_udp` and `can_bind_tcp_and_udp_rejects_port_bound_on_either_protocol` in `tsundoku/core/src/torrents/downloading.rs` are the only `Ipv4Addr::UNSPECIFIED` / `UdpSocket` binds in `tsundoku-core`.\n\n**Effort (`xs`)**: Four-line address change in one file (`tsundoku/core/src/torrents/downloading.rs`) plus running `Scripts\\Check.cmd`.",
+      "created_at": "2026-12-25T01:47:53Z",
+      "updated_at": "2026-12-25T01:47:53Z"
+    },
+    {
+      "id": "2238d1a3-7de8-415c-91b6-514e825a66a7",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Updated `can_bind_tcp_and_udp` and its unit test `can_bind_tcp_and_udp_rejects_port_bound_on_either_protocol` in `tsundoku/core/src/torrents/downloading.rs` to bind `Ipv4Addr::LOCALHOST` (`127.0.0.1`) instead of `Ipv4Addr::UNSPECIFIED` (`0.0.0.0`), preventing Windows Defender Firewall prompts on port probing.\n- **Verification**: `Scripts\\Check.cmd` passed (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tsc -b`, `eslint . --max-warnings 0`, and Vitest — 89 files, 794 tests passed). Bumped version to `0.3.22`.",
+      "created_at": "2026-12-25T02:06:02Z",
+      "updated_at": "2026-12-25T02:06:02Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "bug",
+  "subproject": "torrent",
+  "created_version": "0.3.20",
+  "done_version": "0.3.22",
+  "include_in_changelog": false,
+  "created_at": "2026-12-25T01:47:44Z",
+  "updated_at": "2026-12-25T02:06:02Z",
+  "closed_at": "2026-12-25T02:06:02Z"
+}

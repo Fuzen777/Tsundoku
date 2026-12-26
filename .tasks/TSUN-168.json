@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-168",
+  "aliases": [],
+  "title": "Pending Drag-and-Drop: Accept Drops on Group and Package Content Rows with Hover-Only Highlight",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 38000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "2919661f-c7c2-4bde-9b73-d48dc9de49d4",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-21)\n\n1. **Keep all headers droppable AND add content rows/tiles as valid targets**:\n   - Keep every existing drop target valid across the board: `GroupHeading` (both expanded and collapsed), `PendingPackageHeader` (both expanded and collapsed), and `Sidebar` chapters.\n   - In addition, make every droppable group's content area / rows / tiles — and every Package's indented content rows / tiles — valid drop targets for that group or package.\n   - Preserve inner-over-outer precedence: dropping onto a Package card or its indented member rows inside a Rule/Folder group resolves to the Package (and dropping onto the dragged link's own Package stays a no-op rather than falling through to the outer Rule/Folder).\n2. **Group content zone, hover-only visual highlight (no noisy dashed borders)**:\n   - Remove the always-on dashed `data-pending-drop-valid` outlines from main-list groups/headers during drag so the list stays visually clean while dragging.\n   - On hover (`data-pending-drop-over=\"true\"`), highlight the hovered target group's (or package's) entire zone as one cohesive block with the accent outline and soft accent fill (and highlight the collapsed header when a folded group/package is hovered, or the hovered Sidebar chapter when dragging to the sidebar).\n   - In virtualized Pending lists (`VirtualGroupedListBody`, >300 items), propagate each flattened `row`, `tiles`, `bundleHeader`, and `heading` entry's owning `dropId` so hovering any visible row/tile in a droppable group/package highlights that group's visible entries cohesively and stays synced during auto-scroll.\n3. **Packages match group behavior consistently**:\n   - Both `PendingPackageHeader` and the indented package content rows accept drops and highlight together as one package drop zone (consistent with group headings + group content rows).\n\n**Current state**:\n- `data-pending-drop-id` is currently placed only on `GroupHeading` (`tsundoku/src/components/ArrangedList.tsx` L385, `VirtualGroupedList.tsx` L60), `PendingPackageHeader` (`PackageGroup.tsx` L295), and `Sidebar` chapters (`Sidebar.tsx` L107).\n- `tsundoku/src/pendingDrag.ts` (`pickDropElement`, `syncDropMarks`, `usePendingDrag`) already resolves targets via `.closest(\"[data-pending-drop-id]\")`, sets `data-pending-drop-over=\"true\"` on all DOM nodes sharing `hoveredDropId`, skips no-op drops on a link's own group (`isActionableTarget` / `isDropNoOpForLink`), and re-runs hit-testing on auto-scroll.\n- `tsundoku/src/index.css` L395–405 draws dashed borders on `:root[data-pending-dragging=\"true\"] [data-pending-drop-valid=\"true\"]` and solid accent outline + 14% fill on `[data-pending-drop-over=\"true\"]`.\n\n**Assumed, not discussed**:\n- Works identically across List, Masonry, and Gallery layouts in Pending (in Masonry/Gallery, the group's tile container/blocks carry the same `dropId`) and across nested `Group by Status + Group by Rule/Folder` (outer status headings stay non-droppable while inner rule/folder subgroups accept drops on both heading and content).\n- Non-droppable groups (`Site`, `Status`, `Needs Attention`, `Other Links`) remain untouched and never highlight.\n- Update `tsundoku/src/pendingDrag.test.ts` (and any virtual-group tests) to cover content-row drops, inner-package precedence, no-op own-group drops, and virtualized entry `dropId` propagation; run `Scripts\\Check.cmd`.\n\n**Effort (`m`)**: Frontend-only change spanning `ArrangedList.tsx`, `PackageGroup.tsx`, `VirtualGroupedList.tsx`, `virtualGroups.ts`, `PendingView.tsx`, `pendingDrag.ts`, `index.css`, and Vitest tests.",
+      "created_at": "2026-12-21T02:46:58Z",
+      "updated_at": "2026-12-21T02:46:58Z"
+    },
+    {
+      "id": "154b9697-639e-4a31-a503-455c027faa39",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Removed always-on dashed drop outlines in `tsundoku/src/index.css` and added cohesive hover-only zone edge styles (`data-pending-drop-zone=\"start\" | \"middle\" | \"end\"`). Moved `data-pending-drop-id` onto outer `<section>` wrappers in `GroupedList` (`ArrangedList.tsx`) and `PendingPackageGroup` (`PackageGroup.tsx`) so headings and member rows/tiles highlight as one unit without duplicate nested outlines. Added `dropId` propagation (`dropTargetId` and `bundleDropTargetId` with inner-over-outer package precedence) and `virtualDropZonePosition` in `virtualGroups.ts`, wired through `VirtualGroupedList.tsx` and `PendingView.tsx`. Updated `pendingDrag.ts` fallback hit-testing (inner-first), post-scroll virtual resync, and strict release target resolution. Updated `FEATURES.md` and added Vitest coverage in `pendingDrag.test.ts` and `virtualGroups.test.ts`.\n- **Verification**: `Scripts\\Check.cmd` passed (`RUST_TEST_THREADS=4`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tsc -b`, `eslint . --max-warnings 0`, and Vitest — 89 files, 799 tests passed). Bumped version to `0.3.24`. Created manual check in Koma for pointer drag feel and visual cohesion.",
+      "created_at": "2026-12-25T02:25:22Z",
+      "updated_at": "2026-12-25T02:25:22Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "created_version": "0.3.4",
+  "review_since": "2026-12-25T02:25:22Z",
+  "changelog_entry": "**Pending** - Dragging links now accepts drops anywhere on a droppable group or package's content rows and tiles with a clean hover-only highlight.",
+  "created_at": "2026-12-21T02:40:59Z",
+  "updated_at": "2026-12-25T02:25:22Z",
+  "closed_at": null
+}

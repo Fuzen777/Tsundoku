@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-downloads-jdownloader-style-named-download-packa",
+  "title": "Pending and Downloads: JDownloader-Style Named Download Packages",
+  "sections": {
+    "main": [
+      {
+        "header": "Create & Download Package",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Launch the Tsundoku desktop app (0.2.152 or newer), paste https://www.youtube.com/watch?v=jNQXAC9IVRw and https://www.youtube.com/watch?v=dQw4w9WgXcQ into Pending, select both, click Add to Package... > New Package..., name it Desktop Package, leave Create Subfolder Named After Package checked, and create it.",
+            "expected": "Both links bundle under a collapsible Desktop Package header card resolving to <Base Folder>\\Desktop Package, even when Group By is set to None."
+          },
+          {
+            "id": "m-2",
+            "text": "Start the package to Downloads, wait for both downloads to finish, and click Open Folder on the Desktop Package header card.",
+            "expected": "Windows File Explorer (or the configured file manager) opens <Base Folder>\\Desktop Package with both downloaded files inside."
+          }
+        ]
+      },
+      {
+        "header": "Relocate Package",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Click Edit Package... on Desktop Package, choose a different Base Folder, click Save Changes, and pick Move Finished Files on the Move Finished Files? prompt.",
+            "expected": "Finished files move on disk into <New Base Folder>\\Desktop Package, Open File and Show in Folder in Downloads work on the new path, and History reflects the updated paths without re-downloading."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Picker Assignment & Restart",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Paste https://www.youtube.com/@jawed/videos, open its Listing Picker / Preview Card in Pending, pick a video, assign a package in the package menu, queue it to Downloads, and restart Tsundoku.",
+            "expected": "The queued download remains inside its Package Header Card across restart and takes precedence over the channel's source header."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-068"
+  ],
+  "runs": [
+    {
+      "id": "cca97509-1df7-4462-a8e7-9bdf3000578e",
+      "result": "partial",
+      "evidence": "0.2.152 verified automatically: Scripts\\Check.cmd exited 0 (cargo fmt, Clippy zero warnings across tsundoku-core/libtorrent/src-tauri, cargo test: tsundoku_core 1448 passed / 12 ignored including packages/pending/downloads package lifecycle & disk relocation tests, tsundoku_lib 13 passed / 1 ignored, tsundoku_libtorrent 28 passed; tsc -b, eslint --max-warnings 0, Vitest 57 files / 574 passed). Headless Playwright verification against standIns also passed with 0 console errors and 0 page errors (Pending batch panel & DestinationLine New Package, autocomplete & Reuse Destination resurrection banner, collapsible headers under Group By = None, PreviewCard package assignment, Downloads List Package > QueueSource precedence, Rename Edit, and Dissolve Package).",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T23:14:57Z"
+    }
+  ],
+  "created_at": "2026-12-13T23:14:57Z",
+  "updated_at": "2026-12-26T01:12:04Z"
+}

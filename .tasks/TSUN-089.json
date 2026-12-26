@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-089",
+  "aliases": [],
+  "title": "Browser Extension: Non-Invasive Overlay Page Restyling",
+  "description": "## Current\n\ne.g. on Instagram bookmarks it causes the posts to disappear, leaving only the badge. On other sites, the border doesn’t cleanly hug the edges of the images, etc.\n\n## Proposed\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 19000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "8fe2a52e-a45a-4b94-92da-e0cd3506add0",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n1. **Non-Invasive Floating Shadow DOM Overlay Layer**: Stop mutating host page layout CSS (`position: relative !important` / `display: inline-block !important` via `data-tsundoku-pos` / `data-tsundoku-inline-media`) and stop injecting `::after` pseudo-elements onto site `<a>` / `<area>` wrappers. Instead, render status outlines and corner badges inside a single `pointer-events: none` floating Shadow DOM overlay layer positioned directly against each visible media element's (`<img>` / `<video>`) real bounding box (`getBoundingClientRect()`) and computed `border-radius`, kept synchronized via `IntersectionObserver`, `ResizeObserver`, and throttled scroll/rAF updates. This eliminates collapsing Instagram Saved/Bookmark cards and ensures outlines cleanly hug actual image edges on Instagram, X, Pixiv, YouTube, and general sites.\n2. **Presets, Dimming & Minimum Size Filter**:\n   - Keep all 3 presets (**`Dimmed + Badge`**, **`Outline + Badge`**, **`Badge Only`**) plus **Custom CSS** (preserving `data-tsundoku-status` / `data-tsundoku-kind` attributes on stamped elements for user custom CSS).\n   - For **`Dimmed + Badge`**, apply dimming strictly as `opacity` (with hover restore) on the media element itself — never touching `display`, `position`, `overflow`, or box sizing.\n   - Skip restyling tiny icons, buttons, and small avatars below a minimum rendered size threshold (e.g. `< 48px` width or height) so UI chrome isn't cluttered with badges.\n   - Keep inline text-link badges lightweight and non-layout-breaking (skipping layout overrides on plain text links).\n\n**Current state**: `tsundoku/browser-extension/restyle.js` (lines 165–293) injects `[data-tsundoku-pos=\"1\"] { position: relative !important; }` and `[data-tsundoku-inline-media=\"1\"] { display: inline-block !important; }` driven by `page.js` (lines 491–496), which collapses CSS Grid / flex / `position: absolute` cards on Instagram Saved/Bookmarks so posts disappear while leaving only the `::after` badge.\n\n**Assumed, not discussed**: Clean up overlays immediately when an element leaves the viewport, is removed from the DOM, or when Page Restyling is paused/disabled on the current site. Keep `options.html`'s live preview updated to reflect the new overlay rendering cleanly. Add unit tests for geometry/threshold/cleanup logic and a Koma live-browser verification check covering Instagram Saved, X, and Pixiv.\n\n**Effort (`m`)**: Rewrites the restyle rendering layer in `browser-extension/page.js` & `restyle.js` (plus `options.html` preview + extension tests).",
+      "created_at": "2026-12-16T01:41:08Z",
+      "updated_at": "2026-12-16T01:41:08Z"
+    },
+    {
+      "id": "0669d48c-566e-4a0a-8a35-29197df21d14",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented TSUN-089 (v0.2.197, extension 0.5.7): added floating Shadow DOM overlay layer (`tsundoku/browser-extension/restyleOverlay.js`) synced via `IntersectionObserver`, `ResizeObserver`, and rAF scroll/resize listeners with tight-wrapper `border-radius` inheritance, `clip-path` scroll/header masking, modal occlusion hiding, and `>= 48px` minimum media filter; removed `data-tsundoku-pos` and `data-tsundoku-inline-media` layout overrides from `restyle.js` and `page.js`; restricted `dimmed-badge` to opacity-only transitions; updated `options.html`/`options.js` live preview, `manifest.json` (`0.5.7`), and `extension.rs` bundle (`14` files). Verified via `Scripts\\Check.cmd` (1563 core + 19 lib + 20+8 libtorrent + tsc/eslint + 642 Vitest) and live Vite preview of `options.html`.",
+      "created_at": "2026-12-19T00:16:18Z",
+      "updated_at": "2026-12-19T00:16:18Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "subproject": "browser-extension",
+  "review_since": "2026-12-19T00:16:18Z",
+  "created_at": "2026-12-15T00:51:06Z",
+  "updated_at": "2026-12-19T00:16:18Z",
+  "closed_at": null
+}

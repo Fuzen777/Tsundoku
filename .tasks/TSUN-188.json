@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-188",
+  "aliases": [],
+  "title": "Return to Pending or Recent Actionable Tab After Clearing Feeds All New Items",
+  "description": "## Current\n\nSo let’s say user did Downloads > Torrents > Feeds, with 10 elements waiting in pending. \n\nWhen they set feeds to download, instead of returning to sources (which the user may have never been to since we default to all new items when there is something here), they go back to Pending if it’s not empty. If it’s empty, they go back to the most recent tab with pending elements (downloads/torrent). If all are empty, we return them to Pending.\n\nThe goal is to keep the momentum going.\n\n## Proposed\n",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 35000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "08790633-9633-49da-8a66-16d01b2701df",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-26)\n\n1. **Drain trigger**: Navigate away from **Feeds** whenever **All New Items** drains from `> 0` to `0` unlocked new items (via **Download Selected**, **Skip All**, or unfollowing/disabling the last source with new items). Opening **Feeds** while **All New Items** is already empty continues to land on **Feeds → Sources**, and manually clicking **All New Items** while empty stays there.\n2. **Actionable-only definition (aligned with Smart Start Page)**: Both the All New Items return logic and **Settings → General → Interface & Behavior → Start Page → Smart** count only actionable items (ignoring actively running/queued transfers and seeding):\n   - **Pending**: `pendingBadgeCount(pending) > 0` (visible links excluding `failed`, `removedBefore`, and background-checked links).\n   - **Downloads**: `state === \"stopped\" || state === \"failed\"` (paused or failed; ignores `running`, `waiting`, and `done`).\n   - **Torrents**: `state === \"ready\" || state === \"stopped\" || state === \"needsAttention\" || state === \"filesMissing\"` (ready to start, paused, or needing attention; ignores `gettingFileList`, `waiting`, `checking`, `downloading`, `moving`, `seeding`, and `finished`).\n   - **Feeds** (for Smart Start Page): unlocked new items on enabled sources (`newCount(watched, disabledSites) > 0`).\n3. **Return destination order**: When **All New Items** drains to `0`:\n   1. **Pending**, if it has actionable items.\n   2. Otherwise, the most recently visited tab in this session among **Downloads** and **Torrents** that has actionable items.\n   3. Otherwise, the first unvisited tab among **Downloads**, then **Torrents**, that has actionable items.\n   4. Otherwise (all three have no actionable items), **Pending**.\n\n**Current state**:\n- `WatchedView.tsx` runs a `useLayoutEffect` calling `fallsBackToSources` (`watchedSources.ts`) to switch `WatchedArrangement.show` back to `\"sources\"` both on empty mount and on `> 0 -> 0` drain.\n- `App.tsx` tracks only the current `view` (no in-session visit stack yet) and already subscribes to `useQueue()`, `usePendingLinks()`, and `useTorrents()`.\n- `startPage.ts` implements `smartStartView`, currently checking `state !== \"done\"` for Downloads and `state !== \"finished\" && state !== \"seeding\"` for Torrents.\n\n**Assumed, not discussed**:\n- Partial clears under an active type filter (`waiting > 0`) stay in **All New Items**; `Requires Subscription` locked items still do not count toward `waiting`.\n- Navigating away after draining **All New Items** also resets persisted `WatchedArrangement.show` to `\"sources\"` via `changeListArrangements` so reopening **Feeds** while empty lands on **Sources** cleanly and future check findings still auto-switch back to **All New Items**.\n- Track visited views in memory for the current session (seeded with `initialView`, deduplicated most-recent-first) with no new Settings toggle.\n\n**Effort (`s`)**: Focused frontend logic + state wiring in `startPage.ts`, `watchedSources.ts`, `App.tsx`, `WatchedView.tsx`, `strings.ts`, `FEATURES.md`, and Vitest suites; no Rust/core or settings schema changes.",
+      "created_at": "2026-12-26T01:02:38Z",
+      "updated_at": "2026-12-26T01:02:38Z"
+    },
+    {
+      "id": "961a6686-e05a-4b7c-888f-c64a8022c925",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-26)\n\n- **Changes**:\n  - Added shared actionable predicates (`hasActionablePending`, `hasActionableDownloads`, `hasActionableTorrents`), in-session view history tracking (`recordVisitedView`), and return destination selection (`allNewClearedTarget`) in `tsundoku/src/startPage.ts`, and aligned `smartStartView` to the same actionable-only definition.\n  - Replaced `fallsBackToSources` with `emptyAllNewAction` (`\"stay\" | \"sources\" | \"leave\"`) in `tsundoku/src/watchedSources.ts` and wired `onLeaveAllNew` through `App.tsx` and `WatchedView.tsx`: opening an empty All New Items still lands on Sources (and clicking it while empty stays), while draining from `> 0` to `0` resets persisted `watched.show` to `\"sources\"` and jumps to Pending (if actionable), else the most recently visited actionable tab among Downloads/Torrents, else unvisited Downloads then Torrents, else Pending.\n  - Updated `strings.settings.startPage.hints.smart`, `FEATURES.md`, `startPage.test.ts`, and `watchedSources.test.ts`, and bumped patch version `0.3.30` → `0.3.31` (with `package-lock.json` and `Cargo.lock` synced).\n- **Verification**:\n  - `Scripts\\Check.cmd`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `tsundoku_lib` tests (14 passed, 1 ignored) all passed. `tsundoku-core` had 1750 passed / 1 unrelated timing flake (`pixiv_account::tests::fetches_artist_total_works_from_oauth_detail_and_degrades_gracefully`), which passed 1/1 on immediate rerun.\n  - `npm run check`: `tsc -b`, `eslint . --max-warnings 0`, and `vitest run` (88 files, 806 tests) all passed with 0 errors and 0 warnings.\n  - Playwright UI smoke check against Vite stand-ins verified the updated **Start Page → Smart** hint text, draining **Feeds → All New Items (8)** to 0 via two-step **Unfollow** redirecting immediately to **Pending (15)**, and reopening **Feeds** landing on **Sources** with 0 console/page errors.\n- **Decided autonomously**: Kept `leaveAllNew` reading the latest cached React Query arrays (`queryClient.getQueryData`) with hook fallbacks so a rapid drain sees the freshest queue/pending/torrent states; tracked `recentViewsRef` via `useLayoutEffect` to satisfy `eslint-plugin-react-hooks` v7 cleanly.",
+      "created_at": "2026-12-26T01:12:55Z",
+      "updated_at": "2026-12-26T01:12:55Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "created_version": "0.3.30",
+  "done_version": "0.3.31",
+  "changelog_entry": "**Feeds Return Momentum & Smart Start Page** - Clearing the last item in Feeds → All New Items now jumps to Pending or your most recent tab needing attention instead of Sources, and Smart Start Page uses the same actionable-only rule.",
+  "created_at": "2026-12-26T00:50:23Z",
+  "updated_at": "2026-12-26T01:12:55Z",
+  "closed_at": "2026-12-26T01:12:55Z"
+}

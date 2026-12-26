@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-watch-and-keep-picking",
+  "title": "Pending and the Queue: Watch and Keep Picking",
+  "sections": {
+    "main": [
+      {
+        "header": "Watch & Keep Picking Flow",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku v0.2.160 or newer, open an unwatched channel or account (for example https://www.youtube.com/@NASA/videos) in full-page Pending picker mode and click Watch.",
+            "expected": "Cancel, Watch & Keep Picking, and Watch buttons are all visible or reachable by scrolling."
+          },
+          {
+            "id": "m-2",
+            "text": "Select New Content Only and click Watch & Keep Picking.",
+            "expected": "WatchForm closes back to the footer, loaded pages and ticks remain intact, the Pending link stays in Pending, the bottom-left button becomes Watched with a checkmark, and the \"Watching it now. It's in Watched.\" toast with Open Watched appears visibly above the full-page picker footer."
+          }
+        ]
+      },
+      {
+        "header": "Queue Settings & Resume",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Open another unwatched listing (or switch the picker's Container to an unwatched container), tick 2 items, open Watch, select Selected, set a custom Save In subfolder (for example Watched\\{uploader}) and Videos Start As preset (for example Best Audio), and click Watch & Keep Picking.",
+            "expected": "The queued items move to Discarded marked In Downloads, remaining items stay ready, and Videos Start As in the picker defaults to Best Audio."
+          },
+          {
+            "id": "m-4",
+            "text": "Click Watched (or Open Watched) to jump to Watched, then click Pending.",
+            "expected": "The picker resumes right where you left it."
+          },
+          {
+            "id": "m-5",
+            "text": "Without changing the Videos Start As dropdown, queue one more video with Download Selected.",
+            "expected": "The video uses Best Audio and saves into the watched Save In folder instead of folder rules."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Other Watch Scopes",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Repeat Watch & Keep Picking using Latest or Everything Listed instead of Selected.",
+            "expected": "Matching queued items move to Discarded marked In Downloads while remaining items stay ready."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-076"
+  ],
+  "runs": [
+    {
+      "id": "3981fc19-b86d-444d-ac84-eacb0f5b3f88",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed cleanly in v0.2.160 (cargo fmt, clippy with -D warnings, 1487 core + 18 tauri + 28 libtorrent tests, tsc, eslint --max-warnings 0, 597 Vitest tests). Live Vite browser check on http://localhost:1420 verified full-page WatchForm scrolling and direct Watch & Keep Picking clicks for both New Content Only and Selected (across distinct containers), immediate Watched button + toast above the full-page footer, In Downloads flipping under Discarded, Pending picker preservation across Watched navigation, and 0 console/page errors. Real desktop Tauri download file placement via inherited Save In and Videos Start As remains to be verified in the live app.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T16:54:37Z"
+    }
+  ],
+  "created_at": "2026-12-14T16:54:37Z",
+  "updated_at": "2026-12-26T01:12:06Z"
+}

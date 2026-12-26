@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-pick-from-a-channel-playlist-or-account",
+  "title": "Previews and Picking: Pick from a Channel, Playlist or Account",
+  "steps": "Was TESTING.md item 14 · 0.1.57.\n\n1. Paste a YouTube channel (such as `https://www.youtube.com/@NASA`, any tab) → \"Listing the channel's newest videos…\", then its newest 50 videos, newest first, each with a box, thumbnail, title, rough date and length. New ones are ticked; downloaded ones are greyed, unticked and marked Downloaded (hovering says when); queued ones say In Queue.\n2. A playlist is listed whole, in its own order. A `watch?v=…&list=…` link is still that one video.\n3. An Instagram account (`https://www.instagram.com/natgeo/`) lists its newest 50 posts and reels; it can take a minute.\n4. The box at the top ticks all or none and counts them. Download Selected queues each ticked item as its own download, with a rule's preset or the one in Videos Start As.\n5. A channel link pasted with others waits in Pending, under Needs Attention with Pick What to Download. (X accounts are listed since 0.1.134, which Claude tried in the real app.)",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:36Z",
+  "updated_at": "2026-12-10T04:56:36Z"
+}

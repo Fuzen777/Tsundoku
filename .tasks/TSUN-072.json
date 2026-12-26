@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-072",
+  "aliases": [],
+  "title": "Fix Virtualized Masonry Column Seams in Picker and Views",
+  "description": "",
+  "type": "bug",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 4000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "3cb693fd-6702-4ab2-a8d1-b8c2d12dcdeb",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-14 — Already Clear)\n\n**Current state**: `MediaTiles.tsx:129-200` chunks tiles into fixed 4-row blocks (`perBlock = columns * LINES_PER_BLOCK`) and renders an independent flex-column `<TiledItems view=\"masonry\">` per block — producing flat horizontal alignment seams and tall empty vertical gaps under shorter columns at every block boundary (matching the attached screenshot). The same `LINES_PER_BLOCK = 4` chunking affects virtualized Masonry in `VirtualGroupedList` (`Pending`, `Downloads`, `History`).\n\n**Assumed, not discussed**: Replace block-chunked Masonry virtualization with continuous shortest-column virtualized masonry (absolute-positioned tiles computed from `knownShapes` + live `ResizeObserver` height updates, mounting only tiles intersecting `[scrollTop - overscan, scrollTop + viewportHeight + overscan]`, preserving `scrollToKeyRef`, marquee drag selection, keyboard focus, and resize stability) across `MediaTiles` and virtualized Masonry views.\n\n**Effort (`m`)**: Continuous shortest-column masonry virtualizer + integration in `MediaTiles` and virtualized Masonry views + Vitest layout/virtualization tests.",
+      "created_at": "2026-12-14T13:54:02Z",
+      "updated_at": "2026-12-14T13:54:02Z"
+    },
+    {
+      "id": "11a9c19c-e53d-4b41-91bc-e66d4a7f1692",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented continuous shortest-column virtualized masonry (`masonryLayout.ts`, `VirtualMasonry.tsx`, `PageScrollContext` in `virtualRows.ts`) and wired it across `MediaTiles`, `ItemTiles`, `PendingView`, `QueueView`, `QueueTiles`, `HistoryView` (updating infinite scroll lookahead to `distanceToBottom`), `virtualGroups.ts`, and `historyList.ts`. Added unit tests (`masonryLayout.test.ts`, `virtualGroups.test.ts`, `historyList.test.ts`), verified visually via headless Chromium on `localhost:1420` across `?pending=350`, `youtube.com/@NASA`, `x.com/i/history/likes`, and `?history=350` (0 anomalies, exact 8 px vertical gaps, marquee selection + `+/-` resize working, 0 uncaught errors), and verified `Scripts\\Check.cmd` exit 0.",
+      "created_at": "2026-12-14T15:09:23Z",
+      "updated_at": "2026-12-14T15:09:23Z"
+    }
+  ],
+  "effort": "m",
+  "template": "bug",
+  "review_since": "2026-12-14T15:09:23Z",
+  "changelog_entry": "Replaced 4-row block-chunked Masonry virtualization with a continuous shortest-column virtualized layout across Listing Picker, Pending, Downloads, and History (`TSUN-072`).",
+  "files": [
+    {
+      "path": ".tasks/files/TSUN-072/Screenshot 2026-12-14 015941.png"
+    }
+  ],
+  "created_at": "2026-12-14T01:00:13Z",
+  "updated_at": "2026-12-14T15:09:23Z",
+  "closed_at": null
+}

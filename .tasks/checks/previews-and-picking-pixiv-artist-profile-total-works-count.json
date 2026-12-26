@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-pixiv-artist-profile-total-works-count",
+  "title": "Previews and Picking: Pixiv Artist Profile Total Works Count",
+  "sections": {
+    "main": [
+      {
+        "header": "Artist Profile Count",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.187 or newer while signed in to Pixiv in Settings → Accounts → Sign-Ins, paste a Pixiv artist profile link with more than 50 works (e.g., https://www.pixiv.net/users/<id>/artworks) and open its listing picker.",
+            "expected": "The header shows Newest 50 of N posts and Load All (N), matching the artist's total illustrations plus manga count."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Other Pixiv Feeds",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Follow or open a Pixiv bookmark, tag, or Following feed.",
+            "expected": "The feed still loads cleanly without forcing an incorrect total."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-099"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T21:01:37Z",
+  "updated_at": "2026-12-26T01:12:08Z"
+}

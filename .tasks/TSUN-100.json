@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-100",
+  "aliases": [],
+  "title": "Pending: Exclude Failed Links (Needs an Account & Can't Read) From Top-Bar Badge",
+  "description": "",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 30000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "6e82bdb6-800e-4859-a0a9-fc5ee7b2a9ea",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-16)\n\n1. **Exclude All Failed Links From Top-Bar Pending Badge**: Exclude all `link.state === \"failed\"` entries — covering **Needs an Account**, **Can't Read**, and **Nothing to Download** — from the top-bar **Pending** tab badge count (`App.tsx:587`).\n2. **Keep Visible in Pending View**: Failed links remain shown inside the Pending view as before; only the top-bar badge count excludes them. Non-failed pending links (Ready, Needs Attention listings, Needs Password, Downloaded Before, active reading) remain counted in the badge.\n\n**Current state**: `tsundoku/src/App.tsx` (line 587) passes `pending: shownPendingLinks(pending).length` to `ViewTabs`. `tsundoku/src/pendingLinks.ts` defines `shownPendingLinks` (excluding background-checked links), and `PendingView.tsx` (lines 1824–1826) maps `link.state === \"failed\"` into `needsAccount`, `nothingToDownload`, and `failed` (`Can't Read`).\n\n**Assumed, not discussed**: Extract a pure `pendingBadgeCount(links)` helper in `tsundoku/src/pendingLinks.ts` used by `App.tsx`, update `DESIGN.md` if needed, and add unit tests in `pendingLinks.test.ts`.\n\n**Effort (`xs`)**: One pure filter helper in `pendingLinks.ts`, one call-site swap in `App.tsx`, and Vitest tests.",
+      "created_at": "2026-12-16T01:40:49Z",
+      "updated_at": "2026-12-16T01:40:49Z"
+    },
+    {
+      "id": "0c895b0e-1b96-46ca-a813-2d6a4eef1dbb",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-100` (`v0.2.181`):\n- Added `pendingBadgeCount(links)` in `tsundoku/src/pendingLinks.ts` filtering `shownPendingLinks(links)` to exclude `link.state === \"failed\"` (Needs an Account, Can't Read, Nothing to Download) while keeping those links visible inside the Pending view, and wired it in `tsundoku/src/App.tsx`.\n- Added unit tests in `tsundoku/src/pendingLinks.test.ts` and updated `FEATURES.md`, `DESIGN.md`, and `CHANGELOG.md` (`0.2.181`).\n- Verified with `Scripts\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1525 `tsundoku_core` + 12 ignored, 20 + 8 `tsundoku_libtorrent`, 61 Vitest files / 613 tests, 0 warnings/errors) and live Vite browser verification (17 visible Pending items including 4 failed items, top-bar badge accurately displaying 13, 0 console/page errors).",
+      "created_at": "2026-12-18T18:59:35Z",
+      "updated_at": "2026-12-18T18:59:35Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "review_since": "2026-12-18T18:59:35Z",
+  "changelog_entry": "0.2.181: Exclude failed links from top-bar Pending tab badge.",
+  "created_at": "2026-12-16T01:21:27Z",
+  "updated_at": "2026-12-18T18:59:35Z",
+  "closed_at": null
+}

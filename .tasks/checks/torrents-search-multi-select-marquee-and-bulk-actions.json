@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "id": "torrents-search-multi-select-marquee-and-bulk-actions",
+  "title": "Torrents: Search, Multi-Select, Marquee, and Bulk Actions",
+  "sections": {
+    "main": [
+      {
+        "header": "Search & Filtering",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the real Tauri app (0.2.132 or later), open Torrents with multiple live torrents across states (unstarted, downloading, seeding, finished, and mixed files missing or invalid .torrent) and type a keyword matching a torrent's name, tracker, folder, or inner file into Search Torrents.",
+            "expected": "The list filters immediately alongside any active sidebar status filter."
+          },
+          {
+            "id": "m-2",
+            "text": "Click Clear Search.",
+            "expected": "The search filter resets and matching torrents for the active sidebar filter reappear."
+          }
+        ]
+      },
+      {
+        "header": "Multi-Select & Marquee",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Select torrents using checkboxes, Select All, and Shift+click across the Slots, Rings, and Compact layouts.",
+            "expected": "Selection works smoothly across all three layouts and opens the bottom batch panel."
+          },
+          {
+            "id": "m-4",
+            "text": "Click and drag a marquee box over multiple torrents, then release.",
+            "expected": "Dragging does not open single-torrent details, and releasing selects the boxed torrents and opens the bottom batch panel."
+          }
+        ]
+      },
+      {
+        "header": "Bulk Actions & Relocations",
+        "items": [
+          {
+            "id": "m-5",
+            "text": "Open Apply a Rule… from the bottom batch panel on a multi-selection and apply a rule.",
+            "expected": "Manual Rules and Torrent Rules appear above unrelated Other Rules, and the selected rule applies to eligible torrents."
+          },
+          {
+            "id": "m-6",
+            "text": "Run a bulk folder change on a multi-selection that includes started torrents.",
+            "expected": "Started torrents relocate cleanly into the new folder without errors."
+          },
+          {
+            "id": "m-7",
+            "text": "Run bulk lifecycle actions (such as start, pause, or stop) on eligible selected torrents.",
+            "expected": "Selected live torrents update cleanly in the real Tauri app."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Mixed Eligibility",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Mix an ineligible torrent (Files Missing or invalid .torrent) into a multi-selection.",
+            "expected": "The bottom batch panel displays \"Applies to X of Y selected\"."
+          }
+        ]
+      },
+      {
+        "header": "Selection Pruning & Keyboard",
+        "items": [
+          {
+            "id": "s-2",
+            "text": "Change the search query or sidebar status filter while multiple torrents are selected.",
+            "expected": "Any torrents hidden by the new query or filter drop from the selection automatically."
+          },
+          {
+            "id": "s-3",
+            "text": "With torrents selected and focus outside the search box, press Delete, then complete the two-click removal and click Undo.",
+            "expected": "Pressing Delete arms Remove Selected, confirming removes the selected torrents, and Undo restores them."
+          },
+          {
+            "id": "s-4",
+            "text": "Click inside the Search Torrents box while torrents are selected and press Delete.",
+            "expected": "Only text inside the search box is edited, and Remove Selected is not armed."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-042"
+  ],
+  "runs": [
+    {
+      "id": "babc3977-65c2-4309-b6ea-f7d99a79f838",
+      "result": "partial",
+      "evidence": "v0.2.132 (`b1e4e26`): Scripts\\Check.cmd passed (12 lib, 1,344 passed + 12 ignored core, 19+8 libtorrent, tsc -b, eslint --max-warnings 0, 511 Vitest tests across 47 files); Playwright headless Chromium stand-in E2E (`PLAYWRIGHT_TSUN042_OK`) verified search by name/file/tracker/folder + Clear Search, selection pruning across search/filter changes, Delete shortcut focus guard, Slots/Rings/Compact checkboxes, marquee drag + Shift-click + TorrentBatchPanel mixed eligibility note + Hide Details returning to batch panel, Apply a Rule… grouping order (`Manual Rules` -> `Torrent Rules` -> `Other Rules`), multi-select RMB menu, and group checkboxes. Live libtorrent file relocations and two-step confirmations on real torrents remain for user sign-off.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T07:55:06Z"
+    }
+  ],
+  "created_at": "2026-12-13T07:55:06Z",
+  "updated_at": "2026-12-26T01:12:12Z"
+}

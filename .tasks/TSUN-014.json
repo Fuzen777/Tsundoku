@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-014",
+  "aliases": [],
+  "title": "Add \"Open Link\" to the RMB menu",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 10000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-023"
+  ],
+  "comments": [
+    {
+      "id": "3a7e380c-0993-4f36-97c3-35fb3c4c5cc1",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Surfaces**: Add `Open Link` (`ExternalLink` icon, calling existing `openWebPage(url)` in `api.ts`) everywhere items have a web URL:\n   - `PendingView`: tiles + List rows (matching RMB menu added to List rows across Pending, Downloads, and History).\n   - `QueueView` (Downloads): tiles + List rows + `QueueSourceGroup` header (`source.url`).\n   - `WatchedView`: `SourceCard` RMB / ⋯ menu (`source.url`) + `ItemPicker` items (`video.url`).\n   - `ListingPicker`: listed items (`video.url`).\n   - `HistoryView`: tiles + List rows (already has it on tiles and row icon button).\n2. **Consistent label**: Standardize the label to **`\"Open Link\"`** everywhere in `strings.ts`, renaming History's existing `\"Open Source Page\"` to match.\n\n**Current state**: `openWebPage(url)` already exists in `api.ts:1704`. Only `HistoryView` currently exposes it (`Open Source Page`); List rows in Pending, Downloads, and History currently have no RMB menus at all.\n\n**Assumed, not discussed**: Group headings (`Pending` / `Downloads` `GroupHeading`) keep `Copy N Links` and do NOT add bulk \"Open N Links\" to avoid accidentally launching dozens of browser tabs. Coordinates List-row RMB menu plumbing with `@TSUN-023`.\n\n**Effort (`s`)**: String update + wiring `Open Link` across existing and new List-row RMB menus (`PendingView`, `QueueTiles`/`QueueRow`/`QueueSourceGroup`, `WatchedView`, `ListingPicker`, `HistoryView`).",
+      "created_at": "2026-12-11T14:19:43Z",
+      "updated_at": "2026-12-11T14:19:43Z"
+    },
+    {
+      "id": "63927273-15d4-41f2-b5b9-0350babf10b0",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Shipped in 0.2.104: added `strings.openLink` (\"Open Link\", replacing `openSourcePage`), added `Open Link` to tile/item/card/header menus across Downloads (`QueueTiles`, `QueueRow`, `QueueSourceGroup`), Pending (`PendingTile`, `PendingRow`), Watched (`SourceCard`), pickers (`ListingPicker` + `MediaTiles`), and History (`HistoryTile`, `HistoryRow`); wired matching List-row `ContextMenu` on `QueueRow`, `PendingRow`, and `HistoryRow`, guarded in `useContextMenu` with `keepsPageMenu` and `stopPropagation()` so native Cut/Copy/Paste works on inputs and selected text. Updated `queueSources.test.ts`; verified cleanly with `Scripts\\Check.cmd`.",
+      "created_at": "2026-12-11T19:01:58Z",
+      "updated_at": "2026-12-11T19:01:58Z"
+    }
+  ],
+  "effort": "s",
+  "review_since": "2026-12-11T19:01:58Z",
+  "changelog_entry": "Added Open Link to right-click menus across views (replacing Open Source Page in History) and brought matching right-click menus to List rows in Pending, Downloads and History.",
+  "created_at": "2026-12-05T14:59:06Z",
+  "updated_at": "2026-12-11T19:01:58Z",
+  "closed_at": null
+}

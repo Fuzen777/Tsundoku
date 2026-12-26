@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-removed-before-status-category",
+  "title": "Pending and the Queue: Removed Before Status Category",
+  "sections": {
+    "main": [
+      {
+        "header": "Remembering & Re-Adding Removed Links",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.196 or later, paste multiple links (or a link previously removed from Pending) and remove one from Pending.",
+            "expected": "The removed link stays remembered in SQLite and Settings → Advanced → Data & Maintenance → Removed Links increments."
+          },
+          {
+            "id": "m-2",
+            "text": "With Download Right Away turned on, re-add the same link via multi-link Paste, browser Send, or Clipboard Shortcut.",
+            "expected": "It appears under the collapsed Removed Before status heading at the bottom of Pending, excluded from the top-bar Pending badge and Start All, with no automatic download."
+          },
+          {
+            "id": "m-3",
+            "text": "Expand Removed Before and click Start on the row (or paste that single link alone).",
+            "expected": "It moves and downloads normally and clears the remembered removal."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Watch Clipboard & Clearing",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Copy a previously removed link while Watch Clipboard is enabled.",
+            "expected": "Tsundoku stays quiet and does not re-add it automatically."
+          },
+          {
+            "id": "s-2",
+            "text": "Click Clear Removed Links in Settings → Advanced → Data & Maintenance.",
+            "expected": "All remembered removed link entries are forgotten."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-114"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T23:59:23Z",
+  "updated_at": "2026-12-26T01:12:06Z"
+}

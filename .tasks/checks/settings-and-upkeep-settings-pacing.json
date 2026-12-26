@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-settings-pacing",
+  "title": "Settings and Upkeep: Settings → Pacing",
+  "steps": "Was TESTING.md item 37 · 0.1.27, 0.1.77.\n\n1. The card is called Pacing: Instagram's Pause Between Files (5 to 10 seconds for a new copy; a range you saved stays) and the Hourly Limit, then X, Pixiv and Tumblr with empty fields (None).\n2. Give X 3 to 6 seconds, then download an X post with several images → its log shows gallery-dl sleeping between files, and a second X post waits until the first is done while a YouTube video starts. Empty both fields → X posts download at once again.\n3. Paste several X links with the pause set → Pending reads them a few seconds apart.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:56Z",
+  "updated_at": "2026-12-10T04:56:56Z"
+}

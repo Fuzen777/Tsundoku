@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-undo-after-removing",
+  "title": "Pending and the Queue: Undo After Removing",
+  "steps": "Was TESTING.md item 21 · 0.1.48.\n\n1. In Pending, tick two links and Remove Selected → \"Removed 2 links\" shows at the bottom for 8 seconds, with Undo, which puts them back in their places, still ticked, with their presets.\n2. The message stays while the pointer is on it; Escape or its × closes it.\n3. Clear Finished in the Queue → \"Cleared N finished downloads\" with Undo, which puts them back.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:43Z",
+  "updated_at": "2026-12-10T04:56:43Z"
+}

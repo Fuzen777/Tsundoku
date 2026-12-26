@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "history-only-existing-files",
+  "title": "History: Only Existing Files",
+  "steps": "Was TESTING.md item 44 · 0.1.66.\n\n1. History: the checkbox is now a Files list. Rename a downloaded file → Only Missing Files shows it, Only Existing Files hides it and shows the rest; All Files shows both. The count follows, and Select All ticks only what the list shows.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:53Z",
+  "updated_at": "2026-12-10T04:56:53Z"
+}

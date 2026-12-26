@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-remote-zip-peeking-and-selective-downlo",
+  "title": "Previews and Picking: Remote .zip Peeking and Selective Download",
+  "sections": {
+    "main": [
+      {
+        "header": "Default Setting & Manual Inspect",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.219 or newer, open Settings → Downloads → Archives.",
+            "expected": "Inspect Remote ZIP Contents is Off by default."
+          },
+          {
+            "id": "m-2",
+            "text": "Paste a direct HTTP .zip link whose server sends Accept-Ranges: bytes (for example a GitHub release asset .zip or CDN archive) into the Preview Card.",
+            "expected": "An Inspect Contents button appears beside Download without auto-peeking."
+          },
+          {
+            "id": "m-3",
+            "text": "Click Inspect Contents, untick most files leaving 1–2 small files, and click Download.",
+            "expected": "The archive's folder tree appears quickly without downloading the full .zip; only the selected files are fetched and extracted straight into the destination folder, and the rest of the archive is not written to disk."
+          }
+        ]
+      },
+      {
+        "header": "Auto-Peek & Full Download",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Turn On Inspect Remote ZIP Contents (or use a Rule set to Inspect Contents) and paste the same .zip link again.",
+            "expected": "It auto-peeks and ticks only the files left out previously."
+          },
+          {
+            "id": "m-5",
+            "text": "Leave every file ticked and click Download.",
+            "expected": "The whole .zip downloads normally with accurate progress and size."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Fallbacks",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Paste an encrypted .zip or a link on a server that does not support Range requests, triggering Inspect Contents manually if offered.",
+            "expected": "Tsundoku falls back cleanly to downloading the whole .zip, showing a neutral notice if triggered manually."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-130"
+  ],
+  "runs": [
+    {
+      "id": "1ee340f1-64e8-4b09-bcfb-f4fe7ac42314",
+      "result": "partial",
+      "evidence": "0.2.219: Rust checks passed (cargo fmt --check, Clippy -D warnings, tsundoku 19/19, tsundoku-core 1,660/1,660 after standalone rerun of flaky pending burst test in 0.51s — covering remote_zip Stored/Deflate/ZIP64/fallback tests, direct_runner selective Range subset download + mid-entry resume + whole-zip download, preview auto-peek opt-in, rules override, and Pending inspect with History left-out ticks). Frontend checks passed (tsc -b, eslint --max-warnings 0, Vitest 79/79 suites, 722 tests incl. ipcContract.test.ts, remoteZip.test.ts, ruleActions.test.ts). Verified live in Chromium on http://localhost:1420/ (0 console/page errors): Settings -> Archives default Off toggle, Rules -> Advanced tri-state + rule summary labels, Preview Card GameAssets_v2.zip manual Inspect Contents + subset pick (3 of 5 Files, 45.1 MB) + Download queued, encrypted.zip fallback notice, Pending SDK_Bundle_v3.zip auto-expanded SharedFilesList tree. Real-world HTTP server Range tests remain for manual verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T19:54:40Z"
+    }
+  ],
+  "created_at": "2026-12-19T19:54:19Z",
+  "updated_at": "2026-12-26T01:12:08Z"
+}

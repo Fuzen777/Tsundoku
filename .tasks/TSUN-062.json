@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-062",
+  "aliases": [],
+  "title": "Download Scheduler & Post-Completion System Actions",
+  "description": "Schedule active download or bandwidth-limit time windows and optional post-queue system actions (sleep, hibernate, shutdown, or custom script when downloads finish), inspired by Prism.",
+  "type": "feature",
+  "status": "parked",
+  "priority": 4,
+  "labels": [
+    "later"
+  ],
+  "order": 45000.0,
+  "parent": "TSUN-006",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "db7503ee-519e-4c83-8d00-3a3fc34a7a35",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "**Deferred**\n\n- **Why Deferred:** Deferred to Later during 2026-12-13 TSUN-006 Prism audit.\n- **Trigger:** Revisit when unattended overnight queues or time-of-day bandwidth schedules become a priority.",
+      "created_at": "2026-12-13T15:39:21Z",
+      "updated_at": "2026-12-13T15:39:21Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "created_at": "2026-12-13T15:39:08Z",
+  "updated_at": "2026-12-13T15:39:21Z",
+  "closed_at": null
+}

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-bandwidth-in-use-for-x-and-instagram-p",
+  "title": "Pending and the Queue: Bandwidth in Use for X and Instagram Posts",
+  "sections": {
+    "main": [
+      {
+        "header": "Live Transfer Speed",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.157 or newer, start a download of an X or Instagram post or account containing several media files (using the gallery-dl runner).",
+            "expected": "The download begins fetching media files."
+          },
+          {
+            "id": "m-2",
+            "text": "Watch the title-bar Bandwidth in Use meter, its tooltip (\"Downloads: ...\"), and the download row's size and speed text while files download.",
+            "expected": "Live transfer bytes and a non-zero speed update roughly every 0.5 seconds instead of staying at 0 B/s."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Pacing Pauses",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Watch Bandwidth in Use while gallery-dl waits during a site pacing pause (Pacing) between files.",
+            "expected": "Reported download speed settles back to 0 B/s within about 1 second and resumes showing live speed once the next file transfers."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-071"
+  ],
+  "runs": [
+    {
+      "id": "2199725e-b1cc-40ca-abd4-ff2f231a8397",
+      "result": "partial",
+      "evidence": "Verified via Scripts\\Check.cmd (exit 0: process::run_events tick test, PostMeter unit tests covering .part growth / file moves / skipped files / pacing decay / fast completion, and Vitest sizeDetails + bandwidth tests). Live gallery-dl run against real X/Instagram downloads requires confirmation in the desktop app.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T14:32:46Z"
+    }
+  ],
+  "created_at": "2026-12-14T14:32:46Z",
+  "updated_at": "2026-12-26T01:12:04Z"
+}

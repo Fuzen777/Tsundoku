@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "presets-adding-moving-and-deleting-presets",
+  "title": "Presets: Adding, Moving and Deleting Presets",
+  "steps": "Was TESTING.md item 46 · 0.1.68.\n\n1. Presets → Add Preset → \"New Preset\" appears at the end of the list, set up as Best Video, and opens. Rename it.\n2. Move Up and Move Down move the open preset; Move Up is greyed out right under the default, Move Down at the end. The default has neither, and no Delete.\n3. Set as Default on another preset → it jumps to the top with the Default badge, and the previous default can now be moved and deleted.\n4. Delete a built-in such as Best Audio (after making another the default if it was) → a ↺ button appears beside Add Preset; its menu's Put Back Best Audio adds it again as it ships.\n5. The preview card's, Pending's and the rules' preset lists follow the new order.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:51Z",
+  "updated_at": "2026-12-10T04:56:51Z"
+}

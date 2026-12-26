@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "downloads-and-history-smart-open-file-for-unpacked-archives",
+  "title": "Downloads and History: Smart Open File for Unpacked Archives and Multi-File Torrents",
+  "sections": {
+    "main": [
+      {
+        "header": "Unpacked Archives",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.190 or later, download and unpack a multi-file GitHub app archive containing .ico, .dll, README.txt, unins000.exe, and App.exe, then click \"Open File\" (or double-click) in Downloads or History.",
+            "expected": "App.exe launches instead of the .ico file or the uninstaller."
+          }
+        ]
+      },
+      {
+        "header": "Multi-File Torrents",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "Open a multi-file torrent whose first file is a .txt or .nfo alongside a video.",
+            "expected": "The video opens directly instead of the .txt or .nfo file."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Ambiguous & Explicit Actions",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Open an unpacked archive with two unrelated top-level .exe files.",
+            "expected": "The extracted folder opens in File Explorer rather than guessing which executable to run."
+          },
+          {
+            "id": "s-2",
+            "text": "Use \"Show in Folder\" and explicit per-file \"Open\" on a multi-file torrent or unpacked archive.",
+            "expected": "Both actions remain unchanged, opening the containing folder or the specifically chosen file."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-097"
+  ],
+  "runs": [],
+  "created_at": "2026-12-18T21:56:21Z",
+  "updated_at": "2026-12-26T01:12:03Z"
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "portable-copy-and-first-start-update-all",
+  "title": "Portable Copy and First Start: Update All",
+  "steps": "Was TESTING.md item 43 · 0.1.65.\n\n1. Settings → Tools → Update All: each tool's card shows its progress in turn, and the cards' own buttons wait meanwhile. Then it says \"Every tool is up to date.\" or which tools it updated.\n2. With one tool set to your own copy (Choose File…), Update All leaves it alone. Offline, each tool says why it couldn't update, and the rest still go through.\n3. After Check for Updates on ffmpeg found an update, Update All installs it and the card's Update button goes back to Check for Updates.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:56Z",
+  "updated_at": "2026-12-10T04:56:56Z"
+}

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "torrents-compact-unstarted-rows-and-single-row-action-button",
+  "title": "Torrents: Compact Unstarted Rows and Single-Row Action Buttons",
+  "sections": {
+    "main": [
+      {
+        "header": "Unstarted Row Layout",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.140 or newer, add or hold unstarted single-file and multi-file torrents (including ones with some files unticked) in Torrents under Slots and Rings layouts.",
+            "expected": "File count and size sit on Row 1 beside the Title/Tracker (for example \"3 files · 1.2 GB\", \"2 of 3 files · 800 MB\", or \"420.0 MB\"), keeping unstarted ready cards to two rows (TorrentNameLine plus folder/rule line)."
+          }
+        ]
+      },
+      {
+        "header": "Actions & Menus",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "Switch between Slots, Rings, and Compact on finished (6 buttons), seeding, and ready multi-file rows.",
+            "expected": "Action buttons stay strictly on a single non-wrapping line and align cleanly in Compact's wider action column."
+          },
+          {
+            "id": "m-3",
+            "text": "Click ⋯ (More Actions) on finished and ready rows and toggle Show Details / Hide Details.",
+            "expected": "Show Details / Hide Details toggles the bottom details panel, Copy items appear under a \"Copy\" group header, and a hairline divider separates Remove and Delete Files."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Context Menu",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Right-click a finished or ready torrent row.",
+            "expected": "Right-clicking a row still opens the Copy submenu cleanly."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-065"
+  ],
+  "runs": [
+    {
+      "id": "9686fcfb-f683-40a5-8921-d2549a99a257",
+      "result": "partial",
+      "evidence": "Verified in browser E2E (`verify_tsun065.py`: single-row button strip height <= 34px across Slots, Rings, and Compact at 1500x720, 1280x800, and 1024x768; 2-line unstarted ready rows in Slots/Rings; `More Actions` `Show Details` + `Copy` group + divider + right-click `Copy` submenu; 0 console/page errors) and `Scripts\\Check.cmd` (exit 0: `cargo fmt`, Clippy `-D warnings`, 1451 Rust tests, `tsc -b`, `eslint --max-warnings 0`, 54 Vitest files / 544 tests). Live Tauri app visual feel remains for manual verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T16:43:01Z"
+    }
+  ],
+  "created_at": "2026-12-13T16:43:01Z",
+  "updated_at": "2026-12-26T01:12:12Z"
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-readable-names-for-posts-files",
+  "title": "Previews and Picking: Readable Names for Posts' Files",
+  "steps": "Was TESTING.md item 16 · 0.1.40.\n\n1. Download an Instagram post → its files are named like `instagram 2026-11-02 DfPQchkG1tg 1.jpg`: the account's handle, the post's date, its ID and the file's number. An X post's files carry the account's handle too.\n2. Settings → Posts of Images → File Name: the Insert buttons put {account}, {date}, {post}, {number} and {site} at the cursor, the example under the field follows, and Use Default puts it back.\n3. A name without {post} or {number}, with an unknown {word}, or with a `:` isn't saved and says why.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "ddbdd18e-6583-468b-a6bd-319f58463ebb",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.1.40): Claude checked the Instagram names in a real download.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:37Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:37Z",
+  "updated_at": "2026-12-10T04:56:37Z"
+}

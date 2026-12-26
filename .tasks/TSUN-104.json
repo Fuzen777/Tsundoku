@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-104",
+  "aliases": [],
+  "title": "History ⇒ Keep the values rules check (Size, Tracker, Tags, Page, Browser) so their examples show",
+  "description": "Follow-up to TSUN-103, Fuzen's ask: \"Can't we add these to the History?\" about rules checking Tracker or Size showing no examples. Keep with each finished download the values rules matched on, backfill old rows only where honest, and have Examples From History use them, skipping (and counting) rows where a needed value is unknown.",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-103"
+  ],
+  "comments": [
+    {
+      "id": "b0da832a-1d71-464f-8bb4-8bcef29ad52e",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.2.173, commit 7a0f50e on main (no tag).\n\n- Migration 50 `downloads.rule_details` (JSON, key present = known): size (`room::bytes_to_keep`, unknown for a video whose estimate was forgotten), page, fromBrowser, trackers, tags, saved by the queue and torrents at finish. Backfill only where certain (see database.rs); Fuzen's 18 old torrents have no trackers anywhere (left Torrents, hash-only magnets, no .torrent kept).\n- Examples put the kept values back, skip and count rows missing a needed value unless the rule surely fails on kept ones; Source counts as known when the browser can't change its answer. Heading counts checked downloads, a line says how many couldn't be.\n- Found along the way: History dropped `direct`, so Source = Browser never matched in examples (fixed).\n- Pixiv (Fuzen's report): `rules::file_name` appends {post} to a rule's post name lacking it, so real files were \"<tags> 100 110060074.jpg\" (15 downloads, 18 files since 2026-12-16 ~23:57, not renamed). Now no {post} when the rule's folder holds {id}; the For Example line mirrors the core. `tag_list` dedupes names ignoring case (Pixiv's several tags translated as Arknights).\n- Tests: migration, saving, matching, Pixiv names, tag dedupe, file_name, withPostAndNumber. Check.cmd passed (1502 Rust, 609 Vitest).\n- Real app: debug test copy over a read-only copy of his data: Small Browser Downloads (none of 2,971 checked, 29 unchecked), Ex Hentai (1 match, 18 unchecked), Torrents 19, Large Torrents none, Pixiv For Example \"Genshin Impact 1.jpg\"; dark and light fine. No Koma check needed.",
+      "created_at": "2026-12-16T23:14:54Z",
+      "updated_at": "2026-12-16T23:14:54Z"
+    },
+    {
+      "id": "d4cbd8a7-191c-4452-8e9a-5627f18805e3",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "0.2.174 follow-up (Fuzen's report: History 3890/3891 got Settings' name):\n- Cause: 0.2.173 stopped adding `{post}` to a rule's post name when Save In has `{id}`, but `gallery_format` still validated with `check`, which requires `{post}`, so it fell back to Settings' default. Now it takes any name `check_text` passes that has `{number}`/`{numberIfMany}`.\n- 80-char cap lifted for post file names' tag lists: fit to `post_names::name_room` (MAX_PATH 259 minus folder and extension; only NTFS's 255 per name when `LongPathsEnabled` is 1, as on Fuzen-PC), dropping last tags whole. Folders keep 80, cut at a tag.\n- Tested: Check passes; debug test copy over a read-only copy of his data, real download of 153328308 → \"R-18, Blue Archive, 正義実現委員会のモブ, bondage, long gloves, yum!, enamel, thigh-high boots.jpg\", also into a 356-char path (done, in History). The long-paths-off budget is unit-tested only (registry not changed).\n- His affected files, not renamed: History 3890 (153328308, 1 file) and 3891 (153325460, 2 files).",
+      "created_at": "2026-12-16T23:49:56Z",
+      "updated_at": "2026-12-16T23:49:56Z"
+    }
+  ],
+  "template": "feature",
+  "changelog_entry": "History keeps the values rules check (size, page, browser, trackers, tags), so Examples From History works for rules on them; a rule's post file names no longer get the post ID added when its folder has {id}, and tag placeholders list each name once.",
+  "created_at": "2026-12-16T22:38:21Z",
+  "updated_at": "2026-12-16T23:49:56Z",
+  "closed_at": "2026-12-16T23:14:54Z"
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-143",
+  "aliases": [],
+  "title": "UI: Unify All Progress Bars as Border-Hugging With Configurable Height",
+  "description": "## Goal\n\n## Behavior\n\n## Out of Scope\n\n## Notes\n\nSame as the torrent one, so the progress bar is more or less free when it comes to real estate. Also a setting to make it taller.\n",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 36000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "bb82fbfd-bc7b-4cf6-bda1-17ee4c1eef80",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-20)\n\n1. **Configurable Progress Bar Height in Settings → General → Appearance**:\n   - Add `progress_bar_height: ProgressBarHeight` (`Normal` = `4px` [default], `Medium` = `6px`, `Tall` = `8px`) to `AppearanceSettings` (`tsundoku/core/src/settings.rs`, regenerated TS bindings) and expose it as a 3-step `SegmentedControl` in `tsundoku/src/views/settings/AppearanceSection.tsx`.\n   - Apply live via a CSS custom property (`--progress-bar-height` set on `:root` by `theme.ts` / `index.css`, defaulting to `4px`) so every progress bar resizes instantaneously with zero prop-drilling.\n2. **Unify Every Progress Bar Across the App as Border-Hugging**:\n   - Follow `TorrentRowParts.tsx`'s existing `EDGE` pattern (`absolute inset-x-0 bottom-0 overflow-hidden rounded-b-[7px] bg-line` with `h-[var(--progress-bar-height,4px)]`) inside `relative` container cards/rows so progress bars take zero extra vertical layout space.\n   - Apply uniformly across **every** progress bar surface:\n     - `QueueRow.tsx` (running & paused muted downloads)\n     - `QueueTiles.tsx` (running & paused muted tiles, hugging the tile's bottom edge)\n     - `QueueSourceGroup.tsx` & `PackageGroup.tsx` (group header cards)\n     - `WatchedView.tsx` (Feed source cards while checking)\n     - `PreviewCard.tsx` (fetching/reading card)\n     - `ListingPicker.tsx` (refresh progress banner & folded card)\n     - `UpdateBanner.tsx` (update download banner)\n     - `ToolStageProgress.tsx` (Settings → Tools rows, hugging each tool row's bottom border/divider)\n     - `TorrentRowParts.tsx` (`TorrentEdgeBar` and `TorrentPieceBar` in edge mode, wired to `--progress-bar-height` as well).\n\n**Current state**:\n- `TorrentRowParts.tsx` (line 212) already uses a border-hugging `EDGE` bar (`h-1 rounded-b-[7px]`), whereas `ProgressBar.tsx` renders an inline rounded pill bar (`h-1 rounded-full`) that adds vertical height inside `QueueRow`, `QueueSourceGroup`, `PackageGroup`, `WatchedView`, `PreviewCard`, `ListingPicker`, `UpdateBanner`, and `ToolStageProgress`.\n\n**Assumed, not discussed**:\n- Keep `ProgressBar.tsx` supporting `tone=\"accent\"` and `tone=\"muted\"` (for paused downloads), `animate-indeterminate`, 500 ms width easing, and `motion-reduce:transition-none`, with corner rounding matching the host container (`rounded-b-[7px]` on `Card`s, flush `rounded-none` on inner divider rows like `ToolStageProgress`).\n- Ensure parent cards/banners using edge bars carry `relative` (and don't overlap text/controls with `Tall` 8px bars — check tight rows like `UpdateBanner` and `ToolStageProgress`).\n- Keep all UI strings in `tsundoku/src/strings.ts`, update `settingsCatalog.ts`, and add Rust (`AppearanceSettings` default/serde) + Vitest (`AppearanceSection`, `ProgressBar`, `theme.ts`) tests.\n\n**Effort (`s`)**: Small `AppearanceSettings` enum + CSS variable + `ProgressBar` edge mode wired across all 10 progress bar call sites plus tests.",
+      "created_at": "2026-12-20T02:04:17Z",
+      "updated_at": "2026-12-20T02:04:17Z"
+    },
+    {
+      "id": "8396f0e5-1df3-4865-b53a-1ac21a57e24e",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented and fully verified in v0.2.227. Added `ProgressBarHeight` (`Normal` 4px, `Medium` 6px, `Tall` 8px) to `AppearanceSettings` (regenerated `ProgressBarHeight.ts` and `AppearanceSettings.ts`), wired `--progress-bar-height` via `theme.ts` and `index.css`, exposed the segmented control in **Settings → General → Appearance** and `settingsCatalog.ts`, created `tsundoku/src/progressBar.ts`, unified `ProgressBar` and all 10 surfaces (`QueueRow`, `QueueTiles`/`ItemTiles`, `QueueSourceGroup`, `PackageGroup`, `WatchedView`, `PreviewCard`, `ListingPicker`, `UpdateBanner`, `ToolStageProgress`/`ToolsSection`/`SetupView`, `TorrentRowParts`/`TorrentsView`) with dynamic bottom-padding compensation. Verified via `Scripts\\Check.cmd` (19/19 lib, 1665/1668 core + 3/3 timing-sensitive flaky tests passing standalone in 0.50s, `core/bindings` absent), `npm run check` (`tsc -b`, `eslint --max-warnings 0`, 83/83 Vitest / 753 tests), and live Chromium visual/bounding-box verification at 4px, 6px, and 8px across Settings, Downloads (List/Gallery/Masonry), and Torrents (Slots/Rings/Compact) with 0 console/page errors and inspected screenshots. Moved directly to `done` (no manual check needed).",
+      "created_at": "2026-12-20T03:37:07Z",
+      "updated_at": "2026-12-20T03:37:07Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "changelog_entry": "Unify all progress bars as border-hugging bottom-edge bars matching Torrents and add a live Progress Bar Height setting (Normal 4px, Medium 6px, Tall 8px) under Settings → General → Appearance.",
+  "created_at": "2026-12-20T01:35:19Z",
+  "updated_at": "2026-12-20T03:37:07Z",
+  "closed_at": "2026-12-20T03:37:07Z"
+}

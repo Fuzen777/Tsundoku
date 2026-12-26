@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "id": "rules-built-in-skip-from-clipboard-and-leave-to-browser-rule",
+  "title": "Rules: Built-In Skip from Clipboard and Leave to Browser Rules",
+  "sections": {
+    "main": [
+      {
+        "header": "Built-In Rules Layout",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.150 or newer, open Rules and inspect the area below Manual Rules.",
+            "expected": "Skip from Clipboard and Leave to Browser appear below Manual Rules with Built-In badges, empty inactive notes, and no Delete, Duplicate, or Move buttons."
+          }
+        ]
+      },
+      {
+        "header": "Skip from Clipboard",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "Enable Watch Clipboard in Settings under Adding Links, edit Skip from Clipboard to add Site Contains store.steampowered.com (or steampowered.com), confirm a second condition defaults to OR, close the editor, and copy https://store.steampowered.com/app/620.",
+            "expected": "Watch Clipboard silently skips the link with no Pending entry or preview card, and Debug Log under Adding Links logs it as matched Skip from Clipboard."
+          },
+          {
+            "id": "m-3",
+            "text": "Click Turn Off on Skip from Clipboard, copy https://store.steampowered.com/app/620 again, then click Turn On.",
+            "expected": "An Off badge appears while conditions remain visible, the link is picked up while turned Off, and turning it back On restores filtering."
+          }
+        ]
+      },
+      {
+        "header": "Leave to Browser",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Enable Take Browser Downloads in Settings under Browser (and optionally add a matching Automatic Take rule), edit Leave to Browser to add a matching condition such as Link Contains example or Size is under 5 MB, and trigger a matching direct file download.",
+            "expected": "The direct file stays in the browser even over global Take or Automatic rules, and Seen in the Browser in Settings under Browser shows \"Left to the browser by Leave to Browser.\" with no \"Rule 0\"."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Manual Add & Non-Direct Bypass",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "With Skip from Clipboard active and matching store.steampowered.com, add https://store.steampowered.com/app/620 using manual Paste (Ctrl+V), the global clipboard shortcut (Ctrl+Shift+V), and the browser extension's Send This Page.",
+            "expected": "All three manual actions still add the link normally."
+          },
+          {
+            "id": "s-2",
+            "text": "With Leave to Browser active and matching, trigger a .torrent download, click a magnet link, and click Send This Page in the browser.",
+            "expected": ".torrent files, magnet links, and Send This Page are never interrupted by Leave to Browser and still work normally."
+          }
+        ]
+      },
+      {
+        "header": "Test a Link Integration",
+        "items": [
+          {
+            "id": "s-3",
+            "text": "In Rules, run Test a Link with the matching URL, then click \"· Leave to Browser\" and \"· Skip from Clipboard\".",
+            "expected": "Copied Links shows \"Skipped from clipboard · Skip from Clipboard\", and clicking each link scrolls smoothly to its section."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-059"
+  ],
+  "runs": [
+    {
+      "id": "ef7bfe2a-d2d1-48e2-9e4b-d9b7e63063a4",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (1447 tsundoku_core unit tests incl. skip_rules & skip_clipboard_rule, 13 tsundoku_lib tests, libtorrent reads, tsc, eslint --max-warnings 0, 556 Vitest tests) and verify_tsun059.py Playwright UI verification passed with zero console/page errors; commit 102ba0a (v0.2.150).",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T21:17:22Z"
+    }
+  ],
+  "created_at": "2026-12-13T21:17:22Z",
+  "updated_at": "2026-12-26T01:12:09Z"
+}

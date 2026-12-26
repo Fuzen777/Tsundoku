@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-167",
+  "aliases": [],
+  "title": "Rename: Re-Evaluate Rules When Renaming Default-Rule Items",
+  "description": "",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 37000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "5cf535fb-72cb-4f3b-ae16-2ab3c883d7a7",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-21)\n\n1. **Eligibility (\"following default rule\" = Catch-All / Default Folder only)**:\n   - Only re-evaluate rules on rename when **both** conditions hold:\n     1. No manual placement override is set (`folder_chosen == false` / `folder == None`, `package_id == None`, `rule_id == None`).\n     2. Before the rename, the item landed on the built-in **Catch-All** rule (`CATCH_ALL_RULE_ID == \"catch-all\"`) or **Default Download Folder** (`FolderFrom::DownloadFolder` / `DestinationSource::DownloadFolder`) — never an item that already matched a specific non-catch-all rule (so typo fixes on already-categorized files do not bounce them out).\n   - Trigger a destination update only when re-evaluating with the new name resolves to a different folder than the current one.\n2. **Scope across views & item states (Pending, Downloads, Torrents; exclude History)**:\n   - **Pending**: Destination preview (`PendingLinks::present`) and enqueue folder resolution (`DownloadQueue::insert_video` / `add_direct_with` / `insert_post`) already use `custom_name`; also apply `entry.custom_name` to `video.title` before `start_preset(&video, ...)` in `PendingLinks::enqueue` and `start_with_quality` (`tsundoku/core/src/pending/mod.rs`) so title-based preset rules match too.\n   - **Downloads (Queue)** (`tsundoku/core/src/downloads/mod.rs`):\n     - `Waiting` / `Stopped` / `Failed`: when accepted, update `item.folder`, `item.folder_from`, and rule-derived `file_name` (clearing stale `temp_folder`/`progress` if folder changed, matching `dissolve_package` / `set_folder`).\n     - `Running`: record the accepted re-evaluation so completion handling (which already applies `item.custom_name != job.custom_name` on finish) routes/relocates the finished file(s) to the newly matched rule folder.\n     - `Done`: rename on disk and relocate the renamed file(s) via existing `history.move_download_files(...)`, updating `item.folder`, `item.folder_from`, `item.result.file_path`, and History `downloads.file_path` / `download_files.file_path`.\n   - **Torrents** (`tsundoku/core/src/torrents/renaming.rs` + `relocating.rs`):\n     - Unstarted (`Ready`, `download_folder.is_none()`): `present()` already re-evaluates `destination` dynamically from `entry.name`; if the user unchecks the destination toggle in `RenameDialog`, pin the previous folder (`entry.folder = Some(old_folder)`) so unchecking genuinely keeps the torrent in place.\n     - Started (`Downloading` / `Paused` / `Seeding` / `Finished`, `download_folder.is_some()`): determine eligibility from `entry.folder.is_none() && entry.rule_id.is_none()` plus pre-rename `self.destination(&old_video, None)` being Catch-All / `DownloadFolder`; after renaming in libtorrent/disk, when accepted and the newly evaluated folder differs, run the existing relocation flow (`torrents/relocating.rs`, which handles `move_to`, disk/cross-drive moves, `extracted_to` archives, resume data, seeding policy, and History sync).\n   - **History**: Out of scope — stays rename-in-place because History's SQLite schema does not record whether a past download used a custom folder, package, or picked rule.\n3. **`RenameDialog` live preview + checked-by-default toggle**:\n   - When renaming an eligible item in `tsundoku/src/components/RenameDialog.tsx`, live-evaluate (debounced) the candidate destination for the typed name.\n   - If the item is not eligible OR the new name resolves to the same folder, keep `RenameDialog` completely unchanged (zero extra UI noise).\n   - When the new name resolves to a different folder/rule, display an inline **checked-by-default** checkbox showing the target folder and matching rule (e.g., `Move to <folder> (<Rule>)` for started/finished items, or `Save in <folder> (<Rule>)` for unstarted/queued items) so pressing Enter applies both automatically while letting the user preview the match and uncheck to rename in place.\n\n**Current state**:\n- `DownloadQueue::rename` (`tsundoku/core/src/downloads/mod.rs` L2790–2858) updates `item.video.title` / `custom_name` (and renames on disk for `Done`) but never re-evaluates `folder_by_rules` or moves `Done` files, even though `QueueItem` already tracks `folder_chosen`, `package_id`, `rule_id`, and `folder_from` (`FolderFrom::Rule { id }`, `DownloadFolder`, etc.).\n- `Torrents::rename` (`tsundoku/core/src/torrents/renaming.rs` L78–212) renames in libtorrent or on disk and syncs History, but never invokes `torrents/relocating.rs` when `entry.name` changes.\n- `PendingLinks::enqueue` / `start_with_quality` (`tsundoku/core/src/pending/mod.rs` L2539, L2634) pass un-renamed `video` into `start_preset` before `DownloadQueue` substitutes `custom_name`.\n- `RenameDialog` (`tsundoku/src/components/RenameDialog.tsx`) is currently a plain text input with extension badge and no destination preview.\n\n**Assumed, not discussed**:\n- Check destination collisions before moving files on disk; if a move fails after a rename (e.g., collision or locked file), surface a clear error without corrupting History/queue paths (prefer pre-validating target path collision before renaming where feasible).\n- Extend `rename_queue_item` and `rename_torrent` commands with a boolean flag (e.g. `apply_new_destination` / `re_evaluate_rules`) and keep UI copy in `tsundoku/src/strings.ts` (Title Case labels).\n- Add Rust unit/integration tests covering Catch-All vs specific-rule eligibility, Queue `Waiting`/`Running`/`Done` rename + move, Torrent unstarted/started rename + relocate, and Pending `start_preset` with `custom_name`, plus Vitest tests for `RenameDialog` preview/toggle, update `FEATURES.md`, and run `Scripts\\Check.cmd`.\n\n**Effort (`l`)**: Crosses core rule re-evaluation and disk relocation in Downloads (`Waiting`/`Running`/`Done`) and Torrents (unstarted + `relocating.rs`), Pending `start_preset` fix, Tauri command signatures, live-preview `RenameDialog` UI, and Rust + Vitest test coverage.",
+      "created_at": "2026-12-21T02:46:58Z",
+      "updated_at": "2026-12-21T02:46:58Z"
+    },
+    {
+      "id": "b2d746f0-a6ed-4b68-bd53-bdd6f698e27c",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.13. Core: `rename::RenameMove { folder, ruleName }`, `rules::particular_rule`; `DownloadQueue::rename_move` / `rename_following(id, name, follow_rules)` (eligible: not Running, no chosen folder/package/picked rule, folder_from catch-all or download folder, new name matches a non-catch-all rule giving another folder; waiting/stopped/failed start over there, done files move via `history.move_download_files`); `Torrents::rename_move` / `rename_following` (unstarted: placed by name, pinned to the old folder when declined; started: `change_placement` relocates); Pending: `start_preset` sees the custom name. Commands: `rename_queue_item`/`rename_torrent` take `followRules`, plus `queue_rename_move` and `torrent_rename_move`. RenameDialog: debounced preview, \"Follow Rule “…”\" ticked with the folder under it. **Left out vs design**: a Running download isn't offered the move (renames in place, as before); History stays rename-in-place. Tests: queue (waiting decline/accept, done file move), torrents (unstarted decline pins, accept follows), pending (preset by renamed title). Check.cmd passed. Real app (0.3.13 test copy): a catch-all download renamed \"Zoo Lecture\" through the dialog offered Follow Rule “Lectures” and its file moved to downloads\\Lectures\\Zoo Lecture.mp4; a preset-placed one got no offer.",
+      "created_at": "2026-12-24T06:25:30Z",
+      "updated_at": "2026-12-24T06:25:30Z"
+    },
+    {
+      "id": "a94a34ca-7ed9-40ca-94e8-fcc14732ae63",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Follow-up in 0.3.14 (8c1b84d), Fuzen's ask: a **Running** download is offered the move too. `QueueItem::move_when_done` (`PlannedMove`, migration 59) keeps the plan through a pause or restart; `finish` moves the files after recording the download, off the queue's lock. Renaming to another name, or picking a folder or package, drops it; the same name again keeps it.\nAlso fixed: `move_done_files` ignored `MovedFiles.failed`, so a done download whose file was open elsewhere pointed at the new folder while the file stayed. It now stays in its folder and the dialog shows the error. For a running one, a failed move is only written to the debug log.\nTests: plan, save, move, history path, drop, pause; locked file. Real app (0.3.14 test copy): a direct file renamed while downloading finished in its folder, then landed in the rule's folder under its new name.",
+      "created_at": "2026-12-24T09:26:59Z",
+      "updated_at": "2026-12-24T09:26:59Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "created_version": "0.3.4",
+  "done_version": "0.3.13",
+  "changelog_entry": "**Renaming Into a Rule** - Renaming a download or torrent that went to the default folder now offers to move it to the folder of a rule its new name matches.",
+  "created_at": "2026-12-21T02:38:37Z",
+  "updated_at": "2026-12-24T09:26:59Z",
+  "closed_at": "2026-12-24T06:25:30Z"
+}

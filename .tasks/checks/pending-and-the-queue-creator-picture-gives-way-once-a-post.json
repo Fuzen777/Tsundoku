@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-creator-picture-gives-way-once-a-post",
+  "title": "Pending and the Queue: Creator Picture Gives Way Once a Post Opens",
+  "steps": "0.2.100.\n1. With Tsundoku signed out of Fanbox (or not a member on Patreon), paste a post of a creator you support that is for supporters only → its row shows the post's cover (Fanbox) or the creator's round profile picture (Patreon), with the creator's name, under Needs an Account.\n2. Sign in to Fanbox in Settings → Sign-Ins (or become a member on Patreon), then Try Again on the row → the row shows the post's own picture once it's read.\n3. If the post has no picture of its own (a Patreon post of attachments only) → the creator's round picture shows instead.",
+  "expected": "The creator's picture or cover shows while the post can't be read, and the post's own picture replaces it once Tsundoku can read it.",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "910dfe28-94a2-42f3-8a2e-76183b74c8a0",
+      "result": "partial",
+      "evidence": "Debug test copy signed in nowhere: locked Kurzgesagt Patreon posts showed the creator's picture, MuRo's locked Fanbox post (3420366) its cover, free posts their own pictures, a History item without a picture its creator's. The signed-in step needs Fuzen's subscriptions.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T20:54:03Z"
+    }
+  ],
+  "created_at": "2026-12-10T20:54:03Z",
+  "updated_at": "2026-12-10T20:54:03Z"
+}

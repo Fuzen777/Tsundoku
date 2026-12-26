@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-107",
+  "aliases": [],
+  "title": "System: Offer 1-Click Enable Windows Long Paths (UAC + Fallback Instructions)",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 35000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "e19efe72-13f8-4201-b50c-ee0535f5359f",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n1. **Where to Offer Enabling Long Paths**:\n   - **Settings → Downloads → Posts of Images** (where the long-path hint already lives): display live Windows Long Paths status (`Enabled` / `Disabled`) and, when disabled, a 1-click **`Enable Long Paths`** button with a concise note that Windows Explorer and some third-party apps may still struggle past 260 characters.\n   - **Contextual & First-Run Prompt**: Show a dismissible offer/notice when Tsundoku actually truncates a filename for `MAX_PATH` or hits a path-too-long error (and optionally a quiet prompt during First-Run Setup when disabled), with **`Enable Long Paths`** and **`Don't Ask Again`**.\n2. **1-Click UAC Elevation With Safe Fallback**: Clicking **`Enable Long Paths`** triggers a single elevated Windows UAC action (`ShellExecuteW` / `runas` running `reg.exe add HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f`), re-checks `system::long_paths_enabled()` immediately to update the UI, and if UAC is declined/blocked displays copyable elevated PowerShell instructions as a clean fallback.\n3. **Manifest Verification**: Verify Tsundoku's Windows application manifest declares `<longPathAware>true</longPathAware>` so Tsundoku itself honors `LongPathsEnabled` without relying solely on `\\\\?\\` prefixes.\n\n**Current state**: `tsundoku/core/src/system.rs` (lines 21–28) already reads `HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem\\LongPathsEnabled` via `long_paths_enabled()`, and `post_names.rs` (line 176) already adjusts filename truncation based on it, but there is currently no UI status readout or way to enable it.\n\n**Assumed, not discussed**: Persist dismissal (`dismissedLongPathsOffer`) in `settings.json` so `Don't Ask Again` survives restarts. Add Rust unit tests for command/status formatting and Vitest tests for Settings & dismissible notice states, plus a Koma manual check for live UAC elevation on Windows.\n\n**Effort (`m`)**: Tauri Windows UAC helper command + manifest check + Settings readout/button + dismissible truncation/error notice + copyable fallback + tests.",
+      "created_at": "2026-12-18T17:33:25Z",
+      "updated_at": "2026-12-18T17:33:25Z"
+    },
+    {
+      "id": "e64325ed-2440-4481-881d-8580ce3872c5",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented 1-click Windows Long Paths enablement and application manifest (v0.2.195):\n\n- Windows manifest (`tsundoku/src-tauri/windows/app.manifest`, `build.rs`): added Common Controls v6 + `<longPathAware>true</longPathAware>` verified by unit test.\n- Core & Tauri (`system.rs`, `settings.rs`, `post_names.rs`, `downloads/mod.rs`, `src-tauri/src/downloads.rs`, `src-tauri/src/lib.rs`): implemented `long_paths_status`, `enable_long_paths` (`ShellExecuteExW` `runas` on `reg.exe` + outcome classification), `dismiss_long_paths_offer` (`dismissedLongPathsOffer` persisted in `settings.json`), `gallery_format_checked` truncation detection, and `long-paths-needed` queue event emission on truncation / WinError 206 failures.\n- UI (`LongPathsControl.tsx`, `DownloadsSection.tsx`, `App.tsx`, `SetupView.tsx`, `longPaths.ts`, `strings.ts`, `settingsCatalog.ts`, `standIns.ts`): added live status card under Settings → Downloads → Posts of Images, contextual banner with `Later` / `Don't Ask Again`, quiet First-Run Setup offer, and copyable elevated PowerShell fallback.\n- Verification: `Scripts\\Check.cmd` passed (`1561` core tests, `19` app-lib tests, `28` libtorrent tests, `tsc -b`, `eslint --max-warnings 0`, `637` Vitest tests across `64` files); live Vite verification passed contextual banner, UAC-declined fallback + Copy Command, Don't Ask Again dismissal, and Settings card enabling with 0 console errors. Added Koma manual check `settings-and-upkeep-1-click-enable-windows-long-paths` for live UAC elevation on Windows.",
+      "created_at": "2026-12-18T23:36:07Z",
+      "updated_at": "2026-12-18T23:36:07Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-18T23:36:07Z",
+  "changelog_entry": "1-Click Enable Windows Long Paths & Application Manifest (TSUN-107)",
+  "created_at": "2026-12-16T23:38:33Z",
+  "updated_at": "2026-12-18T23:36:07Z",
+  "closed_at": null
+}

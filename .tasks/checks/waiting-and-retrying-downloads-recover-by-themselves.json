@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "waiting-and-retrying-downloads-recover-by-themselves",
+  "title": "Waiting and Retrying: Downloads Recover by Themselves",
+  "steps": "Was TESTING.md item 27 · 0.1.52.\n\n1. Start Big Buck Bunny, then turn the network off until its row changes (yt-dlp retries on its own first, which can take a minute) → \"The connection dropped. Trying again at … (1 of 3).\" with the time left. Try Now starts it at once; with the network back, it continues from what it had.\n2. Pause All stops a waiting row; Resume starts its retries over.\n3. Watch for a Google Drive or Dropbox download limit → it waits 30 minutes, then an hour, two and four, and never fails for it. (MEGA's waits as long as MEGA says since 0.2.8: see 78.)\n\nNot tried against a real dropped connection or host limit.\n\nLinks: Big Buck Bunny: `https://www.youtube.com/watch?v=aqz-KE-bpKQ` (250 MB at 1080p).",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:50Z",
+  "updated_at": "2026-12-10T04:56:50Z"
+}

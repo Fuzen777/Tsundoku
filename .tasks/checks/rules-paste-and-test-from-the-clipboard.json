@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "rules-paste-and-test-from-the-clipboard",
+  "title": "Rules: Paste and Test From the Clipboard",
+  "sections": {
+    "main": [
+      {
+        "header": "Clipboard Link Testing",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.176 or newer, copy a YouTube link (for example https://www.youtube.com/watch?v=jNQXAC9IVRw), open Rules, and click Paste and Test.",
+            "expected": "The field reads the real clipboard link and Test a Link immediately shows its answers."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Alternative Clipboard Contents",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Copy a sentence containing a link (for example \"see https://www.youtube.com/watch?v=jNQXAC9IVRw here\") and click Paste and Test.",
+            "expected": "Only the extracted link is placed in the field and tested."
+          },
+          {
+            "id": "s-2",
+            "text": "Copy plain text that contains no link and click Paste and Test.",
+            "expected": "The message \"The clipboard holds no link.\" is shown."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-110"
+  ],
+  "runs": [
+    {
+      "id": "740acbd7-d26b-4460-95ab-b702a2fada6c",
+      "result": "partial",
+      "evidence": "Debug test copy with a copy of Fuzen's data: pasting into the field (synthetic paste event) tested a YouTube link at once and pulled the link out of surrounding text (pixiv). The button's read of the system clipboard wasn't tried, since writing to the clipboard would reach Fuzen's running copy, which watches it.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-17T01:04:42Z"
+    }
+  ],
+  "created_at": "2026-12-17T01:04:42Z",
+  "updated_at": "2026-12-26T01:12:09Z"
+}

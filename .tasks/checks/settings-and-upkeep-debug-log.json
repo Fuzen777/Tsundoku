@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "settings-and-upkeep-debug-log",
+  "title": "Settings and Upkeep: Debug Log",
+  "steps": "Was TESTING.md item 85 · 0.2.50.\n\n1. Settings → About → Debug Log → On. Add the links that failed when added together but worked one by one, the way you added them then. Open Log → each link's lines say where it came from, how it was read and what came of it; a link that left Pending without a word says why. Send Claude the lines of a link that failed.\n2. Show in Folder → File Explorer (or your folder app) opens `logs\\debug` in the data folder with the log selected.\n3. Advanced → the line under it gives the log's 7 days; it stays on after a restart, and a week later a new log begins beside the previous one.",
+  "expected": "",
+  "tasks": [
+    "TSUN-018"
+  ],
+  "runs": [
+    {
+      "id": "487d370d-d68a-441e-82f6-bc341b74e6e1",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.2.50): Claude tried, in a test copy with a copy of your data: Off, On and Advanced with their lines and saved choice, pasted links (read, couldn't be read, the same video twice), links as from a dropped file (one left without a word as nothing to download), a link on the preview card, and the start line after a restart; it didn't click Open Log or Show in Folder, which open windows on your screen.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:55Z"
+    },
+    {
+      "id": "4a9b8c0b-5658-411b-836d-9b9479b31997",
+      "result": "passed",
+      "evidence": "Validated when marking the task Done.",
+      "author": "Fuzen",
+      "author_type": "human",
+      "ran_at": "2026-12-12T00:40:14Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:55Z",
+  "updated_at": "2026-12-12T00:40:14Z"
+}

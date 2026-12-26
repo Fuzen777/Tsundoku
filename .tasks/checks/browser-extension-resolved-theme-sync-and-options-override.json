@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "browser-extension-resolved-theme-sync-and-options-override",
+  "title": "Browser Extension: Resolved Theme Sync and Options Override",
+  "sections": {
+    "main": [
+      {
+        "header": "Auto Theme Live Sync",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "Run Tsundoku 0.3.1 or later, install or update the packed extension 0.5.15 in Firefox/Zen, and set Tsundoku to \"Auto\" in Settings > Appearance with a distinct accent such as Teal or Rose.",
+            "expected": "Tsundoku follows the current Windows theme using the chosen accent color."
+          },
+          {
+            "id": "m-2",
+            "text": "Switch Windows between Light and Dark mode.",
+            "expected": "The extension popup, Extension Options, in-page toast stack, and floating video download button all follow Tsundoku's rendered light or dark theme live."
+          }
+        ]
+      },
+      {
+        "header": "Options Theme Overrides",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "In Extension Options > Appearance > Theme, cycle through \"Light\", \"Dark\", \"Browser Auto\", and back to \"Follow Tsundoku\".",
+            "expected": "The theme switches immediately for each of the four modes while the chosen accent color stays synced."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Browser Scheme Mismatch",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Set the browser's color scheme opposite to Windows while Tsundoku is on \"Auto\" and the extension is set to \"Follow Tsundoku\".",
+            "expected": "The popup, options, in-page toasts, and floating video button still follow Tsundoku's rendered light or dark theme rather than the browser scheme."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-158"
+  ],
+  "runs": [
+    {
+      "id": "7fa0fcb9-dacf-4c89-bef0-9feb6d3cf5d1",
+      "result": "partial",
+      "evidence": "0.3.1 (ext 0.5.15). Verified Rust core unit tests (resolves_extension_appearance_from_settings_and_system_theme, hello_and_config_sync_appearance_settings, packs_the_extension_for_its_own_helper), Clippy 0 warnings, tsundoku_lib 20/20, tsundoku_core 1719/1720 + standalone pending burst test 1/1 in 0.41s, npm run check 85/85 files (768/768 tests incl. extensionTheme.test.ts), and live Chromium verification of options.html?theme=auto&resolvedTheme=dark&accent=teal (all 4 Theme overrides + zero wrapping) and popup.html?theme=auto&resolvedTheme=light&accent=rose (0 console/page errors, final_step_10.png). Live Firefox/Zen extension install and Windows OS theme switch left for manual check.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-20T22:50:00Z"
+    }
+  ],
+  "created_at": "2026-12-20T22:50:00Z",
+  "updated_at": "2026-12-26T01:12:03Z"
+}

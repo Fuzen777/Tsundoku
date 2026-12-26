@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "adding-links-send-buttons-on-instagram-x-and-youtube",
+  "title": "Adding Links: Send Buttons on Instagram, X and YouTube",
+  "steps": "Was TESTING.md item 10 · 0.1.53.\n\n1. Settings → Adding Links → Copy Userscript, and add it to Tampermonkey or Violentmonkey in Zen as the row explains.\n2. A Send to Tsundoku button shows on Instagram after Share (feed posts, post pages, reels), in each X post's row of actions, beside Share on a YouTube watch page, in a Short's column of actions, and in the corner of YouTube thumbnails on hover (feed, search, channels, the list beside a video).\n3. Clicking one sends that post or video to Pending without opening it, and the button keeps a check while the tab stays open.\n\nKnown: the script updates itself from GitHub's main branch, so it can't until main is pushed and readable.",
+  "expected": "",
+  "tasks": [],
+  "runs": [
+    {
+      "id": "2e951e92-8766-4a7e-a30c-9d36934d7d0e",
+      "result": "partial",
+      "evidence": "From TESTING.md (0.1.53): Claude tried YouTube signed out and Instagram's public post and reel pages in a scripted browser. The signed-in Instagram feed and X weren't tried.",
+      "author": "Claude",
+      "author_type": "agent",
+      "ran_at": "2026-12-10T04:56:35Z"
+    }
+  ],
+  "created_at": "2026-12-10T04:56:35Z",
+  "updated_at": "2026-12-10T04:56:35Z"
+}

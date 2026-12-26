@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-102",
+  "aliases": [],
+  "title": "Feeds: Add Double-Confirmed Unfollow Source Action to All New Items Context Menu",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 32000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "06899788-54ac-4afe-9e26-8874f2bce93d",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n**Current state**: `tsundoku/src/views/WatchedView.tsx` (`AllNewItems`, line 1085) renders `TabbedWatchedPicker` → `ListedItems` (`ListingPicker.tsx`), where each `SourcedItem` carries `sourceId` and `sourceName`. Currently right-clicking an item in **All New Items** only offers item-level actions (`Open Link`, `Copy Link`, `Preview Images`) with no way to unfollow its source.\n\n**Assumed, not discussed**: Pass an optional source-unfollow context-menu action from `AllNewItems` into `ListedItems`, rendering **`Unfollow <SourceName>`** (danger item with `Trash2`) separated from item actions. Guard it with double confirmation: first click inside the context menu turns danger-red (`twoStepConfirm.ts`, \"Click again to unfollow <SourceName>\" with 3s auto-reset, keeping the menu open), and the second click confirms via `SourceCard`'s existing `Unfollow?` confirmation dialog (or removes directly after the two-step red confirmation + confirmation dialog) before calling `removeWatchedSource(item.sourceId)`. Keep all strings in `tsundoku/src/strings.ts` and add Vitest tests.\n\n**Effort (`s`)**: Small callback prop on `ListedItems`/`TabbedWatchedPicker` + double-confirm menu item in `WatchedView.tsx`, `strings.ts`, and Vitest tests.",
+      "created_at": "2026-12-18T17:33:25Z",
+      "updated_at": "2026-12-18T17:33:25Z"
+    },
+    {
+      "id": "a98b7ef5-3229-419b-9766-0521ef48f6ea",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-102` (`v0.2.185`):\n- Added `separatorBefore` divider support to `MenuItem` (`Menu.tsx`, `ContextMenu.tsx`).\n- Added `allNewUnfollowMenuItem` in `tsundoku/src/watchedSources.ts` + strings in `tsundoku/src/strings.ts` (`Unfollow <Source>` / `Click again to unfollow <Source>`, two-step confirm target keyed per `sourceId`).\n- Added optional `extraMenuItems` forwarding through `ListedItems` (`ListingPicker.tsx`) and `TabbedWatchedPicker` (`WatchedView.tsx`), wiring **All New Items** (across List, Masonry, Gallery, and Requires Subscription) to two-step arm in the menu and then confirm via `confirmWithUser` + `removeWatchedSource` without altering `Sources` card item menus.\n- Added browser stand-in support for `removeWatchedSource` in `standIns.ts` / `api.ts`, added Vitest tests in `watchedSources.test.ts`, and updated `FEATURES.md`, `DESIGN.md`, and `CHANGELOG.md` (`0.2.185`).\n- Verified with `Scripts\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1526 `tsundoku_core` + 12 ignored, 20 + 8 `tsundoku_libtorrent`, 61 Vitest files / 615 tests, 0 warnings/errors) and live Vite browser verification across List, Gallery, Requires Subscription, Sources, cancel/confirm unfollow paths (`0` console/page errors).",
+      "created_at": "2026-12-18T20:35:10Z",
+      "updated_at": "2026-12-18T20:35:10Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "review_since": "2026-12-18T20:35:10Z",
+  "changelog_entry": "0.2.185: Add double-confirmed Unfollow Source action to Feeds All New Items context menu.",
+  "created_at": "2026-12-16T04:48:54Z",
+  "updated_at": "2026-12-18T20:35:10Z",
+  "closed_at": null
+}

@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-full-page-picker-bottom-right-buttons-a",
+  "title": "Previews and Picking: Full-Page Picker Bottom-Right Buttons After Custom Toast",
+  "sections": {
+    "main": [
+      {
+        "header": "Toast Dismissal & Click-Through",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the desktop build of Tsundoku v0.2.154 or newer, enable Custom Stacking Notifications in Settings > Notifications, unfocus or minimize Tsundoku, and trigger a notification (for example copying a link with Watch Clipboard on or finishing a download).",
+            "expected": "The custom toast card appears at the bottom-right above the taskbar and auto-dismisses after about 4 seconds or closes when clicked/dismissed."
+          },
+          {
+            "id": "m-2",
+            "text": "Maximize Tsundoku, open Pending, and open a channel, playlist, or account picker in Full Page, then hover and click Download (N) and Download (N) and Load More in the bottom-right corner.",
+            "expected": "Both buttons highlight on hover and act normally, with no invisible overlay swallowing clicks in the bottom-right corner."
+          },
+          {
+            "id": "m-3",
+            "text": "Click Watch at the bottom-left to open the Watch form, then hover and click Cancel (or Watch) at the bottom-right.",
+            "expected": "Both buttons highlight on hover and respond normally, confirming the dismissed toast-overlay window stays hidden."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Manual vs Auto Dismiss",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Repeat the bottom-right button click check after both an auto-dismissed toast (after 4 seconds) and a manually clicked/dismissed toast.",
+            "expected": "Neither dismissal path leaves an invisible click-blocking overlay in the bottom-right corner."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-070"
+  ],
+  "runs": [
+    {
+      "id": "8d2b86ee-571f-41a5-b128-b41a602fdbd4",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed on 0.2.154 (cargo fmt --all --check, cargo clippy --workspace --all-targets -- -D warnings, tsundoku_lib 17 passed / 1 ignored including all 5 toast_overlay::tests unit tests, tsundoku_core 1462 passed / 12 ignored, tsundoku_libtorrent 20+8 passed, tsc -b, eslint --max-warnings 0, Vitest 58 files / 580 tests including ipcContract.test.ts and toastOverlay.test.ts). Live desktop Win32 overlay click-through after real custom toast dismissal remains for user verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T11:11:33Z"
+    },
+    {
+      "id": "dc8188d6-b9c7-4b4f-ae51-836bad0ab5cf",
+      "result": "partial",
+      "evidence": "v0.2.156 Win32 hide_hwnd fix verified via Scripts\\Check.cmd (cargo fmt --all --check, cargo clippy --workspace --all-targets -- -D warnings, tsundoku_lib 18 passed / 1 ignored including win32_show_and_hide_toggles_visibility_and_preserves_exstyle + all 5 other toast_overlay::tests, tsundoku_core 1466 passed / 12 ignored, tsundoku_libtorrent 20+8 passed, tsc -b, eslint --max-warnings 0, Vitest 58 files / 585 tests). Live desktop verification after a real custom toast still remains for user verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-14T14:12:17Z"
+    }
+  ],
+  "created_at": "2026-12-14T11:11:33Z",
+  "updated_at": "2026-12-26T01:12:07Z"
+}

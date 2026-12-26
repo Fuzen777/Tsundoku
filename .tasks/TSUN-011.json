@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-011",
+  "aliases": [],
+  "title": "Pending: Pre-Fetch Needs Attention Profiles (Manual & Automatic)",
+  "description": "So I can pre-fetch several profiles and they’re ready when I want to pick through them. \n\nShould work for single profiles or in bulk, depends on bulk details panel. ",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 1125.0,
+  "parent": null,
+  "blocked_by": [
+    "TSUN-005"
+  ],
+  "related": [
+    "TSUN-023"
+  ],
+  "comments": [
+    {
+      "id": "68601709-debe-4311-8be4-fe733ef4d725",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Scope & depth**: Pre-Fetch loads the **initial page only** (same as opening the picker: newest 50 items / full playlist) for `Needs Attention` (`PendingState::NeedsPicking`) links.\n2. **Persistence across restarts**: Persist pre-fetched listings in SQLite (extending `SavedListings` or a dedicated pending-listing cache pruned when the link leaves Pending) so pre-fetched profiles open instantaneously even after restarting Tsundoku. Already pre-fetched profiles offer **`Re-Fetch`** instead of hiding the action.\n3. **Where it appears**: Single `Needs Attention` item RMB menu (both Tiles and List rows — see `@TSUN-023`), `Needs Attention` group header RMB menu, and the Pending batch details panel (`@TSUN-005`) when `Needs Attention` links are ticked.\n4. **Background execution**: Must NOT reuse `PreviewService::fetch()` directly (which cancels `self.current` / `self.more`). Add a dedicated non-cancelling background pre-fetch queue in core respecting site pacing and 429 cooldowns, showing a spinner/status on each pre-fetching tile/row (with cancellation on Remove) and updating its avatar/title/count live via `useKeptPicker` / persisted cache.\n\n**Current state**: `Needs Attention` holds strictly `NeedsPicking` entries (channels/playlists/accounts). `keptPickers.ts` is session-only in-memory; `SavedListings` (`core/src/listing/saved.rs`) only writes on `fetch_more()` and still hits the network for page 1 on reopen.\n\n**Assumed, not discussed**: Opening a pre-fetched profile opens immediately from the cached initial page without hitting the network again (unless the user chose `Re-Fetch`); `Load More` / `Load 50 New` / `Load All` continue normally from there.\n\n**Effort (`m`)**: Non-cancelling background pre-fetch queue + SQLite persistence/pruning in core, Tauri command + events, and RMB/header/batch-panel UI triggers.",
+      "created_at": "2026-12-11T14:19:43Z",
+      "updated_at": "2026-12-11T14:19:43Z"
+    },
+    {
+      "id": "77e2ed6c-143c-4aff-83a0-dc1213180a83",
+      "author": "Fuzen",
+      "author_type": "human",
+      "body": "Also add a setting to always pre-fetch, opt in ; so they’re ready when the user gets to them.",
+      "created_at": "2026-12-13T13:55:36Z",
+      "updated_at": "2026-12-13T13:55:36Z"
+    },
+    {
+      "id": "1788b81d-9efd-4013-90bd-def58b72f389",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions Update (2026-12-13)\n\nIncorporating Fuzen's opt-in always pre-fetch requirement (all 2026-12-11 decisions — initial page only, SQLite persistence + `Re-Fetch`, dedicated non-cancelling background queue, item/group-header/batch-panel triggers — remain in force):\n\n1. **Opt-in setting**: Add **`Pre-Fetch Profiles Automatically`** (off by default) to `AddingSettings` (`Settings → Adding Links` alongside `Pick in Full Page`; moves to `General → Interface & Behavior` under `@TSUN-035`).\n2. **Forward-only trigger**: Turning the setting on pre-fetches **new `Needs Attention` links going forward only** — it does not automatically hammer sites for existing un-fetched profiles already sitting in Pending (the user can bulk Pre-Fetch existing ones in one click).\n3. **Origin scope**: Covers **all origins** that land in `Needs Attention` (pasted, browser-sent, clipboard-caught, dropped files), paced per site through the shared background pre-fetch queue.\n\n**Current state**: `TSUN-005` (`PendingBatchPanel`) shipped in `v0.2.114` (currently in `Review`), so all three manual trigger surfaces (item RMB, `Needs Attention` group header RMB, and batch details panel) are in place.\n\n**Assumed, not discussed**: Automatic pre-fetching shares the same per-site paced queue, respects 429 cooldown holds, Pixiv warning holds, and `Pause Everything` (when downloads/queue are paused), cancels cleanly if the user removes the link or opens its picker manually, and leaves failed links in `Needs Attention` with a subtle retry/error hint without blocking manual opening.",
+      "created_at": "2026-12-13T15:39:07Z",
+      "updated_at": "2026-12-13T15:39:07Z"
+    },
+    {
+      "id": "6e400390-4d3d-419a-bdde-18a82bb4715a",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Shipped TSUN-011 in v0.2.144 (commit `567416d`, tag `v0.2.144`).\n\n- Implemented non-cancelling `LinkReader::read_listing`, background `PrefetchState` / `prefetch_queue` scheduler in `PendingLinks` (reusing SQLite `pending_listings` across restarts, `merge_refresh` on Re-Fetch, site concurrency & pacing, 429 cooldown re-queue with live holds, and `Pause Everything` gating with manual bypass/promotion), plus `AddingSettings::prefetch_profiles` (off by default, forward-only).\n- Added Tauri commands (`prefetch_pending_links`, `cancel_pending_prefetch`), picker-open auto-cancellation of active pre-fetches, `PendingView` row/tile/heading actions, `PendingBatchPanel` Pre-Fetch / Re-Fetch / Cancel Pre-Fetch buttons, and Settings -> Adding Links -> **Pre-Fetch Profiles Automatically**.\n- Verified with `Scripts\\Check.cmd` (all Rust & TS/Vitest suites passing), 4 new core `pending::tests` covering save/restart/merge/cancel/429/auto/Pause Everything, and Playwright UI verification (`verify_tsun011.py`). Created manual Koma check and moved task to Review.",
+      "created_at": "2026-12-13T18:48:47Z",
+      "updated_at": "2026-12-13T18:48:47Z"
+    }
+  ],
+  "effort": "m",
+  "review_since": "2026-12-13T18:48:47Z",
+  "changelog_entry": "Added manual Pre-Fetch, Re-Fetch, and Cancel Pre-Fetch actions plus an opt-in Pre-Fetch Profiles Automatically setting for Needs Attention profiles in Pending (TSUN-011).",
+  "created_at": "2026-11-30T03:39:37Z",
+  "updated_at": "2026-12-13T18:48:47Z",
+  "closed_at": null
+}

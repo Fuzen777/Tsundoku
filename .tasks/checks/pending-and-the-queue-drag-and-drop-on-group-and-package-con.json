@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-drag-and-drop-on-group-and-package-con",
+  "title": "Pending and the Queue: Drag-and-Drop on Group and Package Content Rows",
+  "sections": {
+    "main": [
+      {
+        "header": "Cohesive Zone Highlights",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.3.24 or newer, open Pending with at least one collapsible Package grouped by Rule (also test Folder and nested Status + Rule) in List, Masonry, and Gallery views, and begin dragging a link card or tile.",
+            "expected": "No noisy always-on dashed outlines appear on groups or headers while dragging."
+          },
+          {
+            "id": "m-2",
+            "text": "Hover the dragged item over a droppable group's content rows or tiles (not just its heading), then drop it.",
+            "expected": "The whole group zone (heading plus rows/tiles) highlights as one cohesive accent block, and dropping assigns the link to that group."
+          },
+          {
+            "id": "m-3",
+            "text": "Hover the dragged item over a Package card or its indented member rows/tiles inside a Rule or Folder group, then drop a link from elsewhere.",
+            "expected": "Only the Package zone highlights (inner-over-outer precedence), and dropping moves the link into the Package."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Precedence & Non-Droppable Targets",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Drag a link already inside a Package and hover or drop it over that same Package's card or member rows/tiles.",
+            "expected": "No highlight appears and the drop is a no-op, never falling through to the outer Rule or Folder group."
+          },
+          {
+            "id": "s-2",
+            "text": "Hover the dragged item over a collapsed group or package header, a droppable Sidebar chapter, and non-droppable groups (Site, Status, Needs Attention).",
+            "expected": "Collapsed headers and droppable Sidebar chapters highlight cleanly and accept drops; non-droppable groups never highlight."
+          }
+        ]
+      },
+      {
+        "header": "Virtualized Lists",
+        "items": [
+          {
+            "id": "s-3",
+            "text": "Test with more than 300 links in Pending (or temporarily lower Virtualize Lists Above in Settings > Advanced > Performance) and drag while hovering rows/tiles and auto-scrolling.",
+            "expected": "Hovering any row or tile highlights the group or package seamlessly without horizontal seams between rows and stays synced while auto-scrolling."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-168"
+  ],
+  "runs": [
+    {
+      "id": "ff7d9380-9d15-4f72-983b-9be3ba09b1b5",
+      "result": "partial",
+      "evidence": "Scripts\\Check.cmd passed (RUST_TEST_THREADS=4) including new Vitest tests in pendingDrag.test.ts and virtualGroups.test.ts for inner-over-outer precedence, no-op own-package drops, virtualized dropId propagation, and drop zone edge calculation. Pointer drag feel and visual cohesion need human check in the running app.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-25T02:25:21Z"
+    }
+  ],
+  "created_at": "2026-12-25T02:25:21Z",
+  "updated_at": "2026-12-26T01:12:05Z"
+}

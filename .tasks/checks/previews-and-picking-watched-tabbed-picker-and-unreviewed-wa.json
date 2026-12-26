@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-watched-tabbed-picker-and-unreviewed-wa",
+  "title": "Previews and Picking: Watched Tabbed Picker and Unreviewed Warning",
+  "sections": {
+    "main": [
+      {
+        "header": "Unified Tab Bar & Undo",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.111 or newer, set at least one watched source to New Items Start: Ticked and another to Unticked with new items on both (plus at least one locked Fanbox post if available), then open Watched → All New Items.",
+            "expected": "The unified tab bar shows Selected (n), Unreviewed (n), Discarded (n), and Requires Subscription (n) when locked posts exist, opening on Selected when Selected has items or directly on Unreviewed when Selected is empty."
+          },
+          {
+            "id": "m-2",
+            "text": "In Selected, untick an item, then click Undo.",
+            "expected": "Unticking moves the item immediately to Discarded, and Undo returns it to Selected."
+          }
+        ]
+      },
+      {
+        "header": "Unreviewed Warning & Bulk Selection",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Without visiting Unreviewed while Unreviewed has items, click Download Selected and then Skip All (cancelling each dialog).",
+            "expected": "Both prompt with a confirmation dialog warning about skipping unreviewed items."
+          },
+          {
+            "id": "m-4",
+            "text": "Visit Unreviewed, tick one item, click Select All in Unreviewed, then click Undo.",
+            "expected": "The ticked item moves to Selected, Select All moves all remaining unreviewed items to Selected while keeping Unreviewed (0) visible, Undo returns all those items to Unreviewed, and Download Selected or Skip All now runs without the unreviewed warning."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Tab State & Filters",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Switch to Requires Subscription and back to Selected, Unreviewed, or Discarded.",
+            "expected": "Unsaved ticks and Undo history stay intact."
+          },
+          {
+            "id": "s-2",
+            "text": "Toggle Hide Downloaded on a Watched card or All New Items with an already-downloaded item, then confirm.",
+            "expected": "The item hides from view showing \"· N hidden\", confirming clears it from New with no phantom new count, and items hidden by the type filter stay New."
+          },
+          {
+            "id": "s-3",
+            "text": "In Pending's listing picker and Watched (All New Items and per-source New Items), click Select All on Selected versus Discarded.",
+            "expected": "It acts only on the active tab (Deselect All on Selected, Select All Discarded on Discarded)."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-003"
+  ],
+  "runs": [
+    {
+      "id": "1659494c-7e08-457e-a853-8890d536fadb",
+      "result": "partial",
+      "evidence": "Automated UI checks passed on 0.2.111: npm run check (tsc -b, eslint --max-warnings 0, 444 Vitest tests across 36 files including 11 new tests in pickerTabs.test.ts) and npm run build (vite build). Rust cargo checks were skipped because concurrent unrelated WIP in tsundoku/core/src/ does not currently compile; TSUN-003 made no Rust edits.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-12T14:24:54Z"
+    }
+  ],
+  "created_at": "2026-12-12T14:24:54Z",
+  "updated_at": "2026-12-26T01:12:09Z"
+}

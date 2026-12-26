@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "look-and-feel-accent-color",
+  "title": "Look and Feel: Accent Color",
+  "steps": "Was TESTING.md item 48 · 0.1.70.\n\n1. Pick a Color (the last swatch, with a pipette) → Windows' color picker → pick a bright orange → the app turns orange in both themes, readable, and the swatch gets the check. Pick another swatch and back: the orange is remembered. (0.1.74)\n2. Pick a Color opens Windows' color picker in the real app (it did nothing up to 0.1.80), over the window, starting on the custom color, with the full panel open. The window can't be clicked while it's open. Cancel → nothing changes. OK on a color → the app takes it at once. Add a color to Custom Colors, close, open it again → it's still there (until the app restarts). Not tried in the real app yet. (0.1.81)\n3. Each one reads well in Light and in Dark (white text on filled buttons, links readable on the background). Restart → the accent is there from the first frame.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:32Z",
+  "updated_at": "2026-12-10T04:56:32Z"
+}

@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-marquee-and-shift-click-selection-acro",
+  "title": "Pending and the Queue: Marquee and Shift-Click Selection Across Views",
+  "sections": {
+    "main": [
+      {
+        "header": "Pending Selection",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In the real Tauri WebView2 app (Tsundoku 0.2.131 or later), open Pending with several rows and an expanded Pick Files section (PostFilesStrip / SharedFilesList), then drag inside the inner picker to sweep files.",
+            "expected": "Only inner files toggle and outer Pending rows stay unaffected."
+          },
+          {
+            "id": "m-2",
+            "text": "Sweep across outer Pending rows and release to select them.",
+            "expected": "The marquee box drag smoothly selects the swept rows."
+          },
+          {
+            "id": "m-3",
+            "text": "Switch Pending to Gallery, start a marquee drag over an already-selected tile, then Shift-click checkboxes across rows.",
+            "expected": "Smart deselect previews without opening single-tile DetailsDock, tiles do not trigger native image drag-ghosts, and Shift-click selects the full range."
+          }
+        ]
+      },
+      {
+        "header": "Picker & History Selection",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Open a channel or account picker in Add Links (ListingPicker) or Watched All New Items, drag-deselect multiple items on the Selected tab, release the mouse, then press Undo once.",
+            "expected": "Items remain visible with deselect outlines during the drag without jumping tabs mid-drag, move out only on release, and one Undo restores the whole swept batch."
+          },
+          {
+            "id": "m-5",
+            "text": "Open a History list with 100 or more items and drag from the top rows down into the bottom edge auto-scroll zone.",
+            "expected": "The list scrolls smoothly and selects both the items passed and the items revealed."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Cancellation & Interaction Guards",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Start a marquee sweep across outer Pending rows and press Escape mid-drag.",
+            "expected": "The drag cancels cleanly without changing the selection."
+          },
+          {
+            "id": "s-2",
+            "text": "Start a drag directly on buttons or inputs inside Pending or picker rows.",
+            "expected": "Buttons and inputs keep normal behavior without being hijacked by marquee selection."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-024"
+  ],
+  "runs": [
+    {
+      "id": "c8d7db9d-0e6f-43b7-87d3-4359b7f884c1",
+      "result": "partial",
+      "evidence": "v0.2.131 (`d2c79cd`): Scripts\\Check.cmd passed (12 lib, 1,354 core, 19+8 libtorrent, tsc -b, eslint --max-warnings 0, 501 Vitest tests across 45 files); Playwright headless Chromium stand-in E2E (`PLAYWRIGHT_TSUN024_OK`) verified Pending list/tile/nested scope isolation + Escape + Shift-click, ListingPicker Selected->Discarded smart deselect without mid-drag jump + 1-step Undo, Watched All New Items marquee, and History virtualized edge auto-scroll + Shift-click. Real Tauri WebView2 native feel remains for user sign-off.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T07:30:22Z"
+    }
+  ],
+  "created_at": "2026-12-13T07:30:22Z",
+  "updated_at": "2026-12-26T01:12:05Z"
+}

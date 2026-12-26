@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-108",
+  "aliases": [],
+  "title": "Rules ⇒ {title} without a file's extension, no archive folder inside its own",
+  "description": "Fuzen's report: the Ex Hentai rule (`G:\\Hydrus Network\\Import\\{title}`, Smart unpacking) put torrent \"PoppaChan - Shiori.zip\" in \"Import\\PoppaChan - Shiori.zip\\PoppaChan - Shiori\\\".",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 34000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-104"
+  ],
+  "comments": [
+    {
+      "id": "597b579d-99fc-4c24-853b-2a3921e8fd62",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.2.175, commit dad37d2 on main (no tag).\n- Cause (History 3666, torrent #43, debug log): `{title}` of a single-file torrent is its file name, so the folder was \"Import\\PoppaChan - Shiori.zip\"; Smart put the 14 loose files in a folder named after the archive inside it.\n- `{title}` of a torrent / file host / direct link drops a File Types extension (split parts too); \"Vol. 2.5\" stays. `put_beside` treats a folder already named the archive's stem as its own folder (Smart and Archive Folder), emptying a single same-named top folder into it.\n- Tests: unit tests for both; Check passed (1511 Rust, 609 Vitest). Test copy: a locally made 14-image \"PoppaChan - Shiori.zip\" served on 127.0.0.1 through a copy of his Ex Hentai rule unpacked to \"Import\\PoppaChan - Shiori\\01__1.jpg…\".\n- His files: the images had already left (Hydrus); only empty \"PoppaChan - Shiori.zip\\PoppaChan - Shiori\" folders remain under G:\\Hydrus Network\\Import.",
+      "created_at": "2026-12-17T00:05:24Z",
+      "updated_at": "2026-12-17T00:05:24Z"
+    }
+  ],
+  "template": "feature",
+  "changelog_entry": "{title} of a torrent or file drops its extension, and unpacking no longer makes an archive's folder inside a folder already named after it.",
+  "created_at": "2026-12-17T00:05:12Z",
+  "updated_at": "2026-12-17T00:05:24Z",
+  "closed_at": "2026-12-17T00:05:12Z"
+}

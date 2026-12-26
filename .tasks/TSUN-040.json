@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-040",
+  "aliases": [],
+  "title": "Custom Stacking Notifications (Opt-In)",
+  "description": "## Goal\n\nWindows notifications only come one by one, so when getting multiple links in a short burst, notifications don’t follow, making them effectively useless. Should be an opt in toggle.\n\n## Behavior\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 27000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-038",
+    "TSUN-034"
+  ],
+  "comments": [
+    {
+      "id": "f3a25c9e-3ff4-48a4-8dc1-109d7bee4fef",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-13)\n\n1. **Opt-in toggle & overlay window**: Add an opt-in switch (off by default) in `Settings → Adding Links` alongside the existing notification toggles. When enabled, `background::tell()` (`tsundoku/src-tauri/src/background.rs:893`) routes all notifications (copied/sent links, Click'n'Load, torrents, failures, finished runs, Pixiv warnings, `@TSUN-034` scheduled Watched runs) to Tsundoku's own borderless, transparent, always-on-top, non-focus-stealing (`skip_taskbar`, `WS_EX_NOACTIVATE`, click-through empty space) Tauri toast overlay window instead of Windows toasts. Existing per-event toggles still govern which events fire.\n2. **Burst stacking & coalescing**:\n   - Stack up to **5 visible toast cards** simultaneously (newest slides in smoothly; oldest slides out if full; each card has its own timer pausing on hover).\n   - **Coalesce rapid identical-kind events within ~1s** (updating the matching toast card in-place — e.g. `\"Added 5 links to Pending\"` instead of 5 separate identical cards — while distinct event kinds stack cleanly beside each other).\n3. **Placement, timing, theme & sound**: Fixed sensible defaults (no extra corner/duration/sound settings clutter yet): **bottom-right above the taskbar** on the primary monitor, **~4s auto-dismiss** (paused while hovered), **silent** by default, styled with Tsundoku's Light/Dark theme, Accent color, tone icons, and `prefers-reduced-motion`.\n4. **Visibility & click behavior**: Show only while Tsundoku's main window isn't in front (matching Windows toasts today). Clicking a toast brings Tsundoku to front and navigates to the relevant view (`Pending`, `Downloads`, `Torrents`, or `Watched`); clicking `×` or right-clicking a toast dismisses it without focusing Tsundoku.\n5. **Full-screen / quiet respect**: Query Windows' `SHQueryUserNotificationState` before showing so custom always-on-top toasts never pop up over full-screen games or videos.\n\n**Current state**: All notifications funnel through `background::tell()` using `tauri-plugin-notification` (`@TSUN-038`). No secondary toast overlay window exists yet; `title_bar.rs` / `check_window.rs` provide patterns for auxiliary Windows/Tauri windows.\n\n**Assumed, not discussed**: Hide/destroy the overlay window when the toast stack empties (so no transparent window lingers idle), and keep all toast copy in `strings.ts` / structured payloads rather than raw untranslated strings where practical.\n\n**Effort (`l`)**: New non-focus-stealing transparent Tauri overlay window + Win32 `WS_EX_NOACTIVATE` & `SHQueryUserNotificationState` checks, burst-coalescing notification queue with target-view navigation, React toast-stack UI matching theme/accent/motion, Settings toggle + regenerated bindings, and Rust + Vitest + live test-copy verification.",
+      "created_at": "2026-12-13T02:22:10Z",
+      "updated_at": "2026-12-13T02:22:10Z"
+    },
+    {
+      "id": "8b0a9160-23b7-42bc-a85f-61439782c85b",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Implemented TSUN-040 in `v0.2.134` (commit `4e8a3af`, tag `v0.2.134`, pushed to `origin main`):\n\n1. **Settings & core stack (`toast_stack.rs`)**: Added `AddingSettings::custom_notifications` (default `false`) and pure-Rust `ToastStack` supporting up to 5 visible toast cards with 1s in-place burst coalescing (count + `revision` increments, contextual plural copy, oldest eviction). Tagged `downloads::run::Notice` with `NoticeKind` (`Failed`, `NeedsCheck`, `Finished`).\n2. **Transparent non-activating overlay window (`toast_overlay.rs`)**: Added `\"toast-overlay\"` WebView window anchored bottom-right above the primary taskbar via `SPI_GETWORKAREA` + `GetDpiForWindow`, styled with `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST` and `SWP_NOACTIVATE | SWP_SHOWWINDOW`, suppressed over full-screen/quiet apps via Windows `SHQueryUserNotificationState`, excluded from `tauri-plugin-window-state`, synchronized on theme/accent changes (`appearance-changed`), and destroyed on toggle-off or main window destruction.\n3. **Overlay UI & app routing**: Added `ToastOverlay` (`?window=toasts`) with dynamic `ResizeObserver` sizing, hover-pause 4s timers reset on coalesced updates, `×N` badges, `×`/right-click dismiss, click-to-focus + `\"navigate-to-view\"` routing in `App.tsx`, **Settings → Adding Links → Use Custom Stacking Notifications** toggle, and regenerated TS bindings.\n4. **Verification**: Passed `Scripts\\Check.cmd` (13 lib + 1 ignored, 1,362 core + 12 ignored, 19+8 libtorrent, `tsc -b`, ESLint `--max-warnings 0`, 48 Vitest files / 514 tests) and Playwright browser UI verification (`PLAYWRIGHT_TSUN040_OK`).",
+      "created_at": "2026-12-13T08:38:15Z",
+      "updated_at": "2026-12-13T08:38:15Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-13T08:38:15Z",
+  "changelog_entry": "Add Settings → Adding Links → Use Custom Stacking Notifications (opt-in) to render background notifications in a non-focus-stealing, always-on-top, burst-coalescing toast overlay above the taskbar instead of Windows toasts.",
+  "created_at": "2026-12-13T01:54:17Z",
+  "updated_at": "2026-12-13T08:38:15Z",
+  "closed_at": null
+}

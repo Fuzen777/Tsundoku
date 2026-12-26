@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "torrents-the-release-build-with-libtorrent",
+  "title": "Torrents: The Release Build with libtorrent",
+  "steps": "Was TESTING.md item 88 · 0.2.54. Untried: only a release tag runs it.\n\n1. At the next release, the workflow's Set Up libtorrent step builds Boost, OpenSSL and libtorrent the first time (about 36 minutes, more on GitHub's machines), the build passes, and the installed app reads a magnet link. The release after that restores them from its cache in a minute or two.",
+  "expected": "",
+  "tasks": [
+    "TSUN-006"
+  ],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:45Z",
+  "updated_at": "2026-12-10T04:56:45Z"
+}

@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-130",
+  "aliases": [],
+  "title": "Direct HTTP: Remote .zip Peeking and Selective File Download via HTTP Range",
+  "description": "Inspect the file tree of remote direct HTTP .zip archives using HTTP Range requests (reading only the ~64 KB Central Directory) and download only ticked files from large remote archives, reusing Tsundoku's shared-folder picker with opt-in/opt-out settings and Rules overrides. Inspired by Ghost Downloader 3's zip_pack.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 43000.0,
+  "parent": "TSUN-098",
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "4afbdd4f-f999-4e66-9457-0b5281ee9417",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Opt-in / Opt-out + Rules compatibility**: Add a global setting in **Settings → Downloads** (or **Archives**) for **Inspect Remote ZIP Contents** (default **Off** so auto-peeking is never disruptive unless opted in, switchable to **On** for automatic peeking), plus a matching per-rule tri-state override in **Rules** (*Use Setting* / *Inspect Contents* / *Download Whole Archive*) so specific sites or patterns can opt in or opt out independently.\n2. **Manual on-demand peek**: Whenever auto-peek is Off for a direct `.zip` link that supports `Range`, offer an **Inspect Contents** action on the Preview Card and Pending row so users can peek any specific `.zip` on demand without enabling global auto-peek.\n3. **Range probe & graceful fallback**: Trigger only when `Accept-Ranges: bytes`, known `file_size > 0`, and `.zip` extension / `application/zip` MIME are confirmed. Read only the archive tail (~64 KB for EOCD/ZIP64 + Central Directory, capped at 4 MiB). If the server rejects Range, the archive is encrypted, uses unsupported compression, has unsafe (`..`) paths, or exceeds the 4 MiB Central Directory cap, fall back cleanly to downloading the whole `.zip` normally (with a subtle message if triggered manually).\n4. **Selective download & UI reuse**: Present entries in Tsundoku's existing `SharedFilesList` tree picker (with type filter chips, search filter, and History partial-pick memory). If all files stay ticked, download the full `.zip` normally (respecting unpack rules); if a subset is ticked, fetch only the selected entries' byte ranges (`local_header_offset..window_end`) and extract them directly into the destination folder using the existing Rust `zip` crate.\n\n**Current state**: `tsundoku/core/src/preview.rs` (`try_read_direct_file`) already probes direct `.zip` links; `tsundoku/core/Cargo.toml` already includes `zip = \"9\"`; `tsundoku/src/components/SharedFilesList.tsx` already implements the shared-folder tree picker and type filters.\n\n**Assumed, not discussed**: Global default is **Off** (opt-in) to preserve current `.zip` behavior until enabled globally or via Rules; all UI labels live in `tsundoku/src/strings.ts`.\n\n**Effort (`m`)**: Core Range ZIP Central Directory reader + selective range extractor, global setting + Rules tri-state override + `ts-rs` bindings, Preview/Pending **Inspect Contents** trigger + `SharedFilesList` integration, and Range-server unit tests.",
+      "created_at": "2026-12-19T17:10:40Z",
+      "updated_at": "2026-12-19T17:10:40Z"
+    },
+    {
+      "id": "a8cd9be1-a89a-44fc-842c-c10a4c05cb2a",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Shipped v0.2.219 (TSUN-130): Added remote HTTP .zip Central Directory peeking via Range requests (tail EOCD/ZIP64 + CD capped at 4 MiB) and resumable selective entry download/extraction using `zip`, with global opt-in setting (`Settings → Archives → Inspect Remote ZIP Contents`, default Off), per-rule tri-state override in Rules & Test a Link, manual `Inspect Contents` buttons on Preview Card and Pending rows, SharedFilesList reuse with History left-out ticks, true `archive_size` preservation for whole-zip fallback, and graceful fallback handling. Verified with Check.cmd (all Rust tests passing, flaky pending burst test passed standalone in 0.51s), npm run check (79/79 suites, 722 tests), and live Chromium UI verification (0 console/page errors). Linked check `previews-and-picking-remote-zip-peeking-and-selective-downlo` with partial agent run.",
+      "created_at": "2026-12-19T19:54:40Z",
+      "updated_at": "2026-12-19T19:54:40Z"
+    }
+  ],
+  "effort": "m",
+  "template": "feature",
+  "review_since": "2026-12-19T19:54:40Z",
+  "created_at": "2026-12-19T17:10:16Z",
+  "updated_at": "2026-12-19T19:54:40Z",
+  "closed_at": null
+}

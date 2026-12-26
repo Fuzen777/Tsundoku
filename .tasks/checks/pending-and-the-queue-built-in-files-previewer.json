@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-built-in-files-previewer",
+  "title": "Pending and the Queue: Built-In Files Previewer",
+  "sections": {
+    "main": [
+      {
+        "header": "Previewer Across Views",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.137 or newer, download or locate real files across types: images (.jpg, .png, .svg, plus .heic/.tiff if available), video (.mp4 and .mkv with non-AAC/VP9 or surround audio), audio (.mp3/.flac), .pdf, text (Markdown, .txt, .json, .nfo), .epub, .cbz/.cbr, and locked or split .zip/.7z/.rar archives.",
+            "expected": "Sample files across all listed format families are ready to preview."
+          },
+          {
+            "id": "m-2",
+            "text": "Open previews via the Preview button, pressing Space while focused, and middle-clicking in Downloads, History (rows, tiles, expanded post files), Already Downloaded, Watched (Latest Downloads), and Torrents (rows, Details header, and Show Files for multi-file completed torrents).",
+            "expected": "The built-in lightbox opens cleanly below the title bar for all supported formats, arrows and Escape work, and middle-click does not trigger OS autoscroll or leave focus behind."
+          }
+        ]
+      },
+      {
+        "header": "Documents & Archives",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Preview a .pdf and an .svg file in the lightbox.",
+            "expected": "PDF loads in the native WebView2 viewer via preview.localhost without Tauri IPC access, and SVG zooms and pans safely via an img element."
+          },
+          {
+            "id": "m-4",
+            "text": "Preview a password-protected .zip when no saved password fits, unlock it with the valid password, double-click a nested file, and click Back to Archive.",
+            "expected": "It prompts inline for the password, unlocks on the valid password, drills into the nested file, and Back to Archive returns cleanly to the archive listing."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Video Conversion & Read-Only Archives",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Preview an .mkv video, cancel mid-run via Close, then re-open and let ffmpeg finish preparing before closing and re-opening again.",
+            "expected": "Preparation shows progress, cancelling mid-run stops cleanly without leaking cache files, and re-opening after completion hits the cache instantly."
+          },
+          {
+            "id": "s-2",
+            "text": "Preview a password-protected or split .7z or .rar archive.",
+            "expected": "Locked or split archives unlock where supported and display a read-only hint and folder tree."
+          }
+        ]
+      },
+      {
+        "header": "Torrent Actions & Settings",
+        "items": [
+          {
+            "id": "s-3",
+            "text": "On completed torrents and completed picked files in Show Files, click Open File and Show in Folder.",
+            "expected": "Open File launches the default app and Show in Folder highlights the file in File Explorer or the configured file manager."
+          },
+          {
+            "id": "s-4",
+            "text": "In Settings > Downloads, enable Double-Click Opens Built-In Previewer, then double-click finished rows/tiles and click Watched Latest Downloads thumbnails.",
+            "expected": "The built-in previewer opens instead of the default system app across views."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-008"
+  ],
+  "runs": [
+    {
+      "id": "3353ebb3-a6e2-4066-827b-1c002502db15",
+      "result": "partial",
+      "evidence": "Scripts\\\\Check.cmd exited 0 (tsundoku_core 1401 passed, tsundoku_lib 13 passed, tsundoku_libtorrent 28 passed, tsc/eslint/vitest 528 passed) and Playwright stand-in E2E passed across History (Image/Markdown/CBZ/EPUB), Downloads, Watched (Spacebar), Torrents (Open File, Show in Folder, Unsupported .iso, Bonus.zip -> notes.txt drill-down -> Back to Archive -> Escape), and Settings toggle with zero errors.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T11:06:35Z"
+    }
+  ],
+  "created_at": "2026-12-13T11:06:35Z",
+  "updated_at": "2026-12-26T01:12:04Z"
+}

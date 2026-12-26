@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "previews-and-picking-x-bookmarks-likes-instagram-saved-pixiv",
+  "title": "Previews and Picking: X Bookmarks/Likes, Instagram Saved & Pixiv Bookmarks",
+  "sections": {
+    "main": [
+      {
+        "header": "Saved Feeds & Pickers",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.2.148 or newer with Zen/Firefox cookies signed in for X and Instagram and Settings → Sign-Ins → Pixiv signed in, paste https://x.com/i/bookmarks (or a bookmark folder https://x.com/i/bookmarks/<id>) and https://x.com/<your_handle>/likes.",
+            "expected": "Each opens a picker listing photos, videos, and animated GIFs (text-only tweets omitted) in bookmark/like order (older posts bookmarked recently stay at the top), titled X Bookmarks or @<handle> Likes, with original author names and links kept per post; Load More paginates cleanly."
+          },
+          {
+            "id": "m-2",
+            "text": "Paste https://www.instagram.com/<your_handle>/saved/ (or a named saved collection /saved/<collection>/<id>/).",
+            "expected": "Opens a picker titled Instagram Saved or Instagram Saved — <Collection> in saved order with original post authors preserved; downloading picks applies {uploader} and {playlist} rules correctly."
+          },
+          {
+            "id": "m-3",
+            "text": "Paste https://www.pixiv.net/users/<id>/bookmarks/artworks (or ?rest=hide, /artworks/<tag>, or bookmark.php).",
+            "expected": "Opens Pixiv Bookmarks or Pixiv Private Bookmarks in bookmark order."
+          }
+        ]
+      },
+      {
+        "header": "Watching Collections",
+        "items": [
+          {
+            "id": "m-4",
+            "text": "Click Watch on one collection, bookmark an older post on that site later, and run Check Now.",
+            "expected": "The newly saved item appears as new at the top without Wait or date sorting burying it under newer-dated seen posts."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Unsupported URLs",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Paste a Pixiv novels bookmarks link (/bookmarks/novels) or Instagram likes link (/your_activity/interactions/likes/).",
+            "expected": "Both remain unrecognized."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-066"
+  ],
+  "runs": [
+    {
+      "id": "9cb2a163-a60d-4e12-8d28-0e8358c10bfe",
+      "result": "partial",
+      "evidence": "Verified in v0.2.148 (commit a58e926): Scripts\\Check.cmd exited 0 (cargo fmt, clippy -D warnings, cargo test --workspace [1427 core + 13 lib + 8 libtorrent passed], tsc -b, eslint --max-warnings 0, 55 Vitest files / 553 tests passed) including new listing/saved unit tests covering canonical URL normalization & rejection, is_x_media_tab split, collection titles, preserved native bookmark/saved order, multi-author metadata, rate-limit cursor continuation, and before_known_ground Watched checks. Live signed-in gallery-dl extraction left for user check.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-13T20:13:55Z"
+    }
+  ],
+  "created_at": "2026-12-13T20:13:37Z",
+  "updated_at": "2026-12-26T01:12:09Z"
+}

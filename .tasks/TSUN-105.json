@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-105",
+  "aliases": [],
+  "title": "Picker: Add Open Link Button to Listing Picker Header and List Items",
+  "description": "",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 33000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "e7420645-9661-40f5-b11c-a4269aab90c5",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-18)\n\n1. **Picker Header `Open Link` Button**: Add an **`Open Link`** `IconButton` (`ExternalLink` icon, `strings.openLink`) to `ListingPicker`'s header (`tsundoku/src/components/ListingPicker.tsx`, lines 603–630, beside Refresh/Collapse/Close) that opens `shownListing.url` via `openWebPage`.\n2. **Individual Item Access**: Keep `Open Link` in every picker item's right-click context menu (`ListingPicker.tsx` lines 1312 & 1569) and also surface a subtle `Open Link` `IconButton` on picker List-view rows for 1-click access without opening the context menu (matching History/Pending rows).\n\n**Current state**: `ListingPicker.tsx` already imports `openWebPage` and wires `strings.openLink` in the item context menu (lines 1312, 1569), but the listing header itself has no `Open Link` button and List-view rows require right-clicking.\n\n**Assumed, not discussed**: Surface the same header/List-row error handling cleanly (`catch(() => {})` or existing `setError`), and keep `FoldedPicker` compact without crowding it. Add a Vitest test asserting the header `Open Link` button calls `openWebPage(shownListing.url)`.\n\n**Effort (`xs`)**: Minor additions to `ListingPicker.tsx` header & List row plus Vitest assertion; reuses existing `strings.openLink`.",
+      "created_at": "2026-12-18T17:33:25Z",
+      "updated_at": "2026-12-18T17:33:25Z"
+    },
+    {
+      "id": "76fa8958-41b8-4167-9a1a-2d98c7c23ef0",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "body": "Implemented `TSUN-105` (`v0.2.182`):\n- Extracted `openListingLink(url, open)` in `tsundoku/src/listingPicker.ts` and wired direct **Open Link** `IconButton`s (`ExternalLink`, `strings.openLink`) in `tsundoku/src/components/ListingPicker.tsx`: in the listing picker header (beside Refresh/Collapse/Close, keeping `FoldedPicker` compact) and at the trailing edge of each `ListedRow` in List view (outside `<label>` alongside `ImagesBadge` so clicking never toggles the checkbox).\n- Added unit tests in `tsundoku/src/listingPicker.test.ts` and updated `FEATURES.md` and `CHANGELOG.md` (`0.2.182`).\n- Verified with `Scripts\\Check.cmd` (18 `tsundoku_lib` + 1 ignored, 1525 `tsundoku_core` + 12 ignored, 20 + 8 `tsundoku_libtorrent`, 61 Vitest files / 614 tests, 0 warnings/errors) and live Vite browser verification across Pending `ListingPicker` (header, collapsed bar, List rows) and `Feeds → All New Items` multi-image List rows (`0` console/page errors).",
+      "created_at": "2026-12-18T19:34:47Z",
+      "updated_at": "2026-12-18T19:34:47Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "feature",
+  "review_since": "2026-12-18T19:34:47Z",
+  "changelog_entry": "0.2.182: Add Open Link button to Listing Picker header and List item rows.",
+  "created_at": "2026-12-16T22:49:00Z",
+  "updated_at": "2026-12-18T19:34:47Z",
+  "closed_at": null
+}

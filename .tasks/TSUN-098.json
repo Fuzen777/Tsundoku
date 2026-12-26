@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-098",
+  "aliases": [],
+  "title": "See what we can learn from Ghost Downloader 3",
+  "description": "## Goal\n\n## Behavior\n\n## Out of Scope\n\n## Notes\n\n[Ghost-Downloader-3](https://github.com/XiaoYouChR/Ghost-Downloader-3)\n",
+  "type": "feature",
+  "status": "parked",
+  "priority": 1,
+  "labels": [
+    "design",
+    "later"
+  ],
+  "order": 28000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "4a1056c3-a8b9-4bf4-bc88-a7325fdfd912",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "**Deferred**\n\n- **Why Deferred:** Completed Ghost Downloader 3 (v4.6.x) audit on 2026-12-19: split 8 child tasks into Pending (5 agent-ready + 3 browser-extension design tasks), 5 child tasks into Parked (Later), and enriched parked TSUN-061 with GD3's segmented-HTTP blueprint.\n- **Trigger:** Revisit when promoting any parked Ghost Downloader 3 child task to Pending or auditing major new Ghost Downloader releases.",
+      "created_at": "2026-12-19T17:11:14Z",
+      "updated_at": "2026-12-19T17:11:14Z"
+    },
+    {
+      "id": "c21af012-4442-4383-8c87-fc159e83a4fb",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Ghost Downloader 3 Audit & Split Summary (2026-12-19)\n\nCompleted audit of `XiaoYouChR/Ghost-Downloader-3` (`v4.6.x`) against Tsundoku, mirroring `@TSUN-006` (Prism):\n\n1. **Pending (`agent-ready`) — 5 tasks**:\n   - `@TSUN-128` — *Browser Extension: Ignore Extension-Initiated Downloads (byExtensionId)* (`xs`, `quick-win`, `browser-extension`)\n   - `@TSUN-129` — *Downloads: Mid-Download URL Refresh (Relink) Preserving Partial Progress* (`m`)\n   - `@TSUN-130` — *Direct HTTP: Remote .zip Peeking and Selective File Download via HTTP Range* (`m`)\n   - `@TSUN-131` — *Videos: Clip / Time-Range Trimmer in Preview Card and Quality Picker* (`m`)\n   - `@TSUN-132` — *Adding Links: Batch URL Pattern Expansion ([001-100], [a-z], {mp4,mkv})* (`s`, `quick-win`)\n2. **Pending (needs individual extension-UI grill, `design`) — 3 tasks**:\n   - `@TSUN-133` — *Browser Extension: Floating Video Download Button With Passive Stream Attribution* (`m`, `browser-extension`)\n   - `@TSUN-134` — *Browser Extension: Bulk Page Image Scanner Tab in Popup* (`m`, `browser-extension`)\n   - `@TSUN-135` — *Browser Extension: Live Downloads Tab and Progress Indicator in Popup* (`m`, `browser-extension`)\n3. **Parked (`later`) — 5 tasks**:\n   - `@TSUN-136` — *Network: Real-Browser TLS and HTTP/2 Fingerprinting (wreq)* (`l`)\n   - `@TSUN-137` — *Automation: Scriptable CLI and Aria2-Compatible JSON-RPC API* (`l`)\n   - `@TSUN-138` — *Streams: Live Stream Recording and Dedicated HLS/DASH Controls* (`l`)\n   - `@TSUN-139` — *Downloads: Disk Name Conflict Queue and Configurable Collision Policy* (`m`)\n   - `@TSUN-140` — *Protocols & Accelerators: Extra Protocols and Specialized Site Helpers (FTP, eD2k, HuggingFace, arXiv)* (`l`)\n4. **Existing task enriched**:\n   - `@TSUN-061` (*Multi-Connection / Segmented HTTP Downloads*, parked under `@TSUN-006`) updated with GD3's zero-merge pre-allocated writes, binary range sidecar, dynamic work-stealing/adaptive auto-speedup, and throttle degradation blueprint.\n5. **Explicitly skipped / out of scope**:\n   - Global HTTP/SOCKS proxy & preserving server `Last-Modified` timestamps.\n   - Feature Packs dynamic plugin system, Android build, Crowdin/i18n translation pipeline, and per-task floating desktop mini-popups.\n   - *Footnote*: GD3 uses `QuickJS-NG` (~2 MB) instead of Deno (~100 MB) for `yt-dlp` YouTube JS challenges (`docs/adr/0007`); noted for reference only since Tsundoku's Deno setup is already settled.",
+      "created_at": "2026-12-19T17:11:14Z",
+      "updated_at": "2026-12-19T17:11:14Z"
+    }
+  ],
+  "template": "feature",
+  "created_at": "2026-12-16T01:14:43Z",
+  "updated_at": "2026-12-19T17:11:14Z",
+  "closed_at": null
+}

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-184",
+  "aliases": [],
+  "title": "Torrents: Hide Redundant Inline Type Label on Unstarted Rings Rows",
+  "description": "",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 53000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "a1c0740e-de81-4987-b02a-91e7438221f9",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-25)\n\n**Current state**: In `tsundoku/src/views/TorrentsView.tsx` (`TorrentRow`) and `tsundoku/src/components/TorrentRowParts.tsx`, `TorrentRing` falls back to `<TorrentTile>` (which already shows the 40 px file-type icon and tooltip) whenever `torrentRing(torrent, progress)` returns `null` (unstarted torrents or before progress arrives), yet `TorrentNameLine` still receives `details=\"all\"`, rendering the redundant 12 px file-type icon and label (`Archives`, `Videos`, etc.) inline beside the title.\n\n**Assumed, not discussed**: Suppress only the inline file-type icon + label (`kind`) in `TorrentNameLine` whenever Rings is rendering `<TorrentTile>` (`torrentRing(torrent, progress) === null`), keeping file count, size, and tracker on that line and showing the inline type once the progress ring replaces the tile. Add/update unit test coverage and update `DESIGN.md` if needed.\n\n**Effort (`xs`)**: Single prop/condition adjustment in `TorrentsView.tsx` / `TorrentRowParts.tsx` plus a small test.",
+      "created_at": "2026-12-25T00:34:17Z",
+      "updated_at": "2026-12-25T00:34:17Z"
+    },
+    {
+      "id": "a1105d2a-a977-4d87-8e09-96279b4f7e7a",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-25)\n\n- **Changes**: Added `torrentNameShowsKind` in `tsundoku/src/torrents.ts` and an optional `showKind` prop on `TorrentNameLine` (`tsundoku/src/components/TorrentRowParts.tsx`). Updated `TorrentRow` (`tsundoku/src/views/TorrentsView.tsx`) so Rings suppresses only the inline file-type icon and label while `<TorrentTile>` is rendered (`torrentRing(torrent, progress) === null`), keeping file count, size, and tracker visible and restoring the inline type once the progress ring replaces the tile. Updated `DESIGN.md` Layout item 13 and added unit tests in `tsundoku/src/torrents.test.ts`.\n- **Verification**: `Scripts\\Check.cmd` passed (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tsc -b`, `eslint . --max-warnings 0`, and Vitest — 89 files, 792 tests passed). Bumped version to `0.3.18`.",
+      "created_at": "2026-12-25T01:33:27Z",
+      "updated_at": "2026-12-25T01:33:27Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "improvement",
+  "subproject": "torrent",
+  "created_version": "0.3.16",
+  "done_version": "0.3.18",
+  "changelog_entry": "**Torrents** - Hid the duplicate inline file-type label on unstarted Rings rows while the file-type tile is shown.",
+  "created_at": "2026-12-24T22:52:09Z",
+  "updated_at": "2026-12-25T01:33:27Z",
+  "closed_at": "2026-12-25T01:33:27Z"
+}

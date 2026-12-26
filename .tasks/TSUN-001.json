@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-001",
+  "aliases": [],
+  "title": "LMB Rules in the Details panel is not edge aware ; makes the details panel scrollable.",
+  "description": "",
+  "type": "bug",
+  "status": "review",
+  "priority": 8,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 1000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-023"
+  ],
+  "comments": [
+    {
+      "id": "923c1dff-7083-48e6-a9fd-4a1e327e49a2",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-11)\n\n1. **Root cause & fix**: `DetailsDock` (`tsundoku/src/components/DetailsDock.tsx`) uses `max-h-[50vh] overflow-y-auto`, while `<Menu>` (`components/Menu.tsx`) renders an in-flow `<Popover>` (`top-full right-0`) that overflows and triggers scroll inside the dock. Migrate `<Menu>` (or at minimum all `DetailsDock` callers: `DestinationLine`, `TorrentDetailsPanel`, `QueueRow` More Actions, `HistoryRow` More Actions) to portal-based edge-aware `ContextMenu` / `MenuButton`.\n2. **Grouped items & duplicate labels in `ContextMenu.tsx`**: Add `MenuItem.group` section header rendering (used by `ruleChoices()` in `src/ruleChoices.ts` for Manual vs Automatic rules) and index-based keys (`key={index}`) to `ContextMenu.tsx`. This also fixes `torrentMoves.ts` currently dropping Manual/Automatic headers and unblocks `@TSUN-023`.\n\n**Current state**: `MenuButton` (`components/MenuButton.tsx`) already portals `ContextMenu` to `document.body` with edge flip and clamping, and is used for Torrent Copy in `TorrentDetailsPanel`; `DestinationLine` and `TorrentDetailsPanel` Rules pickers still use `<Menu>`.\n\n**Assumed, not discussed**: Migrating `<Menu>` itself to portal via `ContextMenu` (preserving `disabled` support and focus return) is preferred if clean so no popover anywhere in the app can get clipped by scroll containers.\n\n**Effort (`s`)**: Small UI component fix in `ContextMenu.tsx` + `Menu.tsx` / `MenuButton.tsx` + unit tests.",
+      "created_at": "2026-12-11T14:18:29Z",
+      "updated_at": "2026-12-11T14:18:29Z"
+    },
+    {
+      "id": "9fc3062f-2edb-4870-8c5f-06c3e7afeef0",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Shipped in 0.2.104: delegated `Menu` to `MenuButton` (portaled, edge-aware `ContextMenu` with `disabled` prop support forwarded in `DestinationLine`) and rendered `MenuItem.group` section headings (`Manual Rules` / `Automatic Rules`) in `ContextMenu`. Verified cleanly with `Scripts\\Check.cmd` (Rust + UI checks and 420 Vitest tests pass).",
+      "created_at": "2026-12-11T19:01:58Z",
+      "updated_at": "2026-12-11T19:01:58Z"
+    }
+  ],
+  "effort": "s",
+  "review_since": "2026-12-11T19:01:58Z",
+  "changelog_entry": "Fixed dropdown menus (such as Apply a Rule…) in the details panel so they open edge-aware above or beside the trigger instead of making the details panel scroll.",
+  "created_at": "2026-11-28T03:07:12Z",
+  "updated_at": "2026-12-11T19:01:58Z",
+  "closed_at": null
+}

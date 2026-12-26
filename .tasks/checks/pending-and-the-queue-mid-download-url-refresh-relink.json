@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "pending-and-the-queue-mid-download-url-refresh-relink",
+  "title": "Pending and the Queue: Mid-Download URL Refresh (Relink)",
+  "sections": {
+    "main": [
+      {
+        "header": "Relink Entry & Modal",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "On Tsundoku 0.2.217 or later, start a direct HTTP download from a real site or single-file host and pause it after partial progress is on disk.",
+            "expected": "Update Download Link… appears in both the right-click menu and the ⋯ menu."
+          },
+          {
+            "id": "m-2",
+            "text": "Click Update Download Link….",
+            "expected": "The modal displays the file title, partial resume summary, auto-focused New Download Link field, Paste button, and a collapsed Request Headers & Cookies (Optional) section with a privacy note."
+          }
+        ]
+      },
+      {
+        "header": "Link Swap & Privacy",
+        "items": [
+          {
+            "id": "m-3",
+            "text": "Submit a fresh valid link (supplying fresh Cookie, Referer, or custom headers if required).",
+            "expected": "Tsundoku verifies HTTP Range support and exact byte size, swaps the link while preserving partial bytes, resumes from the downloaded offset, finishes with an intact file, and records the old link as a History alias."
+          },
+          {
+            "id": "m-4",
+            "text": "Inspect the debug log and the queue_items database row after submitting custom headers or cookies.",
+            "expected": "No entered Cookie, Referer, or custom header value is persisted or logged."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Expiry & Rejection Handling",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Let a signed download link expire and fail with HTTP 403 or 410.",
+            "expected": "Update Download Link… appears inline inside the error banner as well as in the item menus."
+          },
+          {
+            "id": "s-2",
+            "text": "Submit a wrong-size URL or a server without HTTP Range support in the Update Download Link modal.",
+            "expected": "The modal rejects it inline with a plain-English message and leaves the partial file untouched on disk."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-129"
+  ],
+  "runs": [
+    {
+      "id": "7e59bc96-268f-4636-b922-5f183e7de78a",
+      "result": "partial",
+      "evidence": "0.2.217 verified via Rust (`cargo fmt --check`, `cargo clippy -- -D warnings`, 19/19 app tests, 1,641/1,641 core tests including `downloads::relink::tests` 4/4, `downloads::tests::relink_*` 2/2 with loopback HTTP Range probe, credential stripping on cross-origin redirect, partial file preservation, in-memory custom header resume, SQLite secret check, and History alias recording), frontend (`npm --prefix tsundoku run check`: `tsc -b`, `eslint --max-warnings 0`, 77/77 Vitest suites / 715 tests), and live Chromium (`http://localhost:1420/`): inline FailureFixes visibility, RelinkDialog auto-focus/Paste/headers privacy note, size-mismatch & Range-unsupported errors, successful transition to Waiting, paused LinuxISO_2026.iso context menu + partial resume summary, 0 console/page errors. Live real-site/expired-token download resume remains for Fuzen-PC verification.",
+      "author": "Antigravity",
+      "author_type": "agent",
+      "ran_at": "2026-12-19T18:38:42Z"
+    }
+  ],
+  "created_at": "2026-12-19T18:37:57Z",
+  "updated_at": "2026-12-26T01:12:05Z"
+}

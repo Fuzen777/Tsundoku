@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-030",
+  "aliases": [],
+  "title": "Persist Watched Picker Ticks Across Tabs and Restarts",
+  "description": "## Current\n\ncurrently they have to start again from scratch.\n\n## Proposed\n\nSo the user can do other things, come back and continue ;\n",
+  "type": "improvement",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 19000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-003",
+    "TSUN-025",
+    "TSUN-033"
+  ],
+  "comments": [
+    {
+      "id": "119a75cc-ee6e-42a7-8f42-15d3fbfa2566",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-12)\n\n1. **Persistence lifetime (SQLite across restarts)**: Persist manual tick overrides in SQLite (e.g. a nullable `picked INTEGER` column on `watched_items`: `NULL` = follow default `startsTicked`, `1` = manually ticked, `0` = manually unticked, mirroring `@TSUN-033`'s `pending_listings.ticks` pattern) so half-picked Watched items survive both tab switches and quitting/reopening Tsundoku. Use `useHeldTicks` (or equivalent optimistic state) so rapid clicks feel instant while saving to SQLite.\n2. **Scope & cross-view sync**: Cover **all Watched pickers** — `All New Items` (both `New` and `Requires Subscription` tabs) AND per-source `New Items`, `Requires Subscription`, and `Skipped Before` pickers — synced by item key `(site, video_id)` (updating matching `watched_items` rows in the same state bucket) so ticking/unticking an item in `All New Items` and on a source's own card stays in sync.\n3. **Clearing & pruning**:\n   - When `Download Selected`, `Skip All`, or `Skip Selected` succeeds, clear `picked` only for the acted-on items (items hidden by a type filter or sitting on another tab keep their manual ticks).\n   - Items that leave `new` / `locked` / `skipped` (or whose source is removed) naturally drop their stored override.\n\n**Current state**: `ItemPicker` (`tsundoku/src/views/WatchedView.tsx:893`) holds `chosen: ReadonlyMap<string, boolean>` in local component state, and `WatchedView` unmounts whenever switching top-level tabs (`App.tsx:657`), `Sources` ↔ `All New Items`, or `New` ↔ `Requires Subscription` (`key=\"new\"` / `key=\"locked\"`).\n\n**Assumed, not discussed**: Also keep the active `All New Items` sub-tab (`New` vs `Requires Subscription`) and active `ItemTypeFilter` in module-level memory across tab switches (matching `foldedGroups.ts`), and structure the stored state cleanly to integrate with `@TSUN-003`'s `Selected`/`Unreviewed`/`Discarded` tabs and `Undo` stack.\n\n**Effort (`m`)**: DB migration (`watched_items.picked`), core save/clear command + Tauri wiring + regenerated TS bindings, optimistic synced hook across all Watched pickers, and Rust + Vitest tests (removed `quick-win` due to SQLite persistence scope).",
+      "created_at": "2026-12-12T13:52:40Z",
+      "updated_at": "2026-12-12T13:52:40Z"
+    },
+    {
+      "id": "0f5cd9ea-36ea-4f4e-a964-793b42cfe2cb",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Folded from TSUN-047 (2026-12-13)\n\n- **Preserve `Discarded` / `Selected` across checks**: Running `Check Now` or `Check All` (including when `showAllNewWhenFound` in `tsundoku/src/queueEvents.ts:145` switches `Watched` from `Sources` to `All New Items`) must **never reset** existing items' manual `Selected` / `Discarded` state back to their default bucket — a check only adds newly discovered items using the source's `NewItemsStart` while existing `watched_items` keep their persisted `picked` override (`watched/store.rs:474` already uses `INSERT OR IGNORE`).\n- **Verification**: Include a regression test verifying that unticking/discarding items in `Sources` or `All New Items` and then running a check that discovers new items keeps the previously discarded items in `Discarded`.",
+      "created_at": "2026-12-13T03:12:18Z",
+      "updated_at": "2026-12-13T03:12:18Z"
+    },
+    {
+      "id": "54908b02-fb96-427f-9fa6-24edc6a7eefa",
+      "author": "agent",
+      "author_type": "agent",
+      "body": "Implemented persistent Watched picker ticks across tabs, `Sources` ↔ `All New Items`, checks, and restarts in `0.2.126` (`1e986c4`, tag `v0.2.126`):\n\n- **Rust Core & SQLite (`tsundoku/core/src/{database,watched/{store,mod,tests}}.rs`)**: Added migration 42 (`watched_items.picked INTEGER`), `WatchedItem.picked`, `WatchedPickerBucket` (`New` / `Locked` / `Skipped`), `WatchedTickChange`, and `WatchedStore::set_picked` (syncing matching `(site, item_id)` rows in the same state bucket across all sources). Cleared `picked = NULL` on `set_state` and state-changing `refresh_items` while leaving untouched items (e.g. hidden by a type filter) intact, and preserved existing overrides across checks (`INSERT OR IGNORE`, folded TSUN-047). Added disk-backed reopen, hidden-item preservation, and check-preservation unit tests.\n- **Tauri & React UI (`tsundoku/src-tauri/src/{watched,lib}.rs`, `tsundoku/src/{api,useTypeFilter,watchedTicks,views/WatchedView}.ts*`)**: Added `save_watched_ticks` IPC command, optimistic per-key merge/prune hooks (`useWatchedTabTicks`, `useWatchedPickedSet`) supporting `New`, `Requires Subscription`, and `Skipped Before` across `Sources` and `All New Items`, and session `watchedMemory` keeping sub-tabs, active `ItemTypeFilter`, expanded sections, seen `Unreviewed` keys, and `Undo` stacks across view switches.\n- **Verification**: Passed `Scripts\\Check.cmd` (1,317 core tests, 12 lib tests, 19+8 libtorrent tests, `tsc -b`, `eslint . --max-warnings 0`, 40 Vitest files / 478 tests) and Playwright end-to-end verification (cross-tab persistence, cross-source sync, `Requires Subscription`/`Skipped Before` persistence, `Undo` reverting `Unreviewed` items back to `picked: null`, sub-tab & type filter memory, and folded TSUN-047 `check_found` preservation with 0 errors).",
+      "created_at": "2026-12-13T05:47:26Z",
+      "updated_at": "2026-12-13T05:47:26Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "review_since": "2026-12-13T05:47:26Z",
+  "changelog_entry": "Persisted manual Watched picker ticks and discards in SQLite (`watched_items.picked`, synced by item across `Sources` and `All New Items` for `New`, `Requires Subscription`, and `Skipped Before`), preserving picks across tab switches, subsequent checks (TSUN-047), and app restarts (`v0.2.126`, commit `1e986c4`).",
+  "created_at": "2026-12-12T02:29:18Z",
+  "updated_at": "2026-12-13T05:47:26Z",
+  "closed_at": null
+}

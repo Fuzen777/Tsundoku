@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "downloads-update-yt-dlp-from-a-failure",
+  "title": "Downloads: Update yt-dlp from a Failure",
+  "steps": "Was in TODO.md's Testing list, under Downloads.\n\nUpdate yt-dlp from a failure: the button under a \"couldn't read this site's page\" error. It's the same update as Settings → Tools, but no site failed that way during testing.",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:58Z",
+  "updated_at": "2026-12-10T04:56:58Z"
+}

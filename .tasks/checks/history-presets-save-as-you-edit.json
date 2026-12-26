@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "history-presets-save-as-you-edit",
+  "title": "History: Presets Save as You Edit",
+  "steps": "Was TESTING.md item 58 · 0.1.84.\n\n1. Presets → change a preset's quality or rename it → \"Saving…\" then \"Saved.\" under the fields, with no Save or Discard button; the list's summary follows, and the change is still there after restarting Tsundoku. Not tried in the real app yet.\n2. Type in File Name, then click another preset at once → the edit is kept (open the first preset again to see it).\n3. Empty the name → \"Give the preset a name.\" shows; click another preset → \"Discard Changes?\" asks, and Discard leaves the name as it was saved.\n4. Type a refused extra argument (`-o x`) → only the field's own message shows, not a second one under the fields.\n5. Rename a preset, then Duplicate it at once → the copy is named after the new name with \" (Copy)\".",
+  "expected": "",
+  "tasks": [],
+  "runs": [],
+  "created_at": "2026-12-10T04:56:54Z",
+  "updated_at": "2026-12-10T04:56:54Z"
+}

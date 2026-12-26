@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-170",
+  "aliases": [],
+  "title": "Double-Click Action: Launch Executables Directly by Default",
+  "description": "",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 40000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "ec9d1fc1-c283-4178-94d8-ac3adba2c41b",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-24)\n\n1. **Executables default to `System` as an explicit `System` | `Folder` setting**:\n   - Change `Executables` (`DoubleClickSettings.executables` in `tsundoku/core/src/settings.rs` and `DEFAULT_DOUBLE_CLICK_SETTINGS` in `tsundoku/src/queries.ts`) from inheriting `Global` (`None`, which silently clamped `In-App` to `Folder`) to an explicit **`System` | `Folder`** choice defaulting to **`System`**.\n   - In `resolveDoubleClickAction` (`tsundoku/src/doubleClickAction.ts`), resolve executable classifications (`family === \"executables\"` / `isExecutable`) directly to `settings.executables === \"folder\" ? \"folder\" : \"system\"`.\n   - Keep the existing `In-App` → `Folder` fallback untouched for all **other** non-previewable / unknown file types.\n   - In Settings → General → Interface & Behavior (`tsundoku/src/views/settings/InterfaceSection.tsx`), remove `\"Global\"` from `EXECUTABLE_OPTIONS` (leaving `System` and `Folder`), default selection to `System`, update `middleClickClear` (`active: override === \"folder\"`, resets to `\"system\"`), update `hasDoubleClickOverrides` / `resetOverrides` to treat `\"system\"` as the default for `executables`, and update `strings.settings.doubleClick.familyHints.executables` in `tsundoku/src/strings.ts` to drop `\"— inherits In-App as Folder\"`.\n2. **Launch directly on first double-click (`confirmLaunchExecutables` opt-in, default `false`)**:\n   - Change `DoubleClickSettings::default().confirm_launch_executables` (`settings.rs`) and `DEFAULT_DOUBLE_CLICK_SETTINGS.confirmLaunchExecutables` (`queries.ts`) to `false`, so double-clicking an `.exe` launches it immediately on the first double-click (relying on Windows SmartScreen/UAC as usual), while keeping the **Confirm Before Launching Executables** checkbox available as an opt-in guard in Settings.\n   - **Safe migration of untouched legacy defaults** in `DoubleClickSettings::normalized()` (`settings.rs`):\n     - Normalize `None` and legacy/invalid `Some(DoubleClickAction::InApp)` on `executables` to `Some(DoubleClickAction::System)`.\n     - When `executables` was `None` (untouched legacy default) AND `global == DoubleClickAction::InApp` AND `confirm_launch_executables == true`, also migrate `confirm_launch_executables` to `false` (since that confirmation guard was previously dead/unreachable under `In-App` → `Folder`), while preserving `confirm_launch_executables: true` for users who had already opted into `executables: \"system\"` or `global: \"system\"`, and preserving any explicit `executables: \"folder\"`.\n\n**Current state**:\n- `DoubleClickSettings::default()` (`tsundoku/core/src/settings.rs` L1270–1294) sets `global: InApp`, `executables: None`, `confirm_launch_executables: true`, and clamps `Some(InApp)` to `Some(Folder)`.\n- `resolveDoubleClickAction` (`tsundoku/src/doubleClickAction.ts` L408–424) resolves `executables: null` to `global` (`\"inApp\"`), then forces `action = \"folder\"` for `isExecutable`, causing double-clicked GitHub `.exe` downloads in Downloads/History/Torrents to open their folder instead of launching the `.exe` directly (and making `confirmLaunchExecutables` unreachable by default).\n- `InterfaceSection.tsx` (`tsundoku/src/views/settings/InterfaceSection.tsx` L37–41, L110–122) offers `Global | System | Folder` for `Executables`.\n\n**Assumed, not discussed**:\n- Single-file `.exe` execution via `openDownload` → `history.open_target` → `shell::open_file` already launches the `.exe` directly; multi-file unpacked archives containing a primary `.exe` continue using `primary_file::choose_open_target`.\n- Regenerate `tsundoku/src/bindings` if any exported type changes, update Rust tests in `settings.rs` (`double_click_settings_default_normalize_migrate_and_round_trip`) and Vitest tests in `doubleClickAction.test.ts` (including untouched legacy migration, explicit `folder` preservation, explicit `system` + `confirm: true` preservation, direct launch when `confirm: false`, and 2-step warning when `confirm: true`), update `FEATURES.md`, and verify with `Scripts\\Check.cmd`.\n\n**Effort (`s`)**: Small, self-contained change across `settings.rs`, `doubleClickAction.ts`, `queries.ts`, `InterfaceSection.tsx`, `strings.ts`, and unit tests.",
+      "created_at": "2026-12-24T00:13:23Z",
+      "updated_at": "2026-12-24T00:13:23Z"
+    },
+    {
+      "id": "2a77d2c8-d852-492d-b09f-a5e36fca3b1b",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Done in 0.3.6 (d77a4b8), as designed: Executables are System | Folder (default System) and never inherit Global; Confirm Before Launching Executables defaults off. `normalized()` turns an old untouched `executables: null` under In-App into System with the confirmation off; `null` under a System/Folder global keeps the confirmation; `inApp` maps to System. Rust + Vitest tests cover the migration and resolution. Check.cmd: everything passed except one unrelated Pixiv mock-server test that failed under load and passes alone.",
+      "created_at": "2026-12-24T04:33:19Z",
+      "updated_at": "2026-12-24T04:33:19Z"
+    },
+    {
+      "id": "c2a7fc93-031f-47e2-87f7-5a336142a724",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Settings → Interface & Behavior shows Executables as System | Folder (System picked) in the 0.3.12 build; resolution and migration are unit-tested, and launching goes through the existing open-file path.",
+      "created_at": "2026-12-24T06:00:38Z",
+      "updated_at": "2026-12-24T06:00:38Z"
+    }
+  ],
+  "effort": "s",
+  "template": "bug",
+  "created_version": "0.3.4",
+  "done_version": "0.3.12",
+  "review_since": "2026-12-24T04:33:19Z",
+  "changelog_entry": "**Executables Launch on Double-Click** - Double-clicking a downloaded program now starts it instead of opening its folder. Settings → Interface & Behavior can still show it in its folder, or ask before launching.",
+  "created_at": "2026-12-23T23:48:40Z",
+  "updated_at": "2026-12-24T06:00:38Z",
+  "closed_at": "2026-12-24T06:00:38Z"
+}

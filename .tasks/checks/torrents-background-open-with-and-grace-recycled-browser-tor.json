@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "torrents-background-open-with-and-grace-recycled-browser-tor",
+  "title": "Torrents: Background Open With and Grace-Recycled Browser .torrent Files",
+  "sections": {
+    "main": [
+      {
+        "header": "Browser Adoption & Grace Recycle",
+        "items": [
+          {
+            "id": "m-1",
+            "text": "In Tsundoku 0.3.5 or newer with the Zen extension active and Settings → Torrents → Open with Tsundoku → Open .torrent Files with Tsundoku enabled, download a personalized or 410/one-time .torrent file (such as from a tracker that fails Phase 1 probe) while Zen launches Open with Tsundoku.",
+            "expected": "The torrent is added silently with Tsundoku staying in the background, no \"Windows cannot find\" File Explorer popup appears, no duplicate \"Already in Torrents\" notification fires, and the .torrent file moves to the Windows Recycle Bin about 2 seconds later."
+          }
+        ]
+      },
+      {
+        "header": "Background Open With & Notifications",
+        "items": [
+          {
+            "id": "m-2",
+            "text": "With Tsundoku minimized or in the tray, double-click a .torrent file in File Explorer (or click a magnet: link in Zen), then click the notification.",
+            "expected": "Tsundoku stays in the background, switches silently to Torrents, and shows a clickable \"Added to Torrents\" notification; clicking it brings Tsundoku forward on Torrents."
+          },
+          {
+            "id": "m-3",
+            "text": "Quit Tsundoku with Keep in Tray enabled, then open a .torrent file or magnet: link from Windows or Zen.",
+            "expected": "Tsundoku launches into the tray without popping the main window open, adds the torrent, and switches silently to Torrents."
+          }
+        ]
+      }
+    ],
+    "sub": [
+      {
+        "header": "Duplicate Re-Open Behavior",
+        "items": [
+          {
+            "id": "s-1",
+            "text": "Re-open the same .torrent file or magnet: link after about 10 seconds while Tsundoku is unfocused (minimized or in the tray).",
+            "expected": "Tsundoku stays in the background and shows a clickable \"Already in Torrents\" notification that brings Tsundoku forward on Torrents when clicked."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": "",
+  "expected": "",
+  "tasks": [
+    "TSUN-172"
+  ],
+  "runs": [
+    {
+      "id": "e3bee705-cb9c-4d4b-bad1-88b669d804cc",
+      "result": "partial",
+      "evidence": "0.3.5: Scripts\\Check.cmd passed (cargo fmt, cargo clippy -D warnings, all Rust tests including new grace-recycle delay/lock retry, folder RECYCLE_SETTLE, Origin::Opened announcements, and two-way dedupe tests, plus tsc, eslint, and 772 Vitest tests). Real Zen download + Windows ShellExecute Open with Tsundoku + Recycle Bin verification left for manual check.",
+      "author": "Gemini",
+      "author_type": "agent",
+      "ran_at": "2026-12-24T01:50:34Z"
+    }
+  ],
+  "created_at": "2026-12-24T01:50:34Z",
+  "updated_at": "2026-12-26T01:12:11Z"
+}

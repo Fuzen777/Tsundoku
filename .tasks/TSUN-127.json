@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-127",
+  "aliases": [],
+  "title": "Preview & Settings: Default Double-Click to In-App Preview With Per-Family Overrides and Executable Confirmation",
+  "description": "## Goal\n\nStreamline the behavior, and avoid redirecting out of app for things the app can already handle.\n\n## Behavior\n\nA toggle in settings to open in default app OR open containing folder, either globally or per file family (image, video…) \n\nSo something like : Global | In-App / System / Folder\nImages | In-App / System / Folder / Global\nVideos…\n\n## Out of Scope\n",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 40000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "5b0fa1bf-5c3b-4681-b515-3a690318e753",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-19)\n\n1. **Streamlined Default (`In-App`) & Safe Fallback for Non-Previewable Files**:\n   - Replace the single boolean `doubleClickPreview` checkbox (which defaulted to `false` / System app) with structured double-click routing whose **Global** default is **`In-App`** (`In-App | System | Folder`).\n   - When an item's effective action resolves to **`In-App`** but the file is **not previewable** (`PreviewKind::Unsupported`, e.g. `.exe`, `.msi`, `.iso`, `.psd`, `.blend`): fall back automatically to **Open Containing Folder** (never silently launching an external app or installer).\n   - Explicit buttons and shortcuts (**Preview** `Eye`, **Open File** `Play`, **Show in Folder** `FolderOpen`, `Space`, middle-click preview) keep their dedicated actions unchanged.\n2. **Per-Family Overrides in Settings → General → Interface & Behavior (`InterfaceSection.tsx`)**:\n   - **Global**: `In-App | System | Folder` (default `In-App`).\n   - **7 File Families** (each defaulting to `Global`):\n     1. **Images** (`PreviewKind::Image`): `Global | In-App | System | Folder`\n     2. **Videos** (`PreviewKind::Video`): `Global | In-App | System | Folder`\n     3. **Audio** (`PreviewKind::Audio`): `Global | In-App | System | Folder`\n     4. **Documents** (`PreviewKind::Pdf`, `Epub`, `Comic`): `Global | In-App | System | Folder`\n     5. **Text & Code** (`PreviewKind::Text`, `Markdown`, `Html`): `Global | In-App | System | Folder`\n     6. **Archives** (`PreviewKind::Archive`): `Global | In-App | System | Folder`\n     7. **Executables** (`.exe`, `.msi`, `.msix`, `.bat`, `.cmd`, `.com`, `.ps1`, `.vbs`, `.wsf`, `.scr`, `.reg`, etc.): `Global | System | Folder` (omits `In-App`; inheriting `Global: In-App` falls back safely to `Folder`).\n3. **Executable Double-Click Confirmation Guard**:\n   - Add a checkbox right beneath/beside Executables: **`Confirm Before Launching Executables`** (default **`true`**).\n   - When enabled and a double-click resolves to **`System`** on an executable:\n     - **First double-click** does NOT launch it; instead it arms an inline amber warning (`StatusMessage` `tone=\"warning\"` or inline banner on the row/card/file, auto-resetting after a short window like ~5 s or on focus/selection loss) explicitly naming the exact file to be launched (e.g. `\"Double-click again to launch setup.exe\"`).\n     - **Second double-click** while armed launches the executable via the OS default app and clears the armed state.\n4. **Multi-File Downloads & Torrents Classification**:\n   - Classify multi-file downloads (image posts, shared folders, multi-file torrents) by their **primary/dominant content family** (e.g. image post → `Images`, video torrent → `Videos`, single-family multi-file archive/audio/doc → that family; genuinely mixed multi-file items → follow `Global`, with `Folder` fallback when `Global` is `In-App` and there's no single dominant previewable entry).\n   - Individual files inside an expanded download or torrent (`HistoryView` expanded files, `TorrentFilesPicker`, `SharedFilesList`) always classify and dispatch by their own individual file's family.\n\n**Current state**:\n- `tsundoku/core/src/settings.rs` (`DownloadSettings.double_click_preview: bool`, line 1089, default `false`) and `tsundoku/src/views/settings/InterfaceSection.tsx` (lines 21–29) expose only a single global boolean toggle.\n- `useDoubleClickPreviews()` (`queries.ts:871`) is wired into 7 places: `QueueRow.tsx`, `QueueTiles.tsx`, `HistoryView.tsx` (rows, tiles, individual files), `TorrentsView.tsx`, `TorrentFilesPicker.tsx`, and `WatchedView.tsx`.\n- `tsundoku/core/src/file_preview/classify.rs` (`PreviewKind`, lines 14–26) already classifies all previewable extensions (`Image`, `Video`, `Audio`, `Pdf`, `Text`, `Markdown`, `Html`, `Epub`, `Comic`, `Archive`, `Unsupported`).\n\n**Assumed, not discussed**:\n- Keep `settings.json` backwards-compatible: add `double_click: DoubleClickSettings` (defaulting to `global: InApp`, all per-family overrides `None`, `confirm_launch_executables: true`), with clean migration from legacy `double_click_preview` (`serde(default)` so pre-upgrade configs adopt the streamlined `In-App` default cleanly).\n- Centralize file-family classification (sharing extension rules with `file_preview::classify` + executable extensions) and double-click dispatch + executable-arming state in a shared frontend hook/module (e.g. `tsundoku/src/doubleClickAction.ts`) so all 7 UI surfaces stay 100% consistent.\n- Keep all UI strings in `tsundoku/src/strings.ts` (Title Case labels), regenerate TS bindings via `cargo test`, update `settingsCatalog.ts` search keywords, and update `FEATURES.md`.\n- Add Rust tests (`DoubleClickSettings` serialization/defaults & executable classification) and Vitest tests (family resolution, `In-App` fallback to `Folder` for `Unsupported`/executables, multi-file dominant family, 2-step armed executable warning naming the exact `.exe` + 2nd double-click launch, and `InterfaceSection.tsx` controls).\n\n**Effort (`l`)**: Core `DoubleClickSettings` + bindings + shared classification/dispatch/executable-confirmation hook + `InterfaceSection.tsx` global & 7-family UI + wiring across 7 views/components + Rust and Vitest tests.",
+      "created_at": "2026-12-19T11:58:53Z",
+      "updated_at": "2026-12-19T11:58:53Z"
+    },
+    {
+      "id": "d00a3feb-7c03-4f6c-955e-15d93b0a1422",
+      "author": "Gemini",
+      "author_type": "agent",
+      "body": "Implemented in v0.2.213. Added executable extension helpers (classify.rs), DoubleClickAction & DoubleClickSettings (settings.rs, normalized, legacy doubleClickPreview compatibility, ts-rs bindings exported cleanly with no core/bindings dir), shared classifier/router/confirmation hook (doubleClickAction.ts), Settings → General → Interface & Behavior Double-Click Action UI (Global In-App default, 7 file families with Executables omitting In-App, Reset Overrides, Confirm Before Launching Executables), ItemTile amber warning overlay, and wired all 7 UI surfaces (QueueRow, QueueTiles, HistoryView rows/tiles/expanded files, TorrentsView, TorrentFilesPicker, WatchedView). Verified with cargo fmt/clippy/test (tsundoku 19/19, tsundoku-core 1632/1632 after rerunning 1 flaky burst timeout), tsc/eslint/Vitest (75/75 suites, 703 tests), and live Chromium verification (0 unexpected console/page errors). Created Koma check previews-and-picking-double-click-routing-per-family-overrid with partial agent run.",
+      "created_at": "2026-12-19T17:33:39Z",
+      "updated_at": "2026-12-19T17:33:39Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "review_since": "2026-12-19T17:33:39Z",
+  "changelog_entry": "Default double-click to in-app preview with per-family overrides, safe folder fallback for non-previewable files, and 2-step confirmation before launching executables.",
+  "created_at": "2026-12-19T11:51:57Z",
+  "updated_at": "2026-12-19T17:33:39Z",
+  "closed_at": null
+}
