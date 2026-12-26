@@ -30,6 +30,14 @@
       "body": "## Implementation Summary\n\n- F2 opens the existing Rename dialog in Pending, Downloads, Torrents and History (0.3.34).\n- It picks the item whose details are open, else the focused one, else the only one ticked. It does nothing while typing, while a dialog or menu is open, on an item that can't be renamed, or with several ticked and none open or focused.\n- Clicking a row now focuses it, without an outline.\n- Settings lists the shortcut under Keyboard Shortcuts.\n\n**Tested:** Rust checks and tests, type check, lint, UI tests (3 new). F2 in all four views on stand-in data, and a real link renamed with F2 in a test copy of the app (Pending).",
       "created_at": "2026-12-26T14:47:35Z",
       "updated_at": "2026-12-26T14:47:35Z"
+    },
+    {
+      "id": "f2c1eafc-6a2e-429d-86c0-8a1cadf56ef5",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Now also tried in a test copy of the desktop app (0.3.37) in Downloads (a starting and a finished one), History and Torrents (one ready to start). F2 opened Rename on the right item each time, and the files in Downloads and History were renamed on disk.",
+      "created_at": "2026-12-26T15:24:38Z",
+      "updated_at": "2026-12-26T15:24:38Z"
     }
   ],
   "effort": "s",
@@ -38,6 +46,6 @@
   "done_version": "0.3.34",
   "changelog_entry": "**Rename With F2** - F2 renames the item whose details are open, the focused one, or the only one ticked, in Pending, Downloads, Torrents and History.",
   "created_at": "2026-12-26T05:32:23Z",
-  "updated_at": "2026-12-26T14:47:35Z",
+  "updated_at": "2026-12-26T15:24:38Z",
   "closed_at": "2026-12-26T14:47:35Z"
 }

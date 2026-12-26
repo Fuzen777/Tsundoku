@@ -30,6 +30,14 @@
       "body": "## Implementation Summary\n\n- `withThisItem` (`thisItemMenu.ts`) adds a **This Item** submenu at the end of the selection's menu in Pending, Torrents and History, for rows and pictures (0.3.36). It holds exactly the menu the item has when it isn't ticked. The selection's own actions are unchanged.\n\n**Tested:** type check, lint, UI tests (2 new). On stand-in data, the submenu matched the item's own menu in Pending and History (List and Masonry) and Torrents. Its own submenus open, and Rename opens from it in Pending. In a test copy of the app, with two real links ticked in Pending.",
       "created_at": "2026-12-26T14:57:11Z",
       "updated_at": "2026-12-26T14:57:11Z"
+    },
+    {
+      "id": "c2366150-1ac1-400f-9c24-7a30fb6ed3f2",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Now also tried in a test copy of the desktop app (0.3.37) in History and Torrents, with two items ticked or selected. This Item held the right-clicked item's own menu, and Rename opened on that item.",
+      "created_at": "2026-12-26T15:24:38Z",
+      "updated_at": "2026-12-26T15:24:38Z"
     }
   ],
   "effort": "s",
@@ -38,6 +46,6 @@
   "done_version": "0.3.36",
   "changelog_entry": "**This Item in the Selection's Menu** - With several items ticked in Pending, Torrents or History, right-click one and open This Item for its own actions, such as Rename or Switch Mirror.",
   "created_at": "2026-12-26T05:33:13Z",
-  "updated_at": "2026-12-26T14:57:11Z",
+  "updated_at": "2026-12-26T15:24:38Z",
   "closed_at": "2026-12-26T14:57:11Z"
 }
