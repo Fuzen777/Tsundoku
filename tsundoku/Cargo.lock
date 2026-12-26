@@ -4663,7 +4663,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-fuzen-notifications"
 version = "0.6.0"
-source = "git+https://github.com/Fuzen777/Fuzen-UI?tag=v0.6.0#484fde32f380ef6b0169661cb4fd6a8fdc44d722"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.6.0#484fde32f380ef6b0169661cb4fd6a8fdc44d722"
 dependencies = [
  "serde",
  "tauri",
@@ -4674,7 +4674,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-fuzen-title-bar"
 version = "0.6.0"
-source = "git+https://github.com/Fuzen777/Fuzen-UI?tag=v0.6.0#484fde32f380ef6b0169661cb4fd6a8fdc44d722"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.6.0#484fde32f380ef6b0169661cb4fd6a8fdc44d722"
 dependencies = [
  "serde",
  "tauri",
@@ -5322,7 +5322,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku"
-version = "0.3.32"
+version = "0.3.33"
 dependencies = [
  "serde_json",
  "tauri",
@@ -5348,7 +5348,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-core"
-version = "0.3.32"
+version = "0.3.33"
 dependencies = [
  "aes",
  "base64 0.23.1",

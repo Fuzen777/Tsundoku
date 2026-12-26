@@ -1028,7 +1028,7 @@ export function ListingPicker({
   if (!fullPage) return content
   // Over the whole window but its title bar (the tabs' row, 56 px), the list taking what the rest leaves it; the card it
   // came from stays where it was. The title bar stays in sight and in reach: Windows' Snap Layouts window sits over its
-  // Maximize (Fuzen-UI's plugin), so a button of the picker's there would open Snap Layouts. Kept mounted while out of sight so
+  // Maximize (Fuzen-Kit's plugin), so a button of the picker's there would open Snap Layouts. Kept mounted while out of sight so
   // switching to Watched and returning to Pending preserves scroll position and state.
   return createPortal(
     <div

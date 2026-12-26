@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-189",
+  "aliases": [],
+  "title": "Update Fuzen-UI Repo URLs to Fuzen-Kit",
+  "description": "`Fuzen777/Fuzen-UI` was renamed to `Fuzen777/Fuzen-Kit`. The npm package name (`@fuzen/ui`), release tarball name (`fuzen-ui-X.Y.Z.tgz`), and `tauri-plugin-fuzen-*` crate names are unchanged; GitHub redirects keep existing lockfiles working in the meantime.\n\nWhen the working tree is ready, update `Fuzen-UI` references to `Fuzen-Kit` in:\n- `tsundoku/package.json` (and `tsundoku/package-lock.json`)\n- `tsundoku/src-tauri/Cargo.toml` (and `tsundoku/Cargo.lock`)\n- `AGENTS.md`\n- `DESIGN.md`\n- `FEATURES.md`",
+  "type": "chore",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 35000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "a4500880-eb78-43e4-8b2a-17b1287a977c",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-26)\n\n**Current state**: `Fuzen-UI` URLs remain in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `Cargo.lock`, `AGENTS.md` and a comment in `ListingPicker.tsx`; `DESIGN.md` and `FEATURES.md` have none left.\n\n**Assumed, not discussed**: Rename only, staying on v0.6.0; the version upgrade belongs to @TSUN-190.\n\n**Effort (`xs`)**: Text and lockfile changes.",
+      "created_at": "2026-12-26T14:33:24Z",
+      "updated_at": "2026-12-26T14:33:24Z"
+    },
+    {
+      "id": "6f4889de-230c-4161-aeda-cfc3d6831013",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary (2026-12-26)\n\n- **Changes**: Every Fuzen-UI repository link and mention now says Fuzen-Kit, still on v0.6.0 (0.3.33).\n- **Verification**: Both lockfiles resolve, the package downloads from the new address, and `Check.cmd` passes (Clippy, 1787 Rust tests, 806 UI tests).",
+      "created_at": "2026-12-26T14:39:10Z",
+      "updated_at": "2026-12-26T14:39:10Z"
+    }
+  ],
+  "effort": "xs",
+  "template": "chore",
+  "created_version": "0.3.31",
+  "done_version": "0.3.33",
+  "include_in_changelog": false,
+  "created_at": "2026-12-26T01:15:19Z",
+  "updated_at": "2026-12-26T14:39:10Z",
+  "closed_at": "2026-12-26T14:39:10Z"
+}
