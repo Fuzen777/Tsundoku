@@ -181,7 +181,7 @@ import {
   type DestinationRequest,
 } from "../queries"
 import { onAControl } from "../queueItems"
-import { useDeleteKey } from "../shortcuts"
+import { useDeleteKey, useRenameKey } from "../shortcuts"
 import { strings } from "../strings"
 import { useShownRow, type ShownRow, type TileRows } from "../tileRows"
 import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
@@ -576,6 +576,10 @@ export function PendingView() {
   const triggerRemoveSelected = () => removeSelectedConfirm.trigger(removeSelected)
   // Delete outside a text field arms Remove Selected on first press and removes on the second.
   useDeleteKey(selected.length > 0 && !busy ? triggerRemoveSelected : null)
+  useRenameKey(shownLink?.id ?? null, selectedIds, (id) => {
+    const link = links.find((candidate) => candidate.id === id)
+    if (link && pendingRenameTarget(link)) setRenaming(link)
+  })
   const confirmRemoveSelectedLabel = strings.pending.confirmRemove(selected.length)
 
   const buttons =
@@ -1194,10 +1198,11 @@ function PendingRow({
     <Card
       data-select-key={onHide ? undefined : String(link.id)}
       data-pending-drag-id={onHide || !acceptsBatchRuleOrFolder(link) ? undefined : String(link.id)}
-      tabIndex={openGallery ? 0 : undefined}
+      // A click focuses it, for F2, though Tab goes past it.
+      tabIndex={openGallery ? 0 : -1}
       className={classes(
         "flex items-start gap-3 p-3",
-        openGallery && "focus-visible:outline-2 focus-visible:outline-accent",
+        openGallery ? "focus-visible:outline-2 focus-visible:outline-accent" : "outline-none",
       )}
       onContextMenu={menu.onContextMenu}
       onKeyDown={(event) => {

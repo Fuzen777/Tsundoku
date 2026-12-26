@@ -58,6 +58,7 @@ type: Features
   - **Ctrl+L** opens the field to type or edit a link, with its text selected.
   - **Ctrl+1 to Ctrl+8** open Downloads, Pending, Torrents, Watched, History, Presets, Rules and Settings, in the tabs' order. Digits go by the key's place, so they work on an AZERTY keyboard too.
   - **Delete** in Pending removes the ticked links (first press arms Remove Selected in red, second press removes them), unless you're typing in a field.
+  - **F2** renames an item in Downloads, Pending, Torrents or History: the one whose details are open, else the one you clicked, else the only one ticked. It does nothing while you're typing in a field or when the item can't be renamed.
   - None of them is one of the Clipboard Shortcut's choices, which work from any app.
 - **About**: Settings shows the app's version, and "Portable" for a portable copy.
 - **Data folder**: Settings → About shows the data folder's path, with Open Folder to open it.

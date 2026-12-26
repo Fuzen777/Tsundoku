@@ -303,6 +303,7 @@ export const strings = {
     view: (number: number) => `Ctrl+${number}`,
     views: (last: number) => `Ctrl+1 to Ctrl+${last}`,
     delete: "Delete",
+    rename: "F2",
   },
   /** The ways to add links, as the empty Queue and Pending list them (WaysToAdd). */
   waysToAdd: {
@@ -3414,6 +3415,7 @@ export const strings = {
       typeLink: "Opens the field to type or edit a link, with its text selected.",
       views: (names: string[]) => `Open ${names.slice(0, -1).join(", ")} or ${names.at(-1)}, in the sidebar's order.`,
       delete: "Removes the ticked items in Pending or Torrents.",
+      rename: "Renames the item whose details are open, the focused one, or the only one ticked.",
       clipboardShortcut: "Adds the links you copied to Pending from any app (Adding Links).",
     },
     folder: "Download Folder",

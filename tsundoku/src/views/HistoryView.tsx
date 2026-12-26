@@ -95,6 +95,7 @@ import { historyGalleryInfo } from "../multiImagePreview"
 import { historyDownloadMirrors, sanitizeMirrorUrlForDisplay } from "../mirrors"
 import { onAControl } from "../queueItems"
 import { historyRenameTarget } from "../rename"
+import { useRenameKey } from "../shortcuts"
 import { describeHistoryError, type ErrorDescription } from "../errors"
 import { groupPath } from "../arrange"
 import { useFoldedGroups } from "../foldedGroups"
@@ -471,6 +472,10 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   // In Masonry and Gallery, the video whose row shows in the details panel, kept across the list's blocks.
   const tileRows = useShownRow<null>(list)
   const shownVideo = tiles && tileRows.shown ? videos.find((video) => video.id === tileRows.shown?.id) : undefined
+  useRenameKey(shownVideo?.id ?? null, selected.size === 1 ? [...selected] : [], (id) => {
+    const video = videos.find((candidate) => candidate.id === id)
+    if (video && historyRenameTarget(video)) setRenaming(video)
+  })
 
   async function act(action: () => Promise<void>) {
     setBusy(true)
@@ -1450,10 +1455,11 @@ const HistoryRow = memo(function HistoryRow({
     <Card
       ref={rowRef}
       data-select-key={onHide ? undefined : String(video.id)}
-      tabIndex={canSpacePreview ? 0 : undefined}
+      // A click focuses it, for F2, though Tab goes past it.
+      tabIndex={canSpacePreview ? 0 : -1}
       className={classes(
         "flex flex-col gap-2 p-3",
-        canSpacePreview && "focus-visible:outline-2 focus-visible:outline-accent",
+        canSpacePreview ? "focus-visible:outline-2 focus-visible:outline-accent" : "outline-none",
       )}
       onContextMenu={menu.onContextMenu}
       onBlur={doubleClick.onBlurDisarm(doubleClickKey)}

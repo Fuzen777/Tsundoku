@@ -243,11 +243,13 @@ export function QueueRow({
   return (
     <Card
       ref={rowRef}
-      tabIndex={canSpacePreview ? 0 : undefined}
+      data-item={item.id}
+      // A click focuses it, for F2, though Tab goes past it.
+      tabIndex={canSpacePreview ? 0 : -1}
       // A download that just finished flashes green as it's drawn, in Downloading or again under Done.
       className={classes(
         "relative flex items-start gap-3 p-3",
-        canSpacePreview && "focus-visible:outline-2 focus-visible:outline-accent",
+        canSpacePreview ? "focus-visible:outline-2 focus-visible:outline-accent" : "outline-none",
         justFinished(item.id) && "motion-safe:animate-finished",
       )}
       onContextMenu={menu.onContextMenu}

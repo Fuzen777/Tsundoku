@@ -4,8 +4,8 @@ import { strings } from "./strings"
 
 /**
  * The window's keyboard shortcuts: Ctrl+V anywhere outside a text field adds what was copied, Ctrl+L opens the add
- * bar's field to type a link, Ctrl+1 to Ctrl+8 open the views in the tabs' order, and Delete removes the links
- * ticked in Pending. Each
+ * bar's field to type a link, Ctrl+1 to Ctrl+8 open the views in the tabs' order, Delete removes the links ticked in
+ * Pending, and F2 renames an item. Each
  * needs Ctrl alone or no modifier, so none is one of the clipboard shortcuts Settings offers (Ctrl+Alt+V and the
  * like), which Windows takes before the window sees them anyway.
  */
@@ -45,6 +45,11 @@ export function shortcutFor(press: KeyPress): Shortcut | null {
 /** Whether a key press is Delete on its own. */
 export function isDeleteKey(press: KeyPress): boolean {
   return press.key === "Delete" && !press.ctrlKey && !press.altKey && !press.shiftKey && !press.metaKey
+}
+
+/** Whether a key press is F2 on its own. */
+export function isRenameKey(press: KeyPress): boolean {
+  return press.key === "F2" && !press.ctrlKey && !press.altKey && !press.shiftKey && !press.metaKey
 }
 
 /** Inputs that take no typing, where Ctrl+V and Delete stay the window's. */
@@ -124,6 +129,47 @@ export function useDeleteKey(onDelete: (() => void) | null) {
     window.addEventListener("keydown", pressed)
     return () => window.removeEventListener("keydown", pressed)
   }, [enabled])
+}
+
+/** The attributes that carry an item's ID: a picture's, a row's that can be ticked, and a Downloads row's. */
+const ITEM_ID_ATTRIBUTES = ["data-tile", "data-select-key", "data-item"] as const
+
+/**
+ * The ID of the item holding the focus (a row or a picture, or a button in it), if any. A tick box doesn't count: it
+ * keeps the focus once clicked, and what's ticked is a choice of its own. Looks only at what it needs, so tests can
+ * pass a stand-in.
+ */
+export function focusedItemId(focused: unknown): number | null {
+  const element = focused as Partial<Pick<HTMLInputElement, "closest" | "type">> | null
+  if (!element?.closest || element.type === "checkbox") return null
+  const item = element.closest(ITEM_ID_ATTRIBUTES.map((name) => `[${name}]`).join(", "))
+  const value = item && ITEM_ID_ATTRIBUTES.map((name) => item.getAttribute(name)).find((id) => id !== null)
+  return value && /^\d+$/.test(value) ? Number(value) : null
+}
+
+/** The item F2 renames: the one whose details are open, else the one with the focus, else the only one ticked. */
+export function itemToRename(open: number | null, focused: number | null, ticked: readonly number[]): number | null {
+  return open ?? focused ?? (ticked.length === 1 ? (ticked[0] ?? null) : null)
+}
+
+/**
+ * F2 outside a text field, a dialog and a menu: calls `rename` with the item it names (`itemToRename`), from the
+ * details open in the view and the items ticked there. `rename` leaves alone an item that can't be renamed.
+ */
+export function useRenameKey(open: number | null, ticked: readonly number[], rename: (id: number) => void) {
+  const pressed = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || !isRenameKey(event) || isTextEntry(document.activeElement)) return
+    // A picker over the whole window stays in the page, hidden, while another view is open.
+    if (document.querySelector('[role="dialog"]:not([hidden]), [role="menu"]')) return
+    const id = itemToRename(open, focusedItemId(document.activeElement), ticked)
+    if (id === null) return
+    event.preventDefault()
+    rename(id)
+  })
+  useEffect(() => {
+    window.addEventListener("keydown", pressed)
+    return () => window.removeEventListener("keydown", pressed)
+  }, [])
 }
 
 /**

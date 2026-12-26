@@ -73,6 +73,7 @@ import { queueBatchActions } from "../queueBatches"
 import { moveQueueItemToPackage, QueueLookContext } from "../queueItems"
 import { stateCounts } from "../queueSources"
 import { queueRenameTarget } from "../rename"
+import { useRenameKey } from "../shortcuts"
 import { strings } from "../strings"
 import { useShownRow } from "../tileRows"
 import { useOfferUndo, type UndoOffer } from "../undo"
@@ -105,6 +106,9 @@ async function clearFinishedWithUndo(offerUndo: (offer: UndoOffer) => void): Pro
     })
   }
 }
+
+/** Downloads has no tick boxes. */
+const NOTHING_TO_TICK: readonly number[] = []
 
 /** The ways to add links an empty queue offers: by hand first. */
 const QUEUE_WAYS: readonly WayToAdd[] = ["paste", "drop", "watch", "shortcut", "bookmark", "sendButtons"]
@@ -216,6 +220,10 @@ export function QueueView() {
   // In Masonry and Gallery, the download whose row shows in the details panel, one for the whole view.
   const tileRows = useShownRow<RowOpening>(scrollRef)
   const shownItem = tiles && tileRows.shown ? items.find((item) => item.id === tileRows.shown?.id) : undefined
+  useRenameKey(shownItem?.id ?? null, NOTHING_TO_TICK, (id) => {
+    const item = items.find((candidate) => candidate.id === id)
+    if (item) setRenaming(item)
+  })
 
   const offerUndo = useOfferUndo()
   const copy = useCopy()

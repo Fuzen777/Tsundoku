@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { isDeleteKey, isTextEntry, keepsPageMenu, shortcutFor, SHORTCUT_VIEWS, type KeyPress, viewKeys } from "./shortcuts"
+import {
+  focusedItemId,
+  isDeleteKey,
+  isRenameKey,
+  isTextEntry,
+  itemToRename,
+  keepsPageMenu,
+  shortcutFor,
+  SHORTCUT_VIEWS,
+  type KeyPress,
+  viewKeys,
+} from "./shortcuts"
 
 function press(key: string, code: string, modifiers: Partial<KeyPress> = {}): KeyPress {
   return { key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...modifiers }
@@ -37,6 +48,37 @@ describe("the window's shortcuts", () => {
     expect(isDeleteKey(press("Delete", "Delete"))).toBe(true)
     expect(isDeleteKey(press("Delete", "Delete", { shiftKey: true }))).toBe(false)
     expect(isDeleteKey(press("Backspace", "Backspace"))).toBe(false)
+  })
+})
+
+describe("F2", () => {
+  it("is taken only on its own", () => {
+    expect(isRenameKey(press("F2", "F2"))).toBe(true)
+    expect(isRenameKey(press("F2", "F2", { ctrlKey: true }))).toBe(false)
+    expect(isRenameKey(press("F3", "F3"))).toBe(false)
+  })
+
+  it("renames the item whose details are open, else the focused one, else the only one ticked", () => {
+    expect(itemToRename(1, 2, [3])).toBe(1)
+    expect(itemToRename(null, 2, [3, 4])).toBe(2)
+    expect(itemToRename(null, null, [3])).toBe(3)
+    expect(itemToRename(null, null, [3, 4])).toBeNull()
+    expect(itemToRename(null, null, [])).toBeNull()
+  })
+
+  it("finds the item holding the focus by its row's or picture's ID", () => {
+    const within = (attributes: Record<string, string>, type?: string) => ({
+      type,
+      closest: () => ({ getAttribute: (name: string) => attributes[name] ?? null }),
+    })
+    expect(focusedItemId(within({ "data-tile": "7" }))).toBe(7)
+    expect(focusedItemId(within({ "data-select-key": "8" }, "button"))).toBe(8)
+    expect(focusedItemId(within({ "data-item": "9" }))).toBe(9)
+    // A tick box keeps the focus once clicked, and a picker's rows have keys that aren't IDs.
+    expect(focusedItemId(within({ "data-select-key": "8" }, "checkbox"))).toBeNull()
+    expect(focusedItemId(within({ "data-select-key": "youtube:abc" }))).toBeNull()
+    expect(focusedItemId({ closest: () => null })).toBeNull()
+    expect(focusedItemId(null)).toBeNull()
   })
 })
 

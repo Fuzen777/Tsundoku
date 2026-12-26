@@ -123,7 +123,7 @@ import {
 } from "../queries"
 import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
 import { onAControl } from "../queueItems"
-import { useDeleteKey, isTextEntry } from "../shortcuts"
+import { useDeleteKey, useRenameKey, isTextEntry } from "../shortcuts"
 import { strings } from "../strings"
 import {
   applyTorrentMarquee,
@@ -495,6 +495,11 @@ export function TorrentsView() {
 
   // Gone from the list, its details close, and so does its files picker.
   const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
+  // With several selected, the panel shows what they have in common rather than one's details.
+  useRenameKey(selected.length >= 2 ? null : (detailed?.id ?? null), selectedIds, (id) => {
+    const torrent = torrents.find((candidate) => candidate.id === id)
+    if (torrent && torrentRenameTarget(torrent)) setRenaming(torrent)
+  })
   const filesShown = torrents.find((torrent) => torrent.id === filesOf) ?? null
   const toggleDetails = (id: number) =>
     updateSelectionState((current) =>
@@ -1176,7 +1181,8 @@ function TorrentRow({
     />
   )
   const cardEvents = {
-    tabIndex: canOpen ? 0 : undefined,
+    // A click focuses it, for F2, though Tab goes past it.
+    tabIndex: canOpen ? 0 : -1,
     onClick: (event: MouseEvent<HTMLDivElement>) => {
       if (event.detail < 2 && !onAControl(event.target)) onRowClick(event)
     },
@@ -1212,7 +1218,7 @@ function TorrentRow({
       menu.openFromKey(event)
     },
   }
-  const focusable = canOpen && "focus-visible:outline-2 focus-visible:outline-accent"
+  const focusable = canOpen ? "focus-visible:outline-2 focus-visible:outline-accent" : "outline-none"
 
   if (layout === "compact") {
     return (

@@ -19,6 +19,7 @@ export function ShortcutsSection() {
     [keys.typeLink, actions.typeLink],
     [keys.views(SHORTCUT_VIEWS.length), actions.views(viewNames)],
     [keys.delete, actions.delete],
+    [keys.rename, actions.rename],
   ]
   if (clipboardShortcut) {
     rows.push([strings.settings.shortcutKeys[clipboardShortcut], actions.clipboardShortcut])
