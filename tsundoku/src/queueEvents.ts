@@ -274,7 +274,7 @@ export function useBandwidth(items: readonly QueueItem[], torrents: readonly Tor
   )
   // As text, which compares equal for the same speeds.
   const torrentSpeeds = useTorrentsComputed((progressOf) => {
-    const speeds = torrentsSpeed(torrents, progressOf, everything !== null)
+    const speeds = torrentsSpeed(torrents, progressOf)
     return speeds && `${speeds.down} ${speeds.up}`
   })
   const [down = 0, up = 0] = torrentSpeeds?.split(" ").map(Number) ?? []

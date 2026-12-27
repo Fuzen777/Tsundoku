@@ -20,11 +20,6 @@ checked: number | null,
  */
 downloadSpeed: number, uploadSpeed: number, 
 /**
- * In bytes a second, everything sent and received for it, the peer protocol and trackers included: what the
- * title bar's speeds add up, as a network monitor counts it.
- */
-wireDownloadSpeed: number, wireUploadSpeed: number, 
-/**
  * The peers connected, and how many of them have the whole torrent.
  */
 peers: number, seeds: number, 

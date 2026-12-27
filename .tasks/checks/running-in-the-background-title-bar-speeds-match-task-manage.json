@@ -14,8 +14,8 @@
           },
           {
             "id": "m-2",
-            "text": "Download a popular public torrent and compare the title bar speed with the torrent row and Task Manager.",
-            "expected": "Title bar speeds sit slightly above the torrent row's own speeds (including peer and tracker traffic) and track close to Task Manager's within a second or two."
+            "text": "In Tsundoku 0.3.40 or newer with Exact Bandwidth off, download a popular public torrent and compare the title bar speed with the torrent row.",
+            "expected": "The title bar shows the same speeds as the torrent row. Task Manager may show slightly more, since it also counts traffic with peers and trackers."
           }
         ]
       }
@@ -33,8 +33,8 @@
       }
     ]
   },
-  "steps": "0.3.38.\n1. Start a post of images on a site you're signed in to (Instagram or X, several images) → while it downloads, the title bar's down speed stays close to what Task Manager (or Argus) shows for Tsundoku, instead of a fraction of it.\n2. Let a post pause between files (Settings → Pacing) → the speed falls to 0 B/s within about 2 seconds and comes back with the next file.\n3. Download a popular public torrent → the title bar's speeds are a little above the torrent row's own (they add the peer and tracker traffic), and close to Task Manager's.",
-  "expected": "Title bar speeds track Task Manager's within a second or two for posts and torrents.",
+  "steps": "",
+  "expected": "Title bar speeds track Task Manager's for posts and the torrent row's for torrents.",
   "tasks": [
     "TSUN-169"
   ],
@@ -49,5 +49,5 @@
     }
   ],
   "created_at": "2026-12-24T06:00:20Z",
-  "updated_at": "2026-12-27T06:22:39Z"
+  "updated_at": "2026-12-27T07:58:02Z"
 }

@@ -14,8 +14,7 @@ import { torrentStreams } from "./torrents"
 export interface Bandwidth {
   /** The downloads running, and a file the check window saves: the speed each says (one that says none counts 0). */
   downloads: number | null
-  /** The torrents downloading or seeding: everything they send and receive, the peer protocol and trackers too, or
-   * their files' data alone while Exact Bandwidth is on. */
+  /** The torrents downloading or seeding: their files' data. */
   torrents: { down: number; up: number } | null
   /** Everything Tsundoku sends and receives, downloads and torrents included, as Exact Bandwidth's service measures it.
    * `null` or left out while it's off or doesn't answer. */
@@ -43,12 +42,11 @@ export function downloadsSpeed(
 }
 
 /** The torrents' speeds together, down and up, from each one's latest progress (`progressOf`); `null` while none
- * downloads or seeds (a seed the Pause button holds back doesn't). `dataOnly`, while Exact Bandwidth is on: the files'
- * data alone, since the engine estimates the network's own overhead, which the service leaves out. */
+ * downloads or seeds (a seed the Pause button holds back doesn't). The files' data alone:
+ * the engine only estimates what the network adds to it. */
 export function torrentsSpeed(
   torrents: readonly Torrent[],
   progressOf: (torrent: Torrent) => TorrentProgress | null,
-  dataOnly = false,
 ): { down: number; up: number } | null {
   let moving = false
   let down = 0
@@ -57,9 +55,8 @@ export function torrentsSpeed(
     if (!torrentStreams(torrent)) continue
     moving = true
     const progress = progressOf(torrent)
-    // Everything on the wire, as a network monitor counts it; never less than the files' data alone.
-    down += Math.max(dataOnly ? 0 : (progress?.wireDownloadSpeed ?? 0), progress?.downloadSpeed ?? 0)
-    up += Math.max(dataOnly ? 0 : (progress?.wireUploadSpeed ?? 0), progress?.uploadSpeed ?? 0)
+    down += progress?.downloadSpeed ?? 0
+    up += progress?.uploadSpeed ?? 0
   }
   return moving ? { down, up } : null
 }

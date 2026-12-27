@@ -124,8 +124,6 @@ function progress(fields: Partial<TorrentProgress> = {}): TorrentProgress {
     checked: null,
     downloadSpeed: 0,
     uploadSpeed: 0,
-    wireDownloadSpeed: 0,
-    wireUploadSpeed: 0,
     peers: 0,
     seeds: 0,
     downloaded: 400 * MB,

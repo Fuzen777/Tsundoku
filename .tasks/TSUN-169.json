@@ -53,19 +53,27 @@
       "body": "0.3.38, Fuzen's ask: no guesswork in the regular version. Removed everything built on Windows' combined \"other\" count: the Background line and its event, `JobIo`, and the job counter behind posts and yt-dlp's fallback.\n- gallery-dl posts: the growth of their files, read live.\n- yt-dlp without a speed: the growth of the bytes it says it downloaded; while it's silent (ffmpeg), the growth of its files.\nChecked: all tests pass; a real gallery-dl run limited to 1 MB/s grew its file by 512 to 1,024 KB/s at each half second, never standing still. Not tried in the app itself since the change. The exact, opt-in version is TSUN-198.",
       "created_at": "2026-12-27T06:22:14Z",
       "updated_at": "2026-12-27T06:22:14Z"
+    },
+    {
+      "id": "18455426-599f-4d85-9423-a9c3b007c3b7",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "0.3.40, Fuzen's choice on 2026-12-27: the title bar's torrent speeds count the files' data only, as the torrents' rows do. The engine's figure for \"everything on the wire\" included its own estimate of network overhead (21 KB/s up where the Exact Bandwidth service measured 1 KB/s), so it's gone from the app and the libtorrent wrapper. Traffic with peers and trackers beside the files is counted only by Exact Bandwidth (TSUN-198). The manual check's torrent step now compares with the torrent's row.",
+      "created_at": "2026-12-27T07:54:06Z",
+      "updated_at": "2026-12-27T07:54:06Z"
     }
   ],
   "effort": "l",
   "template": "bug",
   "created_version": "0.3.4",
   "review_since": "2026-12-24T04:56:00Z",
-  "changelog_entry": "**Accurate Bandwidth Meter** - The title bar's speeds no longer under-report posts of images, and torrents count their peer and tracker traffic. Every figure keeps down and up apart.",
+  "changelog_entry": "**Accurate Bandwidth Meter** - The title bar's speeds no longer under-report posts of images. Every figure is measured, never estimated, and keeps down and up apart.",
   "files": [
     {
       "path": ".tasks/files/TSUN-169/Screenshot 2026-12-22 014229.png"
     }
   ],
   "created_at": "2026-12-22T00:42:34Z",
-  "updated_at": "2026-12-27T06:22:14Z",
+  "updated_at": "2026-12-27T07:54:06Z",
   "closed_at": null
 }
