@@ -20,7 +20,6 @@ mod packages;
 mod pause;
 mod pending;
 mod pixiv_messages;
-mod portable_update;
 mod queue_status;
 mod report;
 mod shell;
@@ -34,15 +33,15 @@ mod whats_new;
 
 use std::error::Error;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tauri::utils::config::AppDirectoriesOverride;
 use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_fuzen_notifications::FuzenNotificationsExt;
-use tauri_plugin_window_state::StateFlags;
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use tsundoku_core::app_info::AppInfo;
 use tsundoku_core::creator_pictures::{self, CreatorPictures, FfmpegPictureMaker};
 use tsundoku_core::data_folder::{self, BuildKind, DataPaths};
@@ -81,6 +80,104 @@ pub(crate) struct DataFolder {
     pub(crate) path: PathBuf,
 }
 
+/// Install status and data-location metadata shared between `app_info` and `move_data_location`.
+struct DataLocationMeta {
+    other_data_folder: PathBuf,
+    data_location: fuzen_launch::DataLocationKind,
+    install_status: fuzen_launch::InstallStatus,
+    can_use_local_data: bool,
+}
+
+fn install_status_key(status: fuzen_launch::InstallStatus) -> &'static str {
+    match status {
+        fuzen_launch::InstallStatus::Installed => "installed",
+        fuzen_launch::InstallStatus::Portable => "portable",
+        fuzen_launch::InstallStatus::OrphanedInstall => "orphanedInstall",
+        fuzen_launch::InstallStatus::Other => "other",
+    }
+}
+
+fn data_location_key(location: fuzen_launch::DataLocationKind) -> &'static str {
+    match location {
+        fuzen_launch::DataLocationKind::Local => "local",
+        fuzen_launch::DataLocationKind::AppData => "appdata",
+    }
+}
+
+fn read_initial_update_mode(data_dir: &Path) -> tauri_plugin_fuzen_updater::UpdateMode {
+    let parsed = fs::read(data_dir.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    match parsed
+        .as_ref()
+        .and_then(|value| value.get("updateMode"))
+        .and_then(|mode| mode.as_str())
+    {
+        Some("manual") => tauri_plugin_fuzen_updater::UpdateMode::Manual,
+        Some("notify") => tauri_plugin_fuzen_updater::UpdateMode::Notify,
+        Some("download") => tauri_plugin_fuzen_updater::UpdateMode::Download,
+        Some("auto") => tauri_plugin_fuzen_updater::UpdateMode::Auto,
+        _ => tauri_plugin_fuzen_updater::UpdateMode::Notify,
+    }
+}
+
+fn shutdown_runtime(app: &AppHandle) {
+    app.fuzen_clear_notifications();
+    if let Some(queue) = app.try_state::<Arc<DownloadQueue>>() {
+        queue.shut_down();
+    }
+    if let Some(torrents) = app.try_state::<Arc<Torrents>>() {
+        torrents.shut_down();
+    }
+    if let Some(cleaner) = app.try_state::<Arc<FolderCleaner>>() {
+        cleaner.shut_down();
+    }
+}
+
+#[tauri::command]
+fn reveal_main_window(window: WebviewWindow) {
+    let _ = tauri_plugin_fuzen_updater::restore_window_after_update(&window);
+}
+
+#[tauri::command]
+fn save_update_mode(
+    settings: State<'_, Arc<SettingsStore>>,
+    mode: tsundoku_core::settings::UpdateMode,
+) -> Result<(), String> {
+    settings
+        .set_update_mode(mode)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn move_data_location(
+    app: AppHandle,
+    meta: State<'_, DataLocationMeta>,
+    to_local: bool,
+) -> Result<(), String> {
+    if cfg!(debug_assertions) {
+        return Err("Moving the data folder is disabled in development builds.".to_string());
+    }
+    let currently_local = meta.data_location == fuzen_launch::DataLocationKind::Local;
+    if to_local == currently_local {
+        return Ok(());
+    }
+    if to_local {
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let app_root = exe
+            .parent()
+            .ok_or_else(|| "Couldn't locate Tsundoku's application folder.".to_string())?;
+        if let Err(detail) = fuzen_launch::probe_writable(app_root) {
+            return Err(format!("Application folder is not writable: {detail}"));
+        }
+    }
+    let _ = app.save_window_state(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED);
+    shutdown_runtime(&app);
+    fuzen_launch::restart_to_move(to_local, &[]).map_err(|error| error.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 fn long_paths_status(
     settings: State<'_, Arc<SettingsStore>>,
@@ -114,7 +211,31 @@ fn app_info(
     app: AppHandle,
     backdrop: State<'_, appearance::Backdrop>,
     data_folder: State<'_, DataFolder>,
+    location_meta: State<'_, DataLocationMeta>,
 ) -> AppInfo {
+    let (install_status, can_use_local_data, read_only_reason) = if cfg!(debug_assertions) {
+        (
+            location_meta.install_status,
+            location_meta.can_use_local_data,
+            None,
+        )
+    } else if let Some(app_root) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        && let Some(resolved) = data_folder::resolve_release_location(&app_root)
+    {
+        let writable = resolved.can_use_local_data;
+        let reason = (!writable)
+            .then(|| fuzen_launch::probe_writable(&app_root).err())
+            .flatten();
+        (resolved.install_status, writable, reason)
+    } else {
+        (
+            location_meta.install_status,
+            location_meta.can_use_local_data,
+            None,
+        )
+    };
     AppInfo {
         version: app.package_info().version.to_string(),
         supports_mica_backdrop: backdrop.supports_mica(),
@@ -124,6 +245,11 @@ fn app_info(
             .try_state::<background::StartedInTray>()
             .is_some_and(|started| started.0),
         portable: data_folder::portable_folder().is_some(),
+        install_status: install_status_key(install_status).to_string(),
+        data_location: data_location_key(location_meta.data_location).to_string(),
+        other_data_folder: location_meta.other_data_folder.display().to_string(),
+        can_use_local_data,
+        read_only_reason,
     }
 }
 
@@ -177,7 +303,7 @@ fn show_main_window_if_still_hidden(window: WebviewWindow) {
     thread::spawn(move || {
         thread::sleep(SHOW_WINDOW_FALLBACK_DELAY);
         if !window.is_visible().unwrap_or(true) {
-            let _ = window.show();
+            let _ = tauri_plugin_fuzen_updater::restore_window_after_update(&window);
         }
     });
 }
@@ -541,30 +667,6 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     Ok(tools)
 }
 
-/// A release build with `.portable.txt` beside its exe keeps everything in a `data` folder there: Tauri's app folders
-/// follow, so the settings, tools, history, WebView data and window position all do. Development builds keep their
-/// own data folder (AGENTS.md → Data and Testing).
-fn make_portable_if_marked(context: &mut tauri::Context) {
-    if cfg!(debug_assertions) {
-        return;
-    }
-    let Some(exe) = std::env::current_exe().ok() else {
-        return;
-    };
-    let Some(folder) = data_folder::portable_folder_of(&exe) else {
-        return;
-    };
-    let exe_name = exe
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(tsundoku_core::portable_update::EXE_NAME);
-    context.config_mut().app.app_directories_override = Some(AppDirectoriesOverride::Root(
-        folder.join(data_folder::PORTABLE_DATA_FOLDER),
-    ));
-    data_folder::set_portable_folder(folder.clone());
-    tsundoku_core::portable_update::cleanup_stale_binaries(&folder, exe_name);
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut context = tauri::generate_context!();
@@ -589,16 +691,138 @@ pub fn run() {
     if let Some(code) = browser::helper_mode(&context.config().identifier) {
         std::process::exit(code);
     }
-    // When relaunched after a portable in-place swap, wait for the dying process to release the single-instance lock.
+    // Drop administrator elevation on launch so drag-and-drop and single-instance handoffs work normally.
+    let deelevate_opts = fuzen_launch::DeelevateOptions::new()
+        .with_opt_out_flag("--quit-for-publish=")
+        .with_opt_out_flag(handlers::REMOVE_HANDLERS_ARG)
+        .with_opt_out_flag(bandwidth_service::REMOVE_ARG);
+    if matches!(
+        fuzen_launch::try_deelevate_current_process(&deelevate_opts),
+        fuzen_launch::DeelevateOutcome::Relaunched
+    ) {
+        std::process::exit(0);
+    }
+
     let args: Vec<String> = std::env::args().collect();
-    if let Some(pid) = tsundoku_core::portable_update::parse_wait_for_pid_arg(&args) {
-        tsundoku_core::portable_update::wait_for_parent_pid(pid, Duration::from_secs(30));
+    let is_quit_for_publish = std::env::args()
+        .nth(1)
+        .is_some_and(|arg| arg.starts_with("--quit-for-publish="));
+    if !is_quit_for_publish {
+        // When relaunched after an update swap, wait for the exiting copy and capture window restore mode.
+        let _startup_args = tauri_plugin_fuzen_updater::handle_startup_args();
     }
     // A failed start says why before the app closes, rather than closing without a word.
     start_failure::watch();
-    make_portable_if_marked(&mut context);
+
+    let (updates_dir, initial_update_mode, location_meta) = if cfg!(debug_assertions) {
+        let dev_dir = data_folder::resolve(BuildKind::Development, PathBuf::new())
+            .unwrap_or_else(|| PathBuf::from("data"));
+        let other = data_folder::real_app_data_dir().unwrap_or_else(|| dev_dir.clone());
+        let mode = read_initial_update_mode(&dev_dir);
+        (
+            dev_dir.join("updates"),
+            mode,
+            DataLocationMeta {
+                other_data_folder: other,
+                data_location: fuzen_launch::DataLocationKind::Local,
+                install_status: fuzen_launch::InstallStatus::Portable,
+                can_use_local_data: true,
+            },
+        )
+    } else {
+        let exe = std::env::current_exe().ok();
+        let app_root = exe.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        if let (Some(exe_path), Some(root)) = (exe.as_deref(), app_root.as_deref()) {
+            if !is_quit_for_publish {
+                let _ = fuzen_launch::migrate_legacy_portable_markers(root);
+                if let Some(move_req) = fuzen_launch::DataMoveRequest::parse_args(&args)
+                    && let Some(app_data) = data_folder::real_app_data_dir()
+                    && let Err(error) = fuzen_launch::move_data_for_restart(
+                        root,
+                        &app_data,
+                        move_req,
+                        &data_folder::move_data_options(),
+                    )
+                {
+                    start_failure::fail(&format!("Couldn't move Tsundoku's data folder: {error}"));
+                }
+                let exe_name = exe_path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Tsundoku.exe");
+                tauri_plugin_fuzen_updater::cleanup_stale_files(root, exe_name, &[]);
+            }
+            if let Some(resolved) = data_folder::resolve_release_location(root) {
+                if resolved.data_location == fuzen_launch::DataLocationKind::Local {
+                    context.config_mut().app.app_directories_override =
+                        Some(AppDirectoriesOverride::Root(resolved.data_dir.clone()));
+                    data_folder::set_portable_folder(root.to_path_buf());
+                }
+                if !is_quit_for_publish {
+                    let updates_dir = resolved.data_dir.join("updates");
+                    let copy_kind = tauri_plugin_fuzen_updater::detect_copy_kind(root, &[]);
+                    let swap_config = tauri_plugin_fuzen_updater::PortableSwapConfig::default();
+                    if tauri_plugin_fuzen_updater::apply_staged_on_startup(
+                        &updates_dir,
+                        exe_path,
+                        env!("CARGO_PKG_VERSION"),
+                        copy_kind,
+                        &swap_config,
+                    ) {
+                        std::process::exit(0);
+                    }
+                }
+                let mode = read_initial_update_mode(&resolved.data_dir);
+                (
+                    resolved.data_dir.join("updates"),
+                    mode,
+                    DataLocationMeta {
+                        other_data_folder: resolved.other_data_dir,
+                        data_location: resolved.data_location,
+                        install_status: resolved.install_status,
+                        can_use_local_data: resolved.can_use_local_data,
+                    },
+                )
+            } else {
+                let fallback =
+                    data_folder::real_app_data_dir().unwrap_or_else(|| root.to_path_buf());
+                let mode = read_initial_update_mode(&fallback);
+                (
+                    fallback.join("updates"),
+                    mode,
+                    DataLocationMeta {
+                        other_data_folder: root.join(data_folder::PORTABLE_DATA_FOLDER),
+                        data_location: fuzen_launch::DataLocationKind::AppData,
+                        install_status: fuzen_launch::InstallStatus::Installed,
+                        can_use_local_data: false,
+                    },
+                )
+            }
+        } else {
+            let fallback =
+                data_folder::real_app_data_dir().unwrap_or_else(|| PathBuf::from("data"));
+            let mode = read_initial_update_mode(&fallback);
+            (
+                fallback.join("updates"),
+                mode,
+                DataLocationMeta {
+                    other_data_folder: fallback.clone(),
+                    data_location: fuzen_launch::DataLocationKind::AppData,
+                    install_status: fuzen_launch::InstallStatus::Installed,
+                    can_use_local_data: false,
+                },
+            )
+        }
+    };
+
     notifications::set_process_aumid(&context.config().identifier);
-    tauri::Builder::default()
+    let app_handle_slot: Arc<Mutex<Option<AppHandle>>> = Arc::new(Mutex::new(None));
+    let busy_slot = Arc::clone(&app_handle_slot);
+    let exit_slot = Arc::clone(&app_handle_slot);
+    let setup_slot = Arc::clone(&app_handle_slot);
+
+    let builder = tauri::Builder::default()
+        .manage(location_meta)
         // First, as the plugin requires: a second launch focuses the running window instead of opening another copy,
         // so two copies never share the data folder. A launch for a page a browser sent hands it to the deep link
         // plugin instead (background::start), leaving the browser in front.
@@ -610,6 +834,8 @@ pub fn run() {
                 if request == &format!("--quit-for-publish={}", std::process::id()) {
                     background::quit(app);
                 }
+            } else if args.iter().any(|arg| arg == fuzen_launch::MOVE_DATA_FLAG) {
+                // Handled by the fresh copy after exit.
             } else if args.iter().any(|arg| arg == background::IN_TRAY_ARG) {
                 // Started for the tray (at sign-in, or by the browser's helper) while already running: it stays as it
                 // is.
@@ -657,9 +883,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        // Updates from the GitHub releases' latest.json, signed with the key whose public half is in tauri.conf.json.
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        // Restarts the app once an update is installed.
+        // Restarts the app after a backup restore.
         .plugin(tauri_plugin_process::init())
         // Start with Windows: an entry among Windows' startup apps, which starts Tsundoku in the tray.
         .plugin(
@@ -693,8 +917,41 @@ pub fn run() {
             history::serve_preview_thumbnail,
         )
         .register_asynchronous_uri_scheme_protocol("preview", file_preview::serve_preview)
-        .register_asynchronous_uri_scheme_protocol("clippreview", file_preview::serve_clip_preview)
-        .setup(|app| {
+        .register_asynchronous_uri_scheme_protocol("clippreview", file_preview::serve_clip_preview);
+    let updater_plugin = tauri_plugin_fuzen_updater::Builder::new()
+        .updates_dir(updates_dir)
+        .initial_mode(initial_update_mode)
+        .is_busy(move || {
+            let Ok(guard) = busy_slot.lock() else {
+                return false;
+            };
+            let Some(app) = guard.as_ref() else {
+                return false;
+            };
+            let downloads_active = app
+                .try_state::<Arc<DownloadQueue>>()
+                .is_some_and(|queue| queue.running_count() > 0);
+            let torrents_active = app
+                .try_state::<Arc<Torrents>>()
+                .is_some_and(|torrents| torrents.running_count() > 0);
+            let tools_active = app
+                .try_state::<Arc<ToolManager>>()
+                .is_some_and(|tools| !tools.downloads().is_empty());
+            downloads_active || torrents_active || tools_active
+        })
+        .on_before_exit(move || {
+            if let Ok(guard) = exit_slot.lock()
+                && let Some(app) = guard.as_ref()
+            {
+                let _ = app.save_window_state(
+                    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED,
+                );
+                shutdown_runtime(app);
+            }
+        });
+    let builder = updater_plugin.register(builder);
+    builder
+        .setup(move |app| {
             // A publish request can race with the original process exiting.
             if std::env::args()
                 .nth(1)
@@ -702,6 +959,9 @@ pub fn run() {
             {
                 app.handle().exit(0);
                 return Ok(());
+            }
+            if let Ok(mut guard) = setup_slot.lock() {
+                *guard = Some(app.handle().clone());
             }
             let window = app
                 .get_webview_window("main")
@@ -1053,24 +1313,16 @@ pub fn run() {
             bandwidth_service::exact_bandwidth_status,
             bandwidth_service::set_exact_bandwidth,
             bandwidth_service::dismiss_exact_bandwidth_offer,
-            portable_update::check_portable_update,
-            portable_update::install_portable_update,
+            reveal_main_window,
+            save_update_mode,
+            move_data_location,
         ])
         .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
             // Stop active downloads cleanly and end the torrent session cleanly so paused progress and partial files persist.
             if let RunEvent::Exit = event {
-                app.fuzen_clear_notifications();
-                if let Some(queue) = app.try_state::<Arc<DownloadQueue>>() {
-                    queue.shut_down();
-                }
-                if let Some(torrents) = app.try_state::<Arc<Torrents>>() {
-                    torrents.shut_down();
-                }
-                if let Some(cleaner) = app.try_state::<Arc<FolderCleaner>>() {
-                    cleaner.shut_down();
-                }
+                shutdown_runtime(app);
             }
         });
 }

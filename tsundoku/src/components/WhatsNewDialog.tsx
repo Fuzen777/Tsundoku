@@ -7,10 +7,10 @@ import { prefersReducedMotion } from "../motion"
 import { useAppInfo, useDismissWhatsNew, useReleaseNotes, useWhatsNew } from "../queries"
 import { strings } from "../strings"
 import { useOfferToast } from "../undo"
-import type { AppUpdateOfferController } from "../useAppUpdateOffer"
+import { useTsundokuUpdater } from "../useAppUpdateOffer"
 
 const REPO_URL = "https://github.com/Fuzen777/Tsundoku"
-const FALLBACK_VERSION = "0.3.0"
+const FALLBACK_VERSION = "0.3.41"
 const EMPTY_SECTIONS: readonly never[] = []
 
 interface WhatsNewDialogProps {
@@ -18,34 +18,42 @@ interface WhatsNewDialogProps {
   browsingHistory: boolean
   onCloseHistory: () => void
   onOpenHistory: () => void
-  updateOffer: AppUpdateOfferController
 }
 
 /**
  * Unified `@fuzen/ui` What's New dialog handling all three modes:
- * - `offer`: opened from `UpdateBanner` or Settings → Info → About when a newer version is available.
+ * - `offer`: opened from `TitleBarUpdateButton` or Settings → Info → About when a newer version is available.
  * - `history`: searchable changelog browser opened from Settings → Info → About or **Full Changelog**.
- * - `post-update`: automatically shown after an update (or triggered from the quiet fallback toast when
- *   **Show What's New After Updating** is turned off).
+ * - `post-update`: automatically shown after an update (deferring until window focus after silent background
+ *   updates), or triggered from the quiet fallback toast when **Show What's New After Updating** is turned off.
  */
 export function WhatsNewDialog({
   browsingHistory,
   onCloseHistory,
   onOpenHistory,
-  updateOffer,
 }: WhatsNewDialogProps) {
   const { data: whatsNew } = useWhatsNew()
   const { data: releaseSections = [] } = useReleaseNotes()
   const { data: appInfo } = useAppInfo()
   const { dismiss } = useDismissWhatsNew()
   const offerToast = useOfferToast()
+  const { controller: updater, safeApplyUpdate } = useTsundokuUpdater()
 
   const [postUpdateFromToast, setPostUpdateFromToast] = useState(false)
+  const [focusArrived, setFocusArrived] = useState(() => document.hasFocus())
   const quietToastShownRef = useRef(false)
 
   const unseenSections = whatsNew?.sections ?? EMPTY_SECTIONS
   const hasUnseen = unseenSections.length > 0
   const autoOpen = whatsNew?.autoOpen ?? true
+  const deferForFocus = Boolean(updater?.shouldDeferWhatsNew) && !focusArrived
+
+  useEffect(() => {
+    if (!deferForFocus) return
+    const handleFocus = () => setFocusArrived(true)
+    window.addEventListener("focus", handleFocus, { once: true })
+    return () => window.removeEventListener("focus", handleFocus)
+  }, [deferForFocus])
 
   const currentVersion = useMemo(() => {
     const version = appInfo?.version
@@ -79,7 +87,7 @@ export function WhatsNewDialog({
     void openWebPage(url)
   }
 
-  if (updateOffer.offerOpen && updateOffer.update && updateOffer.offerState) {
+  if (updater?.offerOpen && updater.offerState) {
     return (
       <WhatsNewModal
         open
@@ -88,15 +96,18 @@ export function WhatsNewDialog({
         appIcon={appIconSvg}
         repoUrl={REPO_URL}
         currentVersion={currentVersion}
-        releases={updateOffer.offerReleases}
-        offer={updateOffer.offerState}
+        releases={updater.offerReleases}
+        offer={updater.offerState}
         reducedMotion={reducedMotion}
         manageTooltips={false}
-        onClose={updateOffer.closeOffer}
+        onClose={updater.closeOffer}
         onOpenExternal={openExternal}
-        onInstallUpdate={() => void updateOffer.install()}
-        onCancelDownload={updateOffer.closeOffer}
-        onRetryUpdate={() => void updateOffer.install()}
+        onInstallUpdate={() => {
+          updater.closeOffer()
+          void safeApplyUpdate()
+        }}
+        onCancelDownload={() => void updater.cancel()}
+        onRetryUpdate={() => void updater.download()}
       />
     )
   }
@@ -124,7 +135,7 @@ export function WhatsNewDialog({
     )
   }
 
-  if (hasUnseen && (autoOpen || postUpdateFromToast)) {
+  if (hasUnseen && ((autoOpen && !deferForFocus) || postUpdateFromToast)) {
     const closePostUpdate = () => {
       setPostUpdateFromToast(false)
       void dismiss()

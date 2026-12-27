@@ -20,7 +20,7 @@
     "dialog:allow-save",
     "dialog:allow-ask",
     "core:window:allow-destroy",
-    "updater:default",
+    "fuzen-updater:default",
     "process:allow-restart"
   ]
 }

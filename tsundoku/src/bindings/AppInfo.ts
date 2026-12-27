@@ -26,7 +26,27 @@ dataFolder: string,
  */
 startedInTray: boolean, 
 /**
- * A portable copy (`data_folder::PORTABLE_MARKER` beside its exe), which keeps its data beside itself and
+ * A portable copy (`.meta.json` beside its exe), which keeps its data beside itself and
  * self-updates from signed portable release ZIPs.
  */
-portable: boolean, };
+portable: boolean, 
+/**
+ * Install status: `"installed"`, `"portable"`, `"orphanedInstall"`, or `"other"`.
+ */
+installStatus: string, 
+/**
+ * Active data location: `"local"` or `"appdata"`.
+ */
+dataLocation: string, 
+/**
+ * Alternate data folder path when switching between local and AppData storage.
+ */
+otherDataFolder: string, 
+/**
+ * True when the app folder is writable (or data already lives locally).
+ */
+canUseLocalData: boolean, 
+/**
+ * Reason why local data beside the app is unavailable, when read-only.
+ */
+readOnlyReason: string | null, };

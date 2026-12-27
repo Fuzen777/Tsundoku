@@ -82,6 +82,21 @@ pub struct Settings {
     /// Settings → Info → About: whether What's New opens automatically after an update.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub whats_new: WhatsNewSettings,
+    /// Settings → Info → About: how Tsundoku checks, downloads, and installs app updates.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub update_mode: UpdateMode,
+}
+
+/// Settings → Info → About: automatic update mode managed by `tauri-plugin-fuzen-updater`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum UpdateMode {
+    Manual,
+    #[default]
+    Notify,
+    Download,
+    Auto,
 }
 
 /// Settings → Info → About: whether What's New opens automatically after an update. On to start with.
@@ -2512,6 +2527,16 @@ impl SettingsStore {
             settings.dismissed_long_paths_offer = dismissed;
         })
     }
+
+    pub fn update_mode(&self) -> UpdateMode {
+        self.get().update_mode
+    }
+
+    pub fn set_update_mode(&self, mode: UpdateMode) -> Result<(), SettingsError> {
+        self.update(|settings| {
+            settings.update_mode = mode;
+        })
+    }
 }
 
 #[cfg(test)]
@@ -3945,5 +3970,17 @@ mod tests {
         let disabled = Settings::from_json(br#"{ "whatsNew": { "autoOpen": false } }"#)
             .expect("whatsNew settings parse");
         assert!(!disabled.whats_new.auto_open);
+    }
+
+    #[test]
+    fn update_mode_defaults_to_notify_and_round_trips() {
+        assert_eq!(Settings::default().update_mode, UpdateMode::Notify);
+        let legacy = Settings::from_json(br#"{}"#).expect("empty settings parse");
+        assert_eq!(legacy.update_mode, UpdateMode::Notify);
+        let invalid = Settings::from_json(br#"{ "updateMode": "invalid" }"#)
+            .expect("invalid updateMode falls back");
+        assert_eq!(invalid.update_mode, UpdateMode::Notify);
+        let auto = Settings::from_json(br#"{ "updateMode": "auto" }"#).expect("auto parses");
+        assert_eq!(auto.update_mode, UpdateMode::Auto);
     }
 }

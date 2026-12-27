@@ -66,6 +66,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -994,6 +1003,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1477,6 +1497,17 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "fuzen-launch"
+version = "0.9.2"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.9.2#6b32a33a0df96abeea92b05bd0931cbf6b900af9"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows",
 ]
 
 [[package]]
@@ -4662,8 +4693,8 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-fuzen-notifications"
-version = "0.6.0"
-source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.6.0#484fde32f380ef6b0169661cb4fd6a8fdc44d722"
+version = "0.9.2"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.9.2#6b32a33a0df96abeea92b05bd0931cbf6b900af9"
 dependencies = [
  "serde",
  "tauri",
@@ -4673,13 +4704,32 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-fuzen-title-bar"
-version = "0.6.0"
-source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.6.0#484fde32f380ef6b0169661cb4fd6a8fdc44d722"
+version = "0.9.2"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.9.2#6b32a33a0df96abeea92b05bd0931cbf6b900af9"
 dependencies = [
  "serde",
  "tauri",
  "tauri-plugin",
  "windows",
+]
+
+[[package]]
+name = "tauri-plugin-fuzen-updater"
+version = "0.9.2"
+source = "git+https://github.com/Fuzen777/Fuzen-Kit?tag=v0.9.2#6b32a33a0df96abeea92b05bd0931cbf6b900af9"
+dependencies = [
+ "fuzen-launch",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-plugin",
+ "tauri-plugin-updater",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "windows",
+ "zip 2.6.1",
 ]
 
 [[package]]
@@ -4797,7 +4847,7 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
- "zip",
+ "zip 9.3.0",
 ]
 
 [[package]]
@@ -5322,8 +5372,9 @@ dependencies = [
 
 [[package]]
 name = "tsundoku"
-version = "0.3.40"
+version = "0.3.41"
 dependencies = [
+ "fuzen-launch",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -5332,12 +5383,12 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fuzen-notifications",
  "tauri-plugin-fuzen-title-bar",
+ "tauri-plugin-fuzen-updater",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
- "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "tsundoku-bandwidth",
  "tsundoku-core",
@@ -5357,15 +5408,15 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-core"
-version = "0.3.40"
+version = "0.3.41"
 dependencies = [
  "aes",
  "base64 0.23.1",
  "ctr",
  "dirs 7.0.0",
+ "fuzen-launch",
  "http",
  "md-5",
- "minisign-verify",
  "regex",
  "reqwest",
  "rusqlite",
@@ -5380,7 +5431,7 @@ dependencies = [
  "unrar_sys",
  "which",
  "windows-sys 0.61.2",
- "zip",
+ "zip 9.3.0",
 ]
 
 [[package]]
@@ -6418,6 +6469,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "zip"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "crossbeam-utils",
+ "flate2",
+ "indexmap 2.14.2",
+ "memchr",
+ "zopfli",
 ]
 
 [[package]]

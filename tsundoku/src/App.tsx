@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
-import { NotificationBell, NotificationHistoryDrawer, useToast } from "@fuzen/ui/react"
-import { ThemeButton, TitleBar, watchMissedNotifications, watchOpenedNotifications } from "@fuzen/ui/tauri/react"
+import { NotificationBell, NotificationHistoryDrawer, TitleBarUpdateButton, useToast } from "@fuzen/ui/react"
+import { ThemeButton, TitleBar, useFuzenUpdater, watchMissedNotifications, watchOpenedNotifications } from "@fuzen/ui/tauri/react"
 import {
   addLinkToPick,
   addPendingLinks,
@@ -21,6 +21,7 @@ import {
   onTorrentsOpened,
   pendingLinkPicked,
   queryKeys,
+  saveUpdateMode,
   saveVisitedView,
   showMainWindow,
   takeOpenedTorrents,
@@ -56,10 +57,9 @@ import { PixivWarningNotice } from "./components/PixivWarningNotice"
 import { ExtensionUpdateBanner } from "./components/ExtensionUpdateBanner"
 import { ExactBandwidthBanner } from "./components/ExactBandwidth"
 import { LongPathsBanner } from "./components/LongPathsControl"
-import { UpdateBanner } from "./components/UpdateBanner"
 import { ViewTabs } from "./components/ViewTabs"
 import { WhatsNewDialog } from "./components/WhatsNewDialog"
-import { useAppUpdateOffer } from "./useAppUpdateOffer"
+import { UpdaterContext } from "./useAppUpdateOffer"
 import { describeDownloadError, describeWatchedError, type ErrorDescription } from "./errors"
 import { ASK_BEFORE_ADDING_OVER, checkingTime, type LinkFilesRead, readLinkFiles } from "./linkFiles"
 import {
@@ -97,7 +97,7 @@ import { strings } from "./strings"
 import { keptPicker } from "./keptPickers"
 import { useLibtorrentAnnouncement } from "./libtorrentRelease"
 import type { MultiImageRequest } from "./multiImagePreview"
-import { addedMessage, addedTogether, NOTHING_ADDED, unfinishedTorrentCount } from "./torrents"
+import { addedMessage, addedTogether, NOTHING_ADDED, torrentRuns, unfinishedTorrentCount } from "./torrents"
 import { checkAllIdle, checkAllSources, newCount } from "./watchedSources"
 import { useWatchedCheckWave } from "./watchedCheckWave"
 import { prefersReducedMotion } from "./motion"
@@ -602,8 +602,101 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
   const [browsingWhatsNew, setBrowsingWhatsNew] = useState(false)
   const [, setFullPagePicker] = useState(false)
   const showWhatsNew = useCallback(() => setBrowsingWhatsNew(true), [])
-  const updateOffer = useAppUpdateOffer()
-  const showUpdateOffer = updateOffer.openOffer
+
+  const confirmRunningBeforeRestart = useCallback(async () => {
+    const items = queryClient.getQueryData<QueueItem[]>(queryKeys.queue) ?? []
+    const activeTorrents = queryClient.getQueryData<Torrent[]>(queryKeys.torrents) ?? []
+    const running =
+      items.filter((item) => item.state === "running").length +
+      activeTorrents.filter((torrent) => torrentRuns(torrent)).length
+    if (running === 0) return true
+    return confirmWithUser({
+      title: strings.appUpdate.restartWhileRunningTitle,
+      message: strings.appUpdate.restartWhileRunningMessage(running),
+      confirmLabel: strings.appUpdate.install,
+      cancelLabel: strings.dialogs.cancel,
+    })
+  }, [queryClient])
+
+  const updaterRef = useRef<ReturnType<typeof useFuzenUpdater> | null>(null)
+  const safeApplyUpdateRef = useRef<() => Promise<void>>(async () => {})
+
+  const updater = useFuzenUpdater({
+    onPersistMode: (mode) => saveUpdateMode(mode),
+    onReadyToast: (readyToast) => {
+      const patched = readyToast.action
+        ? {
+            ...readyToast,
+            action: {
+              ...readyToast.action,
+              onClick: () => void safeApplyUpdateRef.current(),
+            },
+          }
+        : readyToast
+      toast.show(patched)
+    },
+    onResultToast: (resultToast, result) => {
+      const whatsNewData = queryClient.getQueryData<{ autoOpen?: boolean }>(queryKeys.whatsNew)
+      if (result.outcome === "updated" && (whatsNewData?.autoOpen ?? true)) {
+        return
+      }
+      toast.show(resultToast)
+    },
+    onOpenWhatsNew: showWhatsNew,
+  })
+  useLayoutEffect(() => {
+    updaterRef.current = updater
+  }, [updater])
+
+  const safeApplyUpdate = useCallback(async () => {
+    const current = updaterRef.current
+    if (!current) return
+    if (current.snapshot?.phase === "available") {
+      await current.download()
+    }
+    const confirmed = await confirmRunningBeforeRestart()
+    if (!confirmed) return
+    await current.apply()
+  }, [confirmRunningBeforeRestart])
+  useLayoutEffect(() => {
+    safeApplyUpdateRef.current = safeApplyUpdate
+  }, [safeApplyUpdate])
+
+  const safeRepairInstall = useCallback(async () => {
+    const current = updaterRef.current
+    if (!current) return
+    const confirmed = await confirmRunningBeforeRestart()
+    if (!confirmed) return
+    await current.repairInstallation()
+  }, [confirmRunningBeforeRestart])
+
+  const safeSwitchToPortable = useCallback(async () => {
+    const current = updaterRef.current
+    if (!current) return
+    await current.switchToPortable()
+    await queryClient.invalidateQueries({ queryKey: queryKeys.appInfo })
+  }, [queryClient])
+
+  const showUpdateOffer = updater.openOffer
+  const updaterContextValue = useMemo(
+    () => ({
+      controller: updater,
+      openOffer: updater.openOffer,
+      safeApplyUpdate,
+      safeRepairInstall,
+      safeSwitchToPortable,
+      confirmRunningBeforeRestart,
+    }),
+    [updater, safeApplyUpdate, safeRepairInstall, safeSwitchToPortable, confirmRunningBeforeRestart],
+  )
+
+  const handleTitleBarUpdateClick = useCallback(() => {
+    if (updater.snapshot?.phase === "ready") {
+      void safeApplyUpdate()
+      return
+    }
+    updater.openOffer()
+  }, [updater, safeApplyUpdate])
   const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null)
   const [galleryRequest, setGalleryRequest] = useState<MultiImageRequest | null>(null)
   const previewFile = useCallback((source: PreviewSource) => {
@@ -688,6 +781,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
   const keepHistory = addingOptions?.notificationKeepHistory ?? true
 
   return (
+    <UpdaterContext value={updaterContextValue}>
     <AppActionsContext value={actions}>
         <div className="grid h-full grid-cols-[auto_minmax(0,1fr)]">
           {/* The app's name with Collapse Sidebar, Paste Link and Type a Link, then the open view's chapters; collapsed,
@@ -779,6 +873,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
               }
               right={
                 <>
+                  <TitleBarUpdateButton snapshot={updater.snapshot} onClick={handleTitleBarUpdateClick} />
                   {keepHistory && (
                     <NotificationBell
                       unreadCount={toast.unreadCount}
@@ -794,7 +889,6 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
             {/* Hidden while it has nothing to show, so it takes no room. */}
             <div className="flex flex-col gap-3 pr-4 pb-3 empty:hidden">
               <PixivWarningNotice />
-              <UpdateBanner offer={updateOffer} />
               <ExtensionUpdateBanner />
               <LongPathsBanner />
               <ExactBandwidthBanner />
@@ -908,7 +1002,6 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
           browsingHistory={browsingWhatsNew}
           onCloseHistory={() => setBrowsingWhatsNew(false)}
           onOpenHistory={showWhatsNew}
-          updateOffer={updateOffer}
         />
       {previewSource && (
         <FilePreviewLightbox
@@ -938,6 +1031,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
         />
       )}
     </AppActionsContext>
+    </UpdaterContext>
   )
 }
 

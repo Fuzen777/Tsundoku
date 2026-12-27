@@ -11,12 +11,40 @@ use ts_rs::TS;
 /// The environment variable a development build reads its data folder from. See AGENTS.md → Data and Testing.
 pub const DATA_FOLDER_VARIABLE: &str = "TSUNDOKU_DATA_DIR";
 
-/// The file that makes a copy portable: beside `Tsundoku.exe`, it keeps the data in `PORTABLE_DATA_FOLDER` there
-/// instead of the user's app data.
+/// Tauri application identifier used for AppData storage.
+pub const APP_IDENTIFIER: &str = "io.github.fuzen777.tsundoku";
+
+/// The legacy file that marked a copy portable: auto-migrated to `.meta.json` on startup.
 pub const PORTABLE_MARKER: &str = ".portable.txt";
 
 /// A portable copy's data folder, beside its exe.
 pub const PORTABLE_DATA_FOLDER: &str = "data";
+
+/// Returns `%LOCALAPPDATA%\io.github.fuzen777.tsundoku` on Windows.
+pub fn real_app_data_dir() -> Option<PathBuf> {
+    fuzen_launch::local_app_data_dir()
+        .ok()
+        .map(|dir| dir.join(APP_IDENTIFIER))
+}
+
+/// Move options excluding WebView2 cache locks so restart-to-move succeeds cleanly.
+pub fn move_data_options() -> fuzen_launch::DataMoveOptions {
+    fuzen_launch::DataMoveOptions {
+        webview_folders: vec!["EBWebView".into(), "WebView".into()],
+        excluded_top_level_dirs: vec!["EBWebView".into(), "WebView".into()],
+        ..fuzen_launch::DataMoveOptions::default()
+    }
+}
+
+/// Resolves install status and data location for a release build using `fuzen-launch`.
+pub fn resolve_release_location(app_root: &Path) -> Option<fuzen_launch::ResolvedLocation> {
+    let app_data_dir = real_app_data_dir()?;
+    Some(fuzen_launch::resolve_data_location(
+        app_root,
+        &app_data_dir,
+        &[],
+    ))
+}
 
 static PORTABLE_FOLDER: OnceLock<PathBuf> = OnceLock::new();
 

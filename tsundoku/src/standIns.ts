@@ -990,6 +990,11 @@ export const standIns = {
     dataFolder: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku`,
     startedInTray: false,
     portable: false,
+    installStatus: "installed",
+    dataLocation: "appdata",
+    otherDataFolder: String.raw`D:\Apps\Tsundoku\data`,
+    canUseLocalData: true,
+    readOnlyReason: null,
   } satisfies AppInfo,
   getExactBandwidthStatus: (): ExactBandwidthStatus => ({ ...standInExactBandwidth }),
   setExactBandwidth: (on: boolean): ExactBandwidthOutcome => {

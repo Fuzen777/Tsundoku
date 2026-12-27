@@ -171,15 +171,25 @@ jobs:
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Path $stage | Out-Null
           Copy-Item $exePath (Join-Path $stage "Tsundoku.exe")
+          $meta = [ordered]@{
+            schemaVersion = 1
+            installKind   = "portable"
+            dataLocation  = "local"
+            _note         = "Managed by Fuzen-Kit. Controls install metadata and data storage location."
+          }
           [System.IO.File]::WriteAllText(
-            (Join-Path $stage ".portable.txt"),
-            "This file marks this folder as a portable copy of Tsundoku. Keep it beside Tsundoku.exe.",
+            (Join-Path $stage ".meta.json"),
+            ($meta | ConvertTo-Json -Depth 3),
             [System.Text.UTF8Encoding]::new($false)
           )
           $zipPath = Join-Path $env:RUNNER_TEMP "Tsundoku-$version-portable.zip"
           if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
+
+          $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaPath = "$zipPath.sha256"
+          [System.IO.File]::WriteAllText($shaPath, "$zipHash  $(Split-Path $zipPath -Leaf)`n", [System.Text.UTF8Encoding]::new($false))
 
           Push-Location tsundoku
           npx --no-install tauri signer sign --app-version $version $zipPath
@@ -189,7 +199,24 @@ jobs:
           $sigPath = "$zipPath.sig"
           if (-not (Test-Path $sigPath)) { throw "Signature file missing at $sigPath" }
           $signature = (Get-Content $sigPath -Raw).Trim()
+          $portableUrl = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:INPUT_TAG)/Tsundoku-$version-portable.zip"
 
+          # Merge windows-x86_64-portable into the single latest.json uploaded by tauri-action.
+          $latestPath = Join-Path $env:RUNNER_TEMP "latest.json"
+          gh release download $env:INPUT_TAG --repo $env:GITHUB_REPOSITORY --pattern "latest.json" --output $latestPath --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download latest.json from release" }
+          $latest = Get-Content $latestPath -Raw | ConvertFrom-Json -AsHashtable
+          $latest["platforms"]["windows-x86_64-portable"] = [ordered]@{
+            signature = $signature
+            url       = $portableUrl
+          }
+          [System.IO.File]::WriteAllText(
+            $latestPath,
+            ($latest | ConvertTo-Json -Depth 6),
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+          # Keep legacy portable-latest.json so older portable copies (<= 0.3.40) can still self-update.
           $manifest = [ordered]@{
             version   = $version
             notes     = $env:RELEASE_NOTES
@@ -197,7 +224,7 @@ jobs:
             platforms = [ordered]@{
               "windows-x86_64" = [ordered]@{
                 signature = $signature
-                url       = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:INPUT_TAG)/Tsundoku-$version-portable.zip"
+                url       = $portableUrl
               }
             }
           }
@@ -208,7 +235,7 @@ jobs:
             [System.Text.UTF8Encoding]::new($false)
           )
 
-          gh release upload $env:INPUT_TAG $zipPath $manifestPath --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload $env:INPUT_TAG $zipPath $shaPath $latestPath $manifestPath --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { throw "Failed to upload portable release assets" }
 
       - name: Build without publishing
@@ -225,9 +252,15 @@ jobs:
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Path $stage | Out-Null
           Copy-Item "tsundoku/target/release/Tsundoku.exe" (Join-Path $stage "Tsundoku.exe")
+          $meta = [ordered]@{
+            schemaVersion = 1
+            installKind   = "portable"
+            dataLocation  = "local"
+            _note         = "Managed by Fuzen-Kit. Controls install metadata and data storage location."
+          }
           [System.IO.File]::WriteAllText(
-            (Join-Path $stage ".portable.txt"),
-            "This file marks this folder as a portable copy of Tsundoku. Keep it beside Tsundoku.exe.",
+            (Join-Path $stage ".meta.json"),
+            ($meta | ConvertTo-Json -Depth 3),
             [System.Text.UTF8Encoding]::new($false)
           )
           $zipPath = Join-Path $env:RUNNER_TEMP "Tsundoku-$version-portable.zip"

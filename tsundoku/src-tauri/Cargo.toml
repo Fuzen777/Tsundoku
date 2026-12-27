@@ -31,15 +31,16 @@ tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
 tauri-plugin-window-state = "2.5.0"
 window-vibrancy = "0.8.1"
 tauri-plugin-dialog = "2"
-tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-notification = "2.8.0"
 tauri-plugin-deep-link = "2.6.3"
 # Kept at the version of package.json's @fuzen/ui.
-tauri-plugin-fuzen-title-bar = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.6.0" }
-tauri-plugin-fuzen-notifications = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.6.0" }
+tauri-plugin-fuzen-title-bar = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.2" }
+tauri-plugin-fuzen-notifications = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.2" }
+fuzen-launch = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.2" }
+tauri-plugin-fuzen-updater = { git = "https://github.com/Fuzen777/Fuzen-Kit", tag = "v0.9.2" }
 
 # The check window's downloads, through WebView2's own download operation (the versions wry uses), and opening folders
 # in the default folder app without its dialogs (shell.rs).

@@ -7,7 +7,6 @@ import {
   type QueryClient,
 } from "@tanstack/react-query"
 import {
-  checkForAppUpdate,
   clearBrowserSeen,
   detectTools,
   dismissWhatsNew,
@@ -1283,23 +1282,6 @@ export function useSaveAppearanceOptions() {
     }
   }
   return { options, save, error }
-}
-
-/**
- * A newer release of Tsundoku, checked once at startup; Settings → About checks again. Not retried: while the
- * repository is private, GitHub refuses, and that says nothing worth showing. Installed copies use `latest.json`,
- * while portable copies use `portable-latest.json`.
- */
-export function useAppUpdate() {
-  const { data: appInfo } = useAppInfo()
-  const portable = appInfo?.portable ?? false
-  return useQuery({
-    queryKey: queryKeys.appUpdate,
-    queryFn: () => checkForAppUpdate(portable),
-    staleTime: Infinity,
-    retry: false,
-    enabled: appInfo !== undefined,
-  })
 }
 
 /** What changed since the version that ran last, read once at startup, for the What's New card. */

@@ -19,9 +19,19 @@ pub struct AppInfo {
     /// Windows started Tsundoku at sign-in and it keeps running in the tray, so the window stays hidden until it's
     /// opened from there.
     pub started_in_tray: bool,
-    /// A portable copy (`data_folder::PORTABLE_MARKER` beside its exe), which keeps its data beside itself and
+    /// A portable copy (`.meta.json` beside its exe), which keeps its data beside itself and
     /// self-updates from signed portable release ZIPs.
     pub portable: bool,
+    /// Install status: `"installed"`, `"portable"`, `"orphanedInstall"`, or `"other"`.
+    pub install_status: String,
+    /// Active data location: `"local"` or `"appdata"`.
+    pub data_location: String,
+    /// Alternate data folder path when switching between local and AppData storage.
+    pub other_data_folder: String,
+    /// True when the app folder is writable (or data already lives locally).
+    pub can_use_local_data: bool,
+    /// Reason why local data beside the app is unavailable, when read-only.
+    pub read_only_reason: Option<String>,
 }
 
 /// Compares two of Tsundoku's versions ("0.1.35", or "v0.1.35" as tags name them) part by part, as numbers. A

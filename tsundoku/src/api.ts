@@ -8,7 +8,7 @@ import type { FileType } from "./bindings/FileType"
 import { DEFAULT_FILE_TYPES } from "./fileTypes"
 import { hasActiveWatchedSchedule } from "./watchedSchedule"
 import { relaunch } from "@tauri-apps/plugin-process"
-import { check } from "@tauri-apps/plugin-updater"
+import type { UpdateMode } from "./bindings/UpdateMode"
 import type { AddedLinks } from "./bindings/AddedLinks"
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { AddingSettings } from "./bindings/AddingSettings"
@@ -36,8 +36,6 @@ import type { AccountError } from "./bindings/AccountError"
 import type { FanboxSignIn } from "./bindings/FanboxSignIn"
 import type { PixivAccount } from "./bindings/PixivAccount"
 import type { PixivWarningStatus } from "./bindings/PixivWarningStatus"
-import type { PortableUpdateInfo } from "./bindings/PortableUpdateInfo"
-import type { PortableUpdateProgress } from "./bindings/PortableUpdateProgress"
 import type { Paused } from "./bindings/Paused"
 import type { Destination } from "./bindings/Destination"
 import type { DestinationQuery } from "./bindings/DestinationQuery"
@@ -241,7 +239,6 @@ export const queryKeys = {
   defaultDownloadFolder: ["default-download-folder"],
   supportedSites: ["supported-sites"],
   mirrorHosts: ["mirror-hosts"],
-  appUpdate: ["app-update"],
   whatsNew: ["whats-new"],
   releaseNotes: ["release-notes"],
   libtorrentRelease: ["libtorrent-release"],
@@ -253,8 +250,6 @@ export const queryKeys = {
 
 /** Sent by the core while a tool is installed or updated. */
 const TOOL_PROGRESS_EVENT = "tool-progress"
-/** Sent while downloading a signed portable release update ZIP. */
-const PORTABLE_UPDATE_PROGRESS_EVENT = "portable-update-progress"
 /** Sent by the core when a tool changed on its own, such as yt-dlp's or gallery-dl's daily update. */
 const TOOLS_CHANGED_EVENT = "tools-changed"
 /** Sent by the core when an incoming link folds into an active Pending or Downloads item as an alternate mirror. */
@@ -335,6 +330,18 @@ export function getAppInfo(): Promise<AppInfo> {
 export async function openDataFolder(): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("open_data_folder")
+}
+
+/** Persists the selected automatic update mode (`manual` | `notify` | `download` | `auto`). */
+export async function saveUpdateMode(mode: UpdateMode): Promise<void> {
+  if (!isTauri()) return
+  await invoke("save_update_mode", { mode })
+}
+
+/** Restarts Tsundoku to move its data folder between AppData and `<appRoot>\\data`. */
+export async function moveDataLocation(toLocal: boolean): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("move_data_location", { toLocal })
 }
 
 /** Live debug-log state mirrored from the core for zero-overhead slow-IPC & UI-error reporting. */
@@ -480,10 +487,10 @@ export async function restoreBackup(path: string): Promise<void> {
   await relaunch()
 }
 
-/** The window starts hidden (tauri.conf.json); the UI shows it once its first frame is painted. */
+/** The window starts hidden (tauri.conf.json); the UI reveals it once painted, preserving silent-update focus rules. */
 export async function showMainWindow(): Promise<void> {
   if (!isTauri()) return
-  await getCurrentWindow().show()
+  await invoke("reveal_main_window")
 }
 
 /** Calls `handler` with whether the window is in front, now and whenever that changes. Never in a browser. */
@@ -2913,75 +2920,9 @@ export function saveVisitedView(view: StartView): Promise<void> {
 }
 
 /** A newer release of Tsundoku, found on GitHub. */
-export interface AppUpdate {
-  version: string
-  /** What changed: the release's CHANGELOG section, in Markdown, or null when it came without one. */
-  notes: string | null
-  /** The release's page on GitHub. */
-  releasePage: string
-  /** Downloads the update, reporting bytes received, then installs it and restarts the app. */
-  install: (onProgress: (received: number, total: number | null) => void) => Promise<void>
-}
-
 /** Where a release of Tsundoku is on GitHub. */
-function releasePageOf(version: string): string {
-  return `https://github.com/Fuzen777/Tsundoku/releases/tag/v${version}`
-}
-
-/**
- * Asks GitHub for a newer release: installed copies use the updater's `latest.json`, while portable copies use
- * `portable-latest.json` and perform a signed in-place executable swap. Resolves to null when there's none, and always
- * in development. Rejects when GitHub can't be asked, as while the repository is private. In a browser, `?update` shows
- * one with notes (`?portable&update` for portable mode) and `?update=bare` one without.
- */
-export async function checkForAppUpdate(portable = false): Promise<AppUpdate | null> {
-  if (!isTauri()) {
-    if (!addressHas("update")) return null
-    const bare = new URLSearchParams(window.location.search).get("update") === "bare"
-    const { version, notes } = standIns.appUpdate
-    return { version, notes: bare ? null : notes, releasePage: releasePageOf(version), install: outsideTauri }
-  }
-  if (import.meta.env.DEV) return null
-  if (portable) {
-    const portableUpdate = await invoke<PortableUpdateInfo | null>("check_portable_update")
-    if (!portableUpdate) return null
-    return {
-      version: portableUpdate.version,
-      notes: portableUpdate.notes?.trim() || null,
-      releasePage: releasePageOf(portableUpdate.version),
-      install: async (onProgress) => {
-        const unlisten = await listen<PortableUpdateProgress>(PORTABLE_UPDATE_PROGRESS_EVENT, (event) => {
-          onProgress(event.payload.received, event.payload.total)
-        })
-        try {
-          await invoke("install_portable_update", { update: portableUpdate })
-        } finally {
-          unlisten()
-        }
-      },
-    }
-  }
-  const update = await check()
-  if (!update) return null
-  return {
-    version: update.version,
-    notes: update.body?.trim() || null,
-    releasePage: releasePageOf(update.version),
-    install: async (onProgress) => {
-      let received = 0
-      let total: number | null = null
-      await update.downloadAndInstall((event) => {
-        if (event.event === "Started") {
-          total = event.data.contentLength ?? null
-        } else if (event.event === "Progress") {
-          received += event.data.chunkLength
-          onProgress(received, total)
-        }
-      })
-      // On Windows the installer closes the app itself; elsewhere it has to restart.
-      await relaunch()
-    },
-  }
+export function releasePageOf(version: string): string {
+  return `https://github.com/Fuzen777/Tsundoku/releases/tag/v${version.replace(/^v/i, "").trim()}`
 }
 
 let standInWhatsNewAutoOpen = true
