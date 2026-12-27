@@ -275,6 +275,8 @@ export const strings = {
     up: "Up",
     downloads: (speed: string) => `Downloads: ${speed}`,
     torrents: (down: string, up: string) => `Torrents: ${down} Down, ${up} Up`,
+    /** While Exact Bandwidth is on: what the title bar shows, downloads and torrents included. */
+    everything: (down: string, up: string) => `Everything: ${down} Down, ${up} Up`,
     activeLimits: (parts: string[]) => `Limits: ${parts.join(", ")}`,
     downloadsLimit: (speed: string) => `Downloads ${speed}`,
     torrentsDownLimit: (speed: string) => `Torrents Down ${speed}`,
@@ -3504,6 +3506,24 @@ export const strings = {
       workType: "A Pixiv work's kind: Illustration, Manga or Animation.",
       ai: "AI when the artist marked the Pixiv work made by AI; nothing otherwise.",
       series: "The Pixiv series the work is part of; nothing otherwise.",
+    },
+    /** The optional service that measures everything Tsundoku sends and receives: its banner, then its settings row. */
+    exactBandwidth: {
+      title: "Exact Bandwidth",
+      on: "On",
+      off: "Off",
+      offerTitle: "Turn On Exact Bandwidth",
+      explanation:
+        "Enable the Tsundoku service to make the bandwidth meter more accurate. Without it, small traffic outside downloads and torrents isn't counted. Windows will ask for permission once.",
+      onExplanation:
+        "The bandwidth meter counts everything Tsundoku sends and receives. Turning it off removes the Tsundoku service, which Windows asks permission for.",
+      turnOn: "Turn On\u2026",
+      turnOff: "Turn Off\u2026",
+      dismiss: "Dismiss",
+      declined: "Windows' permission was declined, so nothing changed.",
+      turnOnFailed: "Couldn't install the Tsundoku service. Try again.",
+      turnOffFailed: "Couldn't remove the Tsundoku service. Try again.",
+      notAnswering: "The Tsundoku service isn't answering, so the bandwidth meter shows its usual figures.",
     },
     longPaths: {
       title: "Windows Long Paths",

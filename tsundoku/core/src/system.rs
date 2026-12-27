@@ -76,9 +76,59 @@ pub fn long_paths_status(offer_dismissed: bool) -> LongPathsStatus {
     }
 }
 
-/// Attempts a single elevated `reg.exe` write to set `LongPathsEnabled = 1`, then re-reads the registry (`TSUN-107`).
+/// Exact Bandwidth, the optional service that measures everything Tsundoku sends and receives (`TSUN-198`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExactBandwidthStatus {
+    /// Its service is installed, and works with this version.
+    pub enabled: bool,
+    /// The banner was dismissed, or the service turned off: Settings has it instead.
+    pub offer_dismissed: bool,
+    /// Why the installed service gives no figures, in Windows' words.
+    pub problem: Option<String>,
+}
+
+/// What its service measures now, everything included, in bytes a second.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExactBandwidthSpeeds {
+    pub down: f64,
+    pub up: f64,
+}
+
+/// How turning it on or off went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum ExactBandwidthOutcome {
+    Done,
+    /// Windows' prompt was declined.
+    Cancelled,
+    Failed {
+        detail: String,
+    },
+}
+
+/// How a program started as admin ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elevated {
+    /// Windows didn't start it, with its error: `ELEVATION_CANCELLED` when the prompt was declined.
+    NotStarted(u32),
+    /// Its exit code, or `None` when it didn't end in time.
+    Ended(Option<u32>),
+}
+
+/// Windows' error when its admin prompt is declined.
+pub const ELEVATION_CANCELLED: u32 = 1223;
+
+/// Runs a program as admin, without a window, through Windows' prompt. Waits for its end, `timeout_ms` at most once the
+/// prompt is accepted.
 #[cfg(windows)]
-pub fn enable_long_paths() -> EnableLongPathsOutcome {
+pub fn run_elevated(program: &std::ffi::OsStr, arguments: &str, timeout_ms: u32) -> Elevated {
+    use std::os::windows::ffi::OsStrExt;
+
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows_sys::Win32::UI::Shell::{
@@ -86,14 +136,11 @@ pub fn enable_long_paths() -> EnableLongPathsOutcome {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-    if long_paths_enabled() {
-        return EnableLongPathsOutcome::Enabled;
-    }
-
     let verb: Vec<u16> = "runas\0".encode_utf16().collect();
-    let file: Vec<u16> = "reg.exe\0".encode_utf16().collect();
-    let parameters: Vec<u16> = LONG_PATHS_REG_ARGS.encode_utf16().chain([0]).collect();
+    let file: Vec<u16> = program.encode_wide().chain([0]).collect();
+    let parameters: Vec<u16> = arguments.encode_utf16().chain([0]).collect();
 
+    // SAFETY: plain data, for which all zeros is a valid value.
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -105,19 +152,34 @@ pub fn enable_long_paths() -> EnableLongPathsOutcome {
     // SAFETY: all wide string buffers outlive the synchronous ShellExecuteExW call and handle cleanup.
     unsafe {
         if ShellExecuteExW(&mut info) == 0 {
-            return classify_enable_result(Some(GetLastError()), None, long_paths_enabled());
+            return Elevated::NotStarted(GetLastError());
         }
-        let exit_code = if !info.hProcess.is_null() {
-            let wait_result = WaitForSingleObject(info.hProcess, LONG_PATHS_UAC_TIMEOUT_MS);
-            let mut code = 0u32;
-            let got_code = wait_result == 0 && GetExitCodeProcess(info.hProcess, &mut code) != 0;
-            CloseHandle(info.hProcess);
-            got_code.then_some(code)
-        } else {
-            None
-        };
-        classify_enable_result(None, exit_code, long_paths_enabled())
+        if info.hProcess.is_null() {
+            return Elevated::Ended(None);
+        }
+        let wait_result = WaitForSingleObject(info.hProcess, timeout_ms);
+        let mut code = 0u32;
+        let got_code = wait_result == 0 && GetExitCodeProcess(info.hProcess, &mut code) != 0;
+        CloseHandle(info.hProcess);
+        Elevated::Ended(got_code.then_some(code))
     }
+}
+
+/// Attempts a single elevated `reg.exe` write to set `LongPathsEnabled = 1`, then re-reads the registry (`TSUN-107`).
+#[cfg(windows)]
+pub fn enable_long_paths() -> EnableLongPathsOutcome {
+    if long_paths_enabled() {
+        return EnableLongPathsOutcome::Enabled;
+    }
+    let (launch_error, exit_code) = match run_elevated(
+        "reg.exe".as_ref(),
+        LONG_PATHS_REG_ARGS,
+        LONG_PATHS_UAC_TIMEOUT_MS,
+    ) {
+        Elevated::NotStarted(error) => (Some(error), None),
+        Elevated::Ended(code) => (None, code),
+    };
+    classify_enable_result(launch_error, exit_code, long_paths_enabled())
 }
 
 #[cfg(not(windows))]
@@ -132,11 +194,10 @@ fn classify_enable_result(
     exit_code: Option<u32>,
     enabled_after: bool,
 ) -> EnableLongPathsOutcome {
-    const WIN32_ERROR_CANCELLED: u32 = 1223;
     if enabled_after {
         return EnableLongPathsOutcome::Enabled;
     }
-    if launch_error == Some(WIN32_ERROR_CANCELLED) {
+    if launch_error == Some(ELEVATION_CANCELLED) {
         return EnableLongPathsOutcome::Cancelled;
     }
     if let Some(error) = launch_error {

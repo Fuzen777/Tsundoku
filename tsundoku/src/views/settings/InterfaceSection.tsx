@@ -4,6 +4,7 @@ import type { StartPage } from "../../bindings/StartPage"
 import type { StartView } from "../../bindings/StartView"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
+import { ExactBandwidthSetting } from "../../components/ExactBandwidth"
 import { Checkbox, SelectInput } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { SegmentedControl } from "../../components/SegmentedControl"
@@ -222,6 +223,7 @@ export function InterfaceSection() {
           <p className="pl-6 text-xs text-fg-muted">{text.showSizeTotalsHint}</p>
           {appearance.error && <StatusMessage tone="danger" {...appearance.error} />}
         </div>
+        <ExactBandwidthSetting />
         <div id="settings-pick-in-full-page" className="flex scroll-mt-4 flex-col gap-1">
           <Checkbox
             label={text.pickInFullPage}

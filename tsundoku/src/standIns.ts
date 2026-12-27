@@ -101,6 +101,8 @@ import type { VideoInfo } from "./bindings/VideoInfo"
 import type { AddedLinks } from "./bindings/AddedLinks"
 import type { AddedWatchedSource } from "./bindings/AddedWatchedSource"
 import type { EnableLongPathsOutcome } from "./bindings/EnableLongPathsOutcome"
+import type { ExactBandwidthOutcome } from "./bindings/ExactBandwidthOutcome"
+import type { ExactBandwidthStatus } from "./bindings/ExactBandwidthStatus"
 import type { ItemKey } from "./bindings/ItemKey"
 import type { LongPathsNotice } from "./bindings/LongPathsNotice"
 import type { LongPathsStatus } from "./bindings/LongPathsStatus"
@@ -833,6 +835,14 @@ function sortedLinks(links: string[], magnets: string[]): FoundLinks {
 
 /** What api.ts returns when the UI runs in a plain browser, to check layouts without the app. */
 const STAND_IN_LONG_PATHS_COMMAND = String.raw`Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -Type DWord`
+const exactParameter = () =>
+  typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("exact")
+let standInExactBandwidth: ExactBandwidthStatus = {
+  enabled: exactParameter() === "on",
+  offerDismissed: exactParameter() === "dismissed",
+  problem: null,
+}
+
 let standInLongPathsState: LongPathsStatus = {
   enabled: false,
   offerDismissed: false,
@@ -983,6 +993,21 @@ export const standIns = {
     startedInTray: false,
     portable: false,
   } satisfies AppInfo,
+  getExactBandwidthStatus: (): ExactBandwidthStatus => ({ ...standInExactBandwidth }),
+  setExactBandwidth: (on: boolean): ExactBandwidthOutcome => {
+    if (exactParameter() === "declined") return { kind: "cancelled" }
+    if (exactParameter() === "failed") return { kind: "failed", detail: "Access is denied. (os error 5)" }
+    standInExactBandwidth = {
+      ...standInExactBandwidth,
+      enabled: on,
+      offerDismissed: standInExactBandwidth.offerDismissed || !on,
+    }
+    return { kind: "done" }
+  },
+  dismissExactBandwidthOffer: (): ExactBandwidthStatus => {
+    standInExactBandwidth = { ...standInExactBandwidth, offerDismissed: true }
+    return { ...standInExactBandwidth }
+  },
   getLongPathsStatus: (): LongPathsStatus => ({ ...standInLongPathsState }),
   enableLongPaths: (): EnableLongPathsOutcome => {
     const mode = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("longPaths")

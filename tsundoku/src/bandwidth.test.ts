@@ -93,9 +93,26 @@ describe("the title bar's speeds", () => {
   it("count everything a torrent sends and receives, as a network monitor does", () => {
     const wire = { ...speeds(1, 3 * MB, 40 * KB), wireDownloadSpeed: 3 * MB + 90 * KB, wireUploadSpeed: 120 * KB }
     expect(torrentsSpeed([torrent(1, "downloading")], () => wire)).toEqual({ down: 3 * MB + 90 * KB, up: 120 * KB })
+    // The files' data alone while Exact Bandwidth is on.
+    expect(torrentsSpeed([torrent(1, "downloading")], () => wire, true)).toEqual({ down: 3 * MB, up: 40 * KB })
     // Never less than the files' data alone.
     const older = { ...speeds(1, 2 * MB, 0), wireDownloadSpeed: 0, wireUploadSpeed: 0 }
     expect(torrentsSpeed([torrent(1, "downloading")], () => older)).toEqual({ down: 2 * MB, up: 0 })
+  })
+
+  it("show exactly what everything moves while Exact Bandwidth is on", () => {
+    const everything = { down: 3 * MB, up: 40 * KB }
+    const running = { downloads: 2 * MB, torrents: { down: MB / 2, up: 10 * KB }, everything }
+    expect(bandwidthTotals(running)).toEqual(everything)
+    expect(bandwidthLabel(running)).toBe(
+      "Bandwidth in Use\nEverything: 3.0 MB/s Down, 40.0 KB/s Up\nDownloads: 2.0 MB/s\nTorrents: 512.0 KB/s Down, 10.0 KB/s Up\nClick to Adjust Limits",
+    )
+    // Small traffic alone shows too, and nothing at all doesn't.
+    expect(bandwidthTotals({ downloads: null, torrents: null, everything })).toEqual(everything)
+    expect(bandwidthTotals({ downloads: null, torrents: null, everything: { down: 0, up: 0 } })).toBeNull()
+    expect(bandwidthTotals({ downloads: 0, torrents: null, everything: { down: 0, up: 0 } })).toEqual({ down: 0, up: 0 })
+    // Its service gone: the usual figures.
+    expect(bandwidthTotals({ ...running, everything: null })).toEqual({ down: 2.5 * MB, up: 10 * KB })
   })
 
   it("show everything together, and nothing while nothing runs", () => {

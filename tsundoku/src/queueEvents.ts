@@ -1,9 +1,11 @@
 import { hashKey, type QueryClient } from "@tanstack/react-query"
+import { useEffect, useState } from "react"
 import {
   confirmWithUser,
   getBackgroundOptions,
   onCloseRequested,
   onDownloadProgress,
+  onExactBandwidthSpeeds,
   onPackagesChanged,
   onPendingChanged,
   onQueueChanged,
@@ -15,6 +17,7 @@ import {
 } from "./api"
 import { downloadMoves, downloadsSpeed, torrentsSpeed, type Bandwidth } from "./bandwidth"
 import type { DownloadProgress } from "./bindings/DownloadProgress"
+import type { ExactBandwidthSpeeds } from "./bindings/ExactBandwidthSpeeds"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { ListingProgress } from "./bindings/ListingProgress"
 import type { QueueItem } from "./bindings/QueueItem"
@@ -252,17 +255,28 @@ export function useTorrentsComputed<Result>(
   )
 }
 
+/** Everything Tsundoku sends and receives now, while Exact Bandwidth's service says it. */
+function useExactSpeeds(): ExactBandwidthSpeeds | null {
+  const [speeds, setSpeeds] = useState<ExactBandwidthSpeeds | null>(null)
+  useEffect(() => {
+    const unlisten = onExactBandwidthSpeeds(setSpeeds)
+    return () => void unlisten.then((stop) => stop())
+  }, [])
+  return speeds
+}
+
 /** What Tsundoku moves now (`Bandwidth`), following the downloads' and the torrents' progress: re-renders only when a
  * speed changes. */
 export function useBandwidth(items: readonly QueueItem[], torrents: readonly Torrent[]): Bandwidth {
+  const everything = useExactSpeeds()
   const downloads = progress.useComputed((latest) =>
     downloadsSpeed(items, (item) => latest.get(item.id) ?? item.progress),
   )
   // As text, which compares equal for the same speeds.
   const torrentSpeeds = useTorrentsComputed((progressOf) => {
-    const speeds = torrentsSpeed(torrents, progressOf)
+    const speeds = torrentsSpeed(torrents, progressOf, everything !== null)
     return speeds && `${speeds.down} ${speeds.up}`
   })
   const [down = 0, up = 0] = torrentSpeeds?.split(" ").map(Number) ?? []
-  return { downloads, torrents: torrentSpeeds === null ? null : { down, up } }
+  return { downloads, torrents: torrentSpeeds === null ? null : { down, up }, everything }
 }

@@ -74,6 +74,9 @@ pub struct Settings {
     pub paused: Paused,
     /// Whether the user clicked "Don't Ask Again" on Windows Long Paths offers (`TSUN-107`).
     pub dismissed_long_paths_offer: bool,
+    /// Whether the banner offering Exact Bandwidth was dismissed, or the service turned off: Settings → Interface &
+    /// Behavior has it from then on (`TSUN-198`).
+    pub dismissed_exact_bandwidth_offer: bool,
     /// The version that ran last, so the first start on a newer one can say what changed (`changelog::whats_new`).
     pub last_run_version: Option<String>,
     /// Settings → Info → About: whether What's New opens automatically after an update.

@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-198",
+  "aliases": [],
+  "title": "Exact Bandwidth: Optional Windows Service for Tsundoku's Own Down and Up Traffic",
+  "description": "## Goal\n\nShow everything Tsundoku really sends and receives, down and up apart, without ever running Tsundoku itself as admin. Opt-in. The regular version shows only what it measures itself (TSUN-169, 0.3.38).\n\n**Status: design awaiting Fuzen's approval. Nothing is built.**\n\n## Behavior\n\n### Offer (Fuzen, 2026-12-27)\n- Opening the app while the service is off shows a banner with **Turn On…** and **Dismiss**.\n- Dismissing is remembered. Only then does the option appear in Settings → Interface & Behavior, so it can be turned on later.\n- Proposed addition: it also appears in Settings while the service is on, since that's the only way to turn it off.\n- A declined Windows prompt installs nothing, says so in place, and can be tried again.\n- Look: `Fuzen-Design` lab `tsundoku/exact-bandwidth` (banner A/B, settings row A/B).\n\n### Service\n- A small separate exe, copied to a folder under Program Files by one elevated install. Never run from the app's or the portable copy's folder, which any program can write to.\n- Runs as `NT AUTHORITY\\LocalService` with only `SeChangeNotifyPrivilege`, started on demand. The signed-in user may start and stop it, so there's no prompt after the install.\n- Starts with Tsundoku and stops when it quits, or by itself once no client has been connected for a minute.\n- Live ETW session on `Microsoft-Windows-Kernel-Network` (`{7dd42a49-5329-4832-8dfd-43d979153a88}`, keywords 0x30, level 4): sent 10/26/42/58, received 11/27/43/59, by the event's `PID` and `size`.\n- Traffic that stays on this PC (loopback) is left out.\n- Answers over a named pipe, and only for the process that asks and those it started (found from the pipe's client process ID, never from what the client claims). No addresses or other programs' figures leave it.\n- Has a version of its own: a normal Tsundoku update never prompts. Only a changed service does, through the same banner.\n- Turning it off removes the service and its folder (one prompt). The uninstaller offers the same.\n\n### Title bar\n- With the service on, down and up are its exact totals. The hover text keeps the Downloads and Torrents lines as they are.\n- No figure worked out by subtracting one from another: direct downloads, torrents and Tsundoku's own requests share one process, so an \"Other\" line would be a guess.\n- Service missing, stopped or failing: the regular figures, with no error in the title bar; Settings says why.\n\n### To test while building\n- Torrents, WebView2's traffic, IPv6, finding the processes started from a limited account, and a process ID reused after a program ends.\n\n## Out of Scope\n\n- Running Tsundoku as admin, or changing APPS-021.\n- Sharing the service with other apps (parked separately).\n\n## Notes\n\nTried on Fuzen-PC on 2026-12-27 with a throwaway service on LocalService, live session, all removed afterwards: a 10 MB download, a 5 MB upload and 100 UDP exchanges matched to the byte in both directions, final figures within 0.2 to 0.7 s, steps every half second, 12 MB of memory, 0.12 s of processor time for the whole test. One prompt at install, none to start, stop or start again.",
+  "type": "feature",
+  "status": "review",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 38000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-169"
+  ],
+  "comments": [
+    {
+      "id": "0426e0a4-47ef-460e-a636-be4e2ad98395",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Approved by Fuzen on 2026-12-27, including the Settings row while the service is on. Lab picks: banner Option A (card with explanation), Settings Option B (status and button). Banner text from Fuzen's note: \"Enable the Tsundoku service to make the bandwidth meter more accurate. Without it, small traffic outside downloads and torrents isn't counted. Windows will ask for permission once.\"",
+      "created_at": "2026-12-27T07:09:57Z",
+      "updated_at": "2026-12-27T07:09:57Z"
+    },
+    {
+      "id": "84b15278-f918-4d2b-80de-936b58158c34",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Built in 0.3.39 (approved design; the description's \"awaiting approval\" is out of date).\n\n**Differs from the description**\n- The service ends by itself 15 s after the last copy of Tsundoku leaves, rather than being stopped by the app.\n- While it's on, the hover text's Torrents line shows the files' data alone: libtorrent's own figure adds an estimate of network overhead, which the service doesn't count (seen: 21 KB/s up against 1 KB/s).\n- Windows hands over its events every 100 ms, not every second, which made the speeds jump.\n\n**Tested on Fuzen-PC with a test copy, real installs**\n- One prompt to install, one to remove, none to restart. Removal leaves no service or folder.\n- Exact to the byte: 8 MB twice, 25 MB twice at full line speed (about 0.8 MB/s). In the app: a download, a Debian torrent, the page's own traffic and yt-dlp are all counted.\n- Cost: at most 0.13% of one core at rest, 10 MB/s and 100 MB/s (local traffic), 14 MB of memory, the same at 100 ms and 1 s. The \"System\" process was too noisy to compare: 8 to 115% of a core without the service.\n\n**Not tested**: a declined prompt in the real app, the real uninstaller, IPv6 (none here), line speeds above 0.8 MB/s for exactness.\n\n**For APPS-021**: its adoption must not get in the way of `--remove-bandwidth-service`, which the uninstaller runs.",
+      "created_at": "2026-12-27T07:49:29Z",
+      "updated_at": "2026-12-27T07:49:29Z"
+    }
+  ],
+  "effort": "l",
+  "template": "feature",
+  "created_version": "0.3.38",
+  "review_since": "2026-12-27T07:49:29Z",
+  "changelog_entry": "**Exact Bandwidth** - An optional Windows service that counts everything Tsundoku sends and receives, not just downloads and torrents. Turn it on from the banner; Windows asks for permission once.",
+  "changelog_icon": "gauge",
+  "created_at": "2026-12-27T06:21:59Z",
+  "updated_at": "2026-12-27T07:49:29Z",
+  "closed_at": null
+}

@@ -73,6 +73,9 @@ import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
+import type { ExactBandwidthOutcome } from "./bindings/ExactBandwidthOutcome"
+import type { ExactBandwidthSpeeds } from "./bindings/ExactBandwidthSpeeds"
+import type { ExactBandwidthStatus } from "./bindings/ExactBandwidthStatus"
 import type { FoldedHeaders } from "./bindings/FoldedHeaders"
 import type { NavigationSettings } from "./bindings/NavigationSettings"
 import type { RenameMove } from "./bindings/RenameMove"
@@ -243,6 +246,7 @@ export const queryKeys = {
   releaseNotes: ["release-notes"],
   libtorrentRelease: ["libtorrent-release"],
   longPathsStatus: ["long-paths-status"],
+  exactBandwidth: ["exact-bandwidth"],
   downloadPreviewImages: (downloadId: number) => ["download-preview-images", downloadId] as const,
   fanboxPostImages: (url: string) => ["fanbox-post-images", url] as const,
 } as const
@@ -257,6 +261,10 @@ const TOOLS_CHANGED_EVENT = "tools-changed"
 const MIRROR_FOLDED_EVENT = "mirror-folded"
 /** Sent by the core with every queue item when the queue changes. */
 const QUEUE_CHANGED_EVENT = "queue-changed"
+/** Exact Bandwidth's speeds when they change, or null once its service is gone. */
+const EXACT_BANDWIDTH_EVENT = "exact-bandwidth"
+/** Sent when Exact Bandwidth is turned on or off, or stops working. */
+const EXACT_BANDWIDTH_CHANGED_EVENT = "exact-bandwidth-changed"
 /** Sent by the core while a download runs. */
 const DOWNLOAD_PROGRESS_EVENT = "download-progress"
 /** Sent when Windows Long Paths disabled caused tag truncation or a path-too-long failure (`TSUN-107`). */
@@ -3147,6 +3155,34 @@ export function enableLongPaths(): Promise<EnableLongPathsOutcome> {
 export function dismissLongPathsOffer(): Promise<LongPathsStatus> {
   if (!isTauri()) return Promise.resolve(standIns.dismissLongPathsOffer())
   return invoke<LongPathsStatus>("dismiss_long_paths_offer")
+}
+
+/** Whether Exact Bandwidth is on, and whether its banner was dismissed. In a browser, `?exact=on`, `dismissed`,
+ * `declined` or `failed` tries each. */
+export function getExactBandwidthStatus(): Promise<ExactBandwidthStatus> {
+  if (!isTauri()) return Promise.resolve(standIns.getExactBandwidthStatus())
+  return invoke<ExactBandwidthStatus>("exact_bandwidth_status")
+}
+
+/** Installs its service or removes it, through Windows' prompt. */
+export function setExactBandwidth(on: boolean): Promise<ExactBandwidthOutcome> {
+  if (!isTauri()) return Promise.resolve(standIns.setExactBandwidth(on))
+  return invoke<ExactBandwidthOutcome>("set_exact_bandwidth", { on })
+}
+
+export function dismissExactBandwidthOffer(): Promise<ExactBandwidthStatus> {
+  if (!isTauri()) return Promise.resolve(standIns.dismissExactBandwidthOffer())
+  return invoke<ExactBandwidthStatus>("dismiss_exact_bandwidth_offer")
+}
+
+export function onExactBandwidthChanged(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen(EXACT_BANDWIDTH_CHANGED_EVENT, () => handler())
+}
+
+export function onExactBandwidthSpeeds(handler: (speeds: ExactBandwidthSpeeds | null) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<ExactBandwidthSpeeds | null>(EXACT_BANDWIDTH_EVENT, (event) => handler(event.payload))
 }
 
 export function onLongPathsNeeded(handler: (notice: LongPathsNotice) => void): Promise<UnlistenFn> {

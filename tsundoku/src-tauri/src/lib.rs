@@ -4,6 +4,7 @@ mod accounts;
 mod appearance;
 mod background;
 mod backup;
+mod bandwidth_service;
 mod browser;
 mod check_window;
 mod click_n_load;
@@ -301,6 +302,10 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     preview_thumbnails::start(Arc::clone(&preview_thumbnails));
     preview_thumbnails.start();
     app.manage(preview_thumbnails);
+    // Everything Tsundoku sends and receives, while Exact Bandwidth is on.
+    app.manage(bandwidth_service::BandwidthService::start(
+        app.handle().clone(),
+    ));
     // The taskbar's progress and the tray's tooltip, from the queue's changes.
     let queue_status = Arc::new(queue_status::QueueStatus::default());
     app.manage(Arc::clone(&queue_status));
@@ -572,6 +577,10 @@ pub fn run() {
             }
         }
         notifications::unregister_installed(&context.config().identifier);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some(bandwidth_service::REMOVE_ARG) {
+        bandwidth_service::remove();
         return;
     }
     // Started by a browser as its helper: only passes messages between it and the running app, before anything of
@@ -1041,6 +1050,9 @@ pub fn run() {
             long_paths_status,
             enable_long_paths,
             dismiss_long_paths_offer,
+            bandwidth_service::exact_bandwidth_status,
+            bandwidth_service::set_exact_bandwidth,
+            bandwidth_service::dismiss_exact_bandwidth_offer,
             portable_update::check_portable_update,
             portable_update::install_portable_update,
         ])

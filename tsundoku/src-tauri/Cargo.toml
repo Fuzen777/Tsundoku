@@ -19,6 +19,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tsundoku-core = { path = "../core" }
+# The optional service behind Exact Bandwidth (bandwidth_service.rs), whose program build.rs builds.
+tsundoku-bandwidth = { path = "../bandwidth" }
 # The torrent engine, libtorrent, which torrent_engine.rs adapts to the core's TorrentEngine.
 tsundoku-libtorrent = { path = "../libtorrent" }
 # generate_context! writes plugins' settings from tauri.conf.json as serde_json values.

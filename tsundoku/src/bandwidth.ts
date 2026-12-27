@@ -14,8 +14,12 @@ import { torrentStreams } from "./torrents"
 export interface Bandwidth {
   /** The downloads running, and a file the check window saves: the speed each says (one that says none counts 0). */
   downloads: number | null
-  /** The torrents downloading or seeding: everything they send and receive, the peer protocol and trackers too. */
+  /** The torrents downloading or seeding: everything they send and receive, the peer protocol and trackers too, or
+   * their files' data alone while Exact Bandwidth is on. */
   torrents: { down: number; up: number } | null
+  /** Everything Tsundoku sends and receives, downloads and torrents included, as Exact Bandwidth's service measures it.
+   * `null` or left out while it's off or doesn't answer. */
+  everything?: { down: number; up: number } | null
 }
 
 /** Whether a download shows its progress: while it runs, or while the check window saves its file. */
@@ -39,10 +43,12 @@ export function downloadsSpeed(
 }
 
 /** The torrents' speeds together, down and up, from each one's latest progress (`progressOf`); `null` while none
- * downloads or seeds (a seed the Pause button holds back doesn't). */
+ * downloads or seeds (a seed the Pause button holds back doesn't). `dataOnly`, while Exact Bandwidth is on: the files'
+ * data alone, since the engine estimates the network's own overhead, which the service leaves out. */
 export function torrentsSpeed(
   torrents: readonly Torrent[],
   progressOf: (torrent: Torrent) => TorrentProgress | null,
+  dataOnly = false,
 ): { down: number; up: number } | null {
   let moving = false
   let down = 0
@@ -52,15 +58,18 @@ export function torrentsSpeed(
     moving = true
     const progress = progressOf(torrent)
     // Everything on the wire, as a network monitor counts it; never less than the files' data alone.
-    down += Math.max(progress?.wireDownloadSpeed ?? 0, progress?.downloadSpeed ?? 0)
-    up += Math.max(progress?.wireUploadSpeed ?? 0, progress?.uploadSpeed ?? 0)
+    down += Math.max(dataOnly ? 0 : (progress?.wireDownloadSpeed ?? 0), progress?.downloadSpeed ?? 0)
+    up += Math.max(dataOnly ? 0 : (progress?.wireUploadSpeed ?? 0), progress?.uploadSpeed ?? 0)
   }
   return moving ? { down, up } : null
 }
 
-/** Everything together, down and up; `null` while nothing runs, so the title bar shows nothing. */
-export function bandwidthTotals({ downloads, torrents }: Bandwidth): { down: number; up: number } | null {
-  if (downloads === null && torrents === null) return null
+/** Everything together, down and up: exactly while Exact Bandwidth is on, else the downloads' and torrents' own figures.
+ * `null` while nothing runs or moves, so the title bar shows nothing. */
+export function bandwidthTotals({ downloads, torrents, everything }: Bandwidth): { down: number; up: number } | null {
+  const moves = Boolean(everything && (everything.down > 0 || everything.up > 0))
+  if (downloads === null && torrents === null && !moves) return null
+  if (everything) return { down: everything.down, up: everything.up }
   return { down: (downloads ?? 0) + (torrents?.down ?? 0), up: torrents?.up ?? 0 }
 }
 
@@ -113,6 +122,7 @@ export function bandwidthLabel(bandwidth: Bandwidth, limits?: ActiveSpeedLimits)
   if (totals !== null) {
     return [
       text.title,
+      Boolean(bandwidth.everything) && text.everything(formatSpeed(totals.down), formatSpeed(totals.up)),
       bandwidth.downloads !== null && text.downloads(formatSpeed(bandwidth.downloads)),
       bandwidth.torrents !== null &&
         text.torrents(formatSpeed(bandwidth.torrents.down), formatSpeed(bandwidth.torrents.up)),

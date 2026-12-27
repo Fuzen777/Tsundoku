@@ -41,6 +41,7 @@ import {
   getLeftOutSharedFiles,
   getFirstRunOptions,
   getFolderRules,
+  getExactBandwidthStatus,
   getLongPathsStatus,
   getFileTypes,
   resetFileTypes,
@@ -1390,6 +1391,10 @@ export function useRuleLabel(): (number: number) => string {
 }
 
 /** Live Windows Long Paths status and dismissal state (`TSUN-107`). */
+export function useExactBandwidthStatus() {
+  return useQuery({ queryKey: queryKeys.exactBandwidth, queryFn: getExactBandwidthStatus, staleTime: Infinity })
+}
+
 export function useLongPathsStatus() {
   return useQuery({
     queryKey: queryKeys.longPathsStatus,

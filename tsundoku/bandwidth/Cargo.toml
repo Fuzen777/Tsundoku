@@ -1,0 +1,31 @@
+[package]
+name = "tsundoku-bandwidth"
+description = "The optional Windows service that measures what Tsundoku sends and receives, and the app's side of it."
+version = "1.0.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# The app's build script builds it and puts it in the app, which installs it (src-tauri/build.rs).
+[[bin]]
+name = "tsundoku-bandwidth-service"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Etw",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Services",
+    "Win32_System_Time",
+    "Win32_UI_Shell",
+] }

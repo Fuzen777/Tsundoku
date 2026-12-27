@@ -54,6 +54,7 @@ import { classes } from "./components/styles"
 import { PauseButton } from "./components/PauseButton"
 import { PixivWarningNotice } from "./components/PixivWarningNotice"
 import { ExtensionUpdateBanner } from "./components/ExtensionUpdateBanner"
+import { ExactBandwidthBanner } from "./components/ExactBandwidth"
 import { LongPathsBanner } from "./components/LongPathsControl"
 import { UpdateBanner } from "./components/UpdateBanner"
 import { ViewTabs } from "./components/ViewTabs"
@@ -796,6 +797,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
               <UpdateBanner offer={updateOffer} />
               <ExtensionUpdateBanner />
               <LongPathsBanner />
+              <ExactBandwidthBanner />
               {addError && (
                 <Card className="flex items-start gap-3 p-4">
                   <div className="min-w-0 flex-1">

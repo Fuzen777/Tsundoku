@@ -8,5 +8,7 @@
   ; registers again anyway.
   ${If} $UpdateMode <> 1
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-handlers'
+    ; Then the bandwidth service, if Exact Bandwidth was turned on: Windows asks for permission, and declining leaves it.
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-bandwidth-service'
   ${EndIf}
 !macroend

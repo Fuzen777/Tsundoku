@@ -25,6 +25,7 @@ import {
   onBrowserSeenCleared,
   onBrowserStatusChanged,
   onClickNLoadChanged,
+  onExactBandwidthChanged,
   onFanboxSignInChanged,
   onPausedChanged,
   onPixivAccountChanged,
@@ -118,6 +119,7 @@ if (windowKind === "fuzen-toasts") {
   trackToolProgress()
   trackQueue(queryClient)
   trackTooltips()
+  void onExactBandwidthChanged(() => void queryClient.invalidateQueries({ queryKey: queryKeys.exactBandwidth }))
   void onToolsChanged(() => void queryClient.invalidateQueries({ queryKey: queryKeys.toolsOverview }))
   // The tray's Watch Clipboard changes the options outside the UI.
   void onAddingOptionsChanged((options) => queryClient.setQueryData(queryKeys.addingOptions, options))
