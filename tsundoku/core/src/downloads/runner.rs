@@ -347,7 +347,7 @@ fn run_yt_dlp(
         Ok(args) => args,
         Err(error) => return JobOutcome::Failed(DownloadError::Preset { error }),
     };
-    let mut command = ProgramCommand::new(yt_dlp).args(&args).download();
+    let mut command = ProgramCommand::new(yt_dlp).args(&args);
     if let Some(caches) = &job.caches {
         let (name, folder) = caches.deno_variable();
         command = command.variable(name, folder);
@@ -370,8 +370,10 @@ fn run_yt_dlp(
     let result = process::run_events(&command, cancel, None, |event| {
         let line = match event {
             RunEvent::Line(line) => line,
-            RunEvent::Tick(io) => {
-                if let Some(progress) = meter.tick(std::time::Instant::now(), io) {
+            RunEvent::Tick => {
+                if let Some(progress) = meter.tick(std::time::Instant::now(), || {
+                    post_runner::dir_bytes(&job.temp_folder)
+                }) {
                     on_progress(progress);
                 }
                 return;

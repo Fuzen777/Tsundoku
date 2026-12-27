@@ -37,19 +37,35 @@
       "body": "Fuzen's decision (2026-12-24): no figure that merges up and down traffic, so measuring the whole app from Windows' per-process \"other\" I/O count is dropped (it can't tell sent from received, and ETW needs admin).\nKnown limit of 0.3.7: the job counter behind Background, gallery-dl posts and yt-dlp's fallback is that same combined count, shown as down. Asked Fuzen whether to remove Background and keep the other two, where what's sent should be negligible (not measured).",
       "created_at": "2026-12-24T18:53:46Z",
       "updated_at": "2026-12-24T18:53:46Z"
+    },
+    {
+      "id": "d5eb7cce-94cd-4238-b957-e7a083f76b7f",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "ETW test on Fuzen-PC (2026-12-27, throwaway scripts, nothing built). An elevated `logman` session on `Microsoft-Windows-Kernel-Network` (keywords 0x30, level 4; TCP sent 10/26, received 11/27, UDP 42/58 and 43/59, PID and size in each event) gave per-process totals equal to the byte to what the programs reported:\n- HTTP download: 10,001,517 received, 105 sent. HTTP upload: 5,000,163 sent, 1,089 received. 100 DNS queries over UDP: 2,900 sent, 6,100 received.\n- One yt-dlp read of a YouTube link, child process included: 999,004 received, 12,238 sent (1.2%). So the current combined Background count would be about 1% too high as down for that read.\n\nElevation: one UAC prompt registers a scheduled task (RunLevel Highest, interactive); the unelevated side then started it with `schtasks /run` with no prompt. Not tested: a live (real-time) session, sending numbers to the app, torrents, WebView traffic, IPv6.\nIf built, the task must run an exe that non-admin programs can't replace (the portable copy's folder is user-writable), or any program could use it to get admin.",
+      "created_at": "2026-12-27T06:10:15Z",
+      "updated_at": "2026-12-27T06:10:15Z"
+    },
+    {
+      "id": "1fed5d2e-286d-4908-80ed-336654f7191a",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "0.3.38, Fuzen's ask: no guesswork in the regular version. Removed everything built on Windows' combined \"other\" count: the Background line and its event, `JobIo`, and the job counter behind posts and yt-dlp's fallback.\n- gallery-dl posts: the growth of their files, read live.\n- yt-dlp without a speed: the growth of the bytes it says it downloaded; while it's silent (ffmpeg), the growth of its files.\nChecked: all tests pass; a real gallery-dl run limited to 1 MB/s grew its file by 512 to 1,024 KB/s at each half second, never standing still. Not tried in the app itself since the change. The exact, opt-in version is TSUN-198.",
+      "created_at": "2026-12-27T06:22:14Z",
+      "updated_at": "2026-12-27T06:22:14Z"
     }
   ],
   "effort": "l",
   "template": "bug",
   "created_version": "0.3.4",
   "review_since": "2026-12-24T04:56:00Z",
-  "changelog_entry": "**Accurate Bandwidth Meter** - The title bar's speeds now match what Windows shows: posts of images no longer under-report, torrents count their peer and tracker traffic, and reading links or checking feeds shows as Background.",
+  "changelog_entry": "**Accurate Bandwidth Meter** - The title bar's speeds no longer under-report posts of images, and torrents count their peer and tracker traffic. Every figure keeps down and up apart.",
   "files": [
     {
       "path": ".tasks/files/TSUN-169/Screenshot 2026-12-22 014229.png"
     }
   ],
   "created_at": "2026-12-22T00:42:34Z",
-  "updated_at": "2026-12-24T18:53:46Z",
+  "updated_at": "2026-12-27T06:22:14Z",
   "closed_at": null
 }

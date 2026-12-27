@@ -9,7 +9,7 @@
         "items": [
           {
             "id": "m-1",
-            "text": "In Tsundoku 0.3.7 or newer, start downloading a multi-image post on a signed-in site (such as Instagram or X) and compare the title bar download speed with Task Manager (or Argus).",
+            "text": "In Tsundoku 0.3.38 or newer, start downloading a multi-image post on a signed-in site (such as Instagram or X) and compare the title bar download speed with Task Manager (or Argus).",
             "expected": "The title bar download speed tracks close to Task Manager's value for Tsundoku within a second or two, instead of showing a fraction of it."
           },
           {
@@ -22,24 +22,19 @@
     ],
     "sub": [
       {
-        "header": "Pacing & Background Reads",
+        "header": "Pacing",
         "items": [
           {
             "id": "s-1",
             "text": "Wait while a post pauses between files under Pacing in Settings.",
             "expected": "The title bar speed drops to 0 B/s within about 2 seconds and returns when the next file starts."
-          },
-          {
-            "id": "s-2",
-            "text": "Add a channel to Pending or check a feed, and hover over the title bar speed indicator during and after the read.",
-            "expected": "While reading, the title bar shows speeds with a Background line in the hover text, then reverts to the gauge icon a moment after finishing."
           }
         ]
       }
     ]
   },
-  "steps": "",
-  "expected": "",
+  "steps": "0.3.38.\n1. Start a post of images on a site you're signed in to (Instagram or X, several images) → while it downloads, the title bar's down speed stays close to what Task Manager (or Argus) shows for Tsundoku, instead of a fraction of it.\n2. Let a post pause between files (Settings → Pacing) → the speed falls to 0 B/s within about 2 seconds and comes back with the next file.\n3. Download a popular public torrent → the title bar's speeds are a little above the torrent row's own (they add the peer and tracker traffic), and close to Task Manager's.",
+  "expected": "Title bar speeds track Task Manager's within a second or two for posts and torrents.",
   "tasks": [
     "TSUN-169"
   ],
@@ -54,5 +49,5 @@
     }
   ],
   "created_at": "2026-12-24T06:00:20Z",
-  "updated_at": "2026-12-26T01:12:10Z"
+  "updated_at": "2026-12-27T06:22:39Z"
 }

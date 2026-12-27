@@ -98,18 +98,6 @@ describe("the title bar's speeds", () => {
     expect(torrentsSpeed([torrent(1, "downloading")], () => older)).toEqual({ down: 2 * MB, up: 0 })
   })
 
-  it("add the background traffic, shown even while nothing downloads", () => {
-    expect(bandwidthTotals({ downloads: null, torrents: null, background: null })).toBeNull()
-    expect(bandwidthTotals({ downloads: null, torrents: null, background: 300 * KB })).toEqual({ down: 300 * KB, up: 0 })
-    expect(bandwidthTotals({ downloads: MB, torrents: null, background: 300 * KB })).toEqual({
-      down: MB + 300 * KB,
-      up: 0,
-    })
-    expect(bandwidthLabel({ downloads: MB, torrents: null, background: 300 * KB })).toBe(
-      "Bandwidth in Use\nDownloads: 1.0 MB/s\nBackground: 300.0 KB/s\nClick to Adjust Limits",
-    )
-  })
-
   it("show everything together, and nothing while nothing runs", () => {
     expect(bandwidthTotals({ downloads: null, torrents: null })).toBeNull()
     expect(bandwidthTotals({ downloads: 0, torrents: null })).toEqual({ down: 0, up: 0 })

@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use super::{DownloadProgress, DownloadStage};
-use crate::process::JobIo;
 use crate::rolling_rate::RollingRate;
 
 const MARKER: &str = "@@tsundoku ";
@@ -101,52 +100,79 @@ fn postprocessor_stage(name: &str) -> DownloadStage {
     }
 }
 
-/// What a yt-dlp run's speed is when yt-dlp doesn't say: while it downloads fragments (HLS, DASH) it often gives
-/// none, and while it hands the download to ffmpeg it prints no progress at all. Then the speed comes from what the
-/// run's processes received over the network (`JobIo::other`), over the last moment and a half.
+/// What a yt-dlp run's speed is when yt-dlp doesn't say, from what it received alone: while it downloads fragments (HLS,
+/// DASH) it often gives none, but still says how much it downloaded; while it hands the download to ffmpeg it prints
+/// no progress at all, and its files' growth tells. Both over the last moment and a half.
 pub(crate) struct YtDlpMeter {
-    rate: RollingRate,
+    /// The bytes its progress lines say.
+    said: RollingRate,
+    /// The bytes its files hold while it's silent, the most seen: fragments joined to their file are deleted.
+    saved: RollingRate,
+    most_saved: u64,
+    looked: Option<Instant>,
     /// The last progress yt-dlp gave, and when.
     last: Option<(Instant, DownloadProgress)>,
     /// The speed last given in its stead, so a silent run reports only when it changes.
     filled: Option<f64>,
 }
 
-/// How long yt-dlp stays silent mid-download before its progress is given again with the measured speed.
+/// How long yt-dlp stays silent mid-download before its files are looked at instead.
 const SILENT_AFTER: Duration = Duration::from_millis(1_500);
+/// How often they are.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 impl YtDlpMeter {
     pub(crate) fn new() -> Self {
         Self {
-            rate: RollingRate::new(),
+            said: RollingRate::new(),
+            saved: RollingRate::new(),
+            most_saved: 0,
+            looked: None,
             last: None,
             filled: None,
         }
     }
 
-    /// A progress line yt-dlp printed, with the measured speed where it gave none mid-download.
+    /// A progress line yt-dlp printed, with the speed its downloaded bytes give where it gave none mid-download.
     pub(crate) fn line(
         &mut self,
         mut progress: DownloadProgress,
         now: Instant,
     ) -> DownloadProgress {
-        if progress.speed.is_none() && downloading(&progress) {
-            progress.speed = self.rate.speed().map(f64::round);
+        if let Some(bytes) = progress.downloaded_bytes {
+            self.said.sample(now, bytes);
         }
+        if progress.speed.is_none() && downloading(&progress) {
+            progress.speed = self.said.speed().map(f64::round);
+        }
+        self.saved.clear();
+        self.most_saved = 0;
+        self.looked = None;
         self.filled = None;
         self.last = Some((now, progress.clone()));
         progress
     }
 
-    /// A poll while the run goes on, with what it received so far: its last progress again with the measured speed,
-    /// once yt-dlp has been silent mid-download for a while and that speed changed.
-    pub(crate) fn tick(&mut self, now: Instant, io: Option<JobIo>) -> Option<DownloadProgress> {
-        self.rate.sample(now, io?.other);
+    /// A poll while the run goes on: once yt-dlp has been silent mid-download for a while, its last progress again
+    /// with the speed its files grow at (`saved_bytes` adds them up), when that changed.
+    pub(crate) fn tick(
+        &mut self,
+        now: Instant,
+        saved_bytes: impl FnOnce() -> u64,
+    ) -> Option<DownloadProgress> {
         let (at, last) = self.last.as_ref()?;
-        if now.saturating_duration_since(*at) < SILENT_AFTER || !downloading(last) {
+        if now.saturating_duration_since(*at) < SILENT_AFTER
+            || !downloading(last)
+            || self
+                .looked
+                .is_some_and(|looked| now.saturating_duration_since(looked) < LOOK_EVERY)
+        {
             return None;
         }
-        let speed = self.rate.speed().map(f64::round);
+        self.looked = Some(now);
+        self.most_saved = self.most_saved.max(saved_bytes());
+        self.saved.sample(now, self.most_saved);
+        let speed = self.saved.speed().map(f64::round);
         if speed.is_none() || speed == self.filled {
             return None;
         }
@@ -191,46 +217,52 @@ mod tests {
     fn fills_in_the_speed_yt_dlp_leaves_out() {
         let start = Instant::now();
         let ms = Duration::from_millis;
-        let io = |other| {
-            Some(JobIo {
-                other,
-                ..JobIo::default()
-            })
+        let downloaded = |bytes| DownloadProgress {
+            downloaded_bytes: Some(bytes),
+            ..parse_line(VIDEO_STARTED).unwrap()
         };
         let mut meter = YtDlpMeter::new();
-        assert_eq!(meter.tick(start, io(0)), None, "nothing to give again yet");
-        let first = meter.line(parse_line(VIDEO_STARTED).unwrap(), start);
-        assert_eq!(first.speed, None, "no speed measured yet");
+        assert_eq!(meter.tick(start, || 0), None, "nothing to give again yet");
         assert_eq!(
-            meter.tick(start + ms(500), io(500_000)),
+            meter.line(downloaded(0), start).speed,
+            None,
+            "not measured yet"
+        );
+        let next = meter.line(downloaded(500_000), start + ms(500));
+        assert_eq!(next.speed, Some(1_000_000.0), "from the bytes it says");
+        assert_eq!(
+            meter.tick(start + ms(1_000), || unreachable!()),
             None,
             "yt-dlp spoke just now"
         );
-        let next = meter.line(parse_line(VIDEO_STARTED).unwrap(), start + ms(600));
-        assert_eq!(next.speed, Some(1_000_000.0));
 
-        // Handed to ffmpeg: no progress lines, so its last one comes again with the measured speed.
-        assert_eq!(meter.tick(start + ms(1_000), io(1_000_000)), None);
-        let silent = meter.tick(start + ms(2_500), io(2_500_000)).unwrap();
-        assert_eq!(silent.speed, Some(1_000_000.0));
+        // Handed to ffmpeg: no progress lines, so its last one comes again with the speed its files grow at.
+        assert_eq!(meter.tick(start + ms(2_000), || 4_000_000), None);
+        assert_eq!(
+            meter.tick(start + ms(2_100), || unreachable!()),
+            None,
+            "too soon"
+        );
+        let silent = meter.tick(start + ms(2_500), || 5_000_000).unwrap();
+        assert_eq!(silent.speed, Some(2_000_000.0));
         assert_eq!(silent.stage, DownloadStage::DownloadingVideo);
         assert_eq!(
-            meter.tick(start + ms(3_000), io(3_000_000)),
+            meter.tick(start + ms(3_000), || 6_000_000),
             None,
             "unchanged"
         );
-        let stalled = (6..=9)
-            .filter_map(|step| meter.tick(start + ms(step * 500), io(3_000_000)))
+        // A fragment joined to its file is deleted: nothing was received meanwhile.
+        let stalled = (7..=10)
+            .filter_map(|step| meter.tick(start + ms(step * 500), || 5_500_000))
             .last();
         assert_eq!(stalled.unwrap().speed, Some(0.0));
 
-        // Merging writes files but receives nothing, and is never given a speed.
-        meter.line(parse_line(MERGER).unwrap(), start + ms(5_000));
-        assert_eq!(meter.tick(start + ms(7_000), io(3_000_000)), None);
-        // Nor is a format yt-dlp finished, nor anything where Windows can't tell.
-        let finished = meter.line(parse_line(VIDEO_FINISHED).unwrap(), start + ms(7_500));
+        // Merging writes files but receives nothing, and is never given a speed, nor is a format yt-dlp finished.
+        meter.line(parse_line(MERGER).unwrap(), start + ms(6_000));
+        assert_eq!(meter.tick(start + ms(8_000), || unreachable!()), None);
+        let finished = meter.line(parse_line(VIDEO_FINISHED).unwrap(), start + ms(8_500));
         assert_eq!(finished.speed, None);
-        assert_eq!(meter.tick(start + ms(9_500), None), None);
+        assert_eq!(meter.tick(start + ms(10_500), || unreachable!()), None);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::gallery::classify_download_failure;
 use crate::metadata::PreviewError;
 use crate::pixiv_account::{self, GalleryDlConfig};
 use crate::pixiv_warning;
-use crate::process::{self, JobIo, OutputLine, ProgramCommand, RunError, RunEvent};
+use crate::process::{self, OutputLine, ProgramCommand, RunError, RunEvent};
 use crate::rolling_rate::RollingRate;
 use crate::tools::{ToolId, start_error};
 
@@ -50,7 +50,7 @@ pub(super) fn run(
     // Pixiv's sign-in, kept until the run ends, which deletes it.
     let config = pixiv_account::gallery_dl_config(&job.url, job.ffmpeg.as_deref());
     let args = arguments(job, post, config.as_ref());
-    let command = ProgramCommand::new(gallery_dl).args(&args).download();
+    let command = ProgramCommand::new(gallery_dl).args(&args);
 
     // Appended to, so a resumed or retried download keeps the earlier runs' output above.
     let mut log = open_log(&job.log_path);
@@ -85,8 +85,8 @@ pub(super) fn run(
                 }
             }
         }
-        RunEvent::Tick(io) => {
-            if let Some(update) = meter.tick(Instant::now(), io) {
+        RunEvent::Tick => {
+            if let Some(update) = meter.tick(Instant::now()) {
                 on_progress(update);
             }
         }
@@ -208,10 +208,10 @@ fn file_fraction(done: usize, expected: u32) -> Option<f64> {
     (expected > 0).then(|| (done as f64 / f64::from(expected)).min(1.0))
 }
 
-/// Sums regular file byte lengths inside `dir`, ignoring missing or transient entries while `gallery-dl` writes. Each
+/// Sums regular file byte lengths inside `dir`, ignoring missing or transient entries while a tool writes. Each
 /// file's own metadata, not its directory entry's: on NTFS the entry's size lags behind a file still open for writing,
 /// which made a post's bytes, and so its speed, stand still mid-download.
-fn dir_bytes(dir: &Path) -> u64 {
+pub(super) fn dir_bytes(dir: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
@@ -230,9 +230,8 @@ fn dir_bytes(dir: &Path) -> u64 {
 }
 
 /// Measures a `gallery-dl` run: the bytes its files hold so far, from `job.temp_folder`'s partial files and the files
-/// it finished (so resumed `.part` files and moves never double-count), and its speed. The speed comes from what the
-/// run's processes received over the network where Windows tells it (`JobIo::other`), else from the files' growth,
-/// over the last moment and a half (`RollingRate`), so it follows Task Manager's and falls to nothing during a pause.
+/// it finished (so resumed `.part` files and moves never double-count), and its speed: how fast they grew over the last
+/// moment and a half (`RollingRate`), so it counts only what was received and falls to nothing during a pause.
 struct PostMeter {
     temp_folder: PathBuf,
     expected_files: u32,
@@ -274,16 +273,14 @@ impl PostMeter {
         delta > 0
     }
 
-    /// Looks again every `SAMPLE_INTERVAL`, with what the run received so far (`io`), and gives the progress when its
-    /// bytes or speed changed.
-    fn tick(&mut self, now: Instant, io: Option<JobIo>) -> Option<DownloadProgress> {
+    /// Looks again every `SAMPLE_INTERVAL`, and gives the progress when its bytes or speed changed.
+    fn tick(&mut self, now: Instant) -> Option<DownloadProgress> {
         if now.saturating_duration_since(self.last_sample) < SAMPLE_INTERVAL {
             return None;
         }
         self.last_sample = now;
         let grew = self.sample_bytes();
-        self.rate
-            .sample(now, io.map_or(self.transferred_bytes, |io| io.other));
+        self.rate.sample(now, self.transferred_bytes);
         let speed = self.rate.speed().map(f64::round);
         let changed = speed.is_some() && speed != self.speed;
         if speed.is_some() {
@@ -492,12 +489,12 @@ mod tests {
         let t0 = Instant::now();
         let ms = Duration::from_millis;
         let mut meter = PostMeter::new(temp.clone(), 2, t0);
-        assert_eq!(meter.tick(t0 + ms(200), None), None, "too soon to look");
-        assert_eq!(meter.tick(t0 + ms(500), None), None, "nothing grew");
+        assert_eq!(meter.tick(t0 + ms(200)), None, "too soon to look");
+        assert_eq!(meter.tick(t0 + ms(500)), None, "nothing grew");
 
-        // Appending 1,000 bytes in 500 ms gives 2,000 B/s, from the files where Windows says nothing.
+        // Appending 1,000 bytes in 500 ms gives 2,000 B/s.
         fs::write(&part, vec![0u8; 1_400]).unwrap();
-        let p1 = meter.tick(t0 + ms(1_000), None).unwrap();
+        let p1 = meter.tick(t0 + ms(1_000)).unwrap();
         assert_eq!(p1.downloaded_bytes, Some(1_000));
         assert_eq!(p1.total_bytes, None);
         assert_eq!(p1.speed, Some(2_000.0));
@@ -515,12 +512,12 @@ mod tests {
         // A pacing pause with no new bytes falls to 0 B/s once a whole window passed, then stays quiet.
         let mut last = None;
         for step in 1..=4 {
-            if let Some(progress) = meter.tick(t0 + ms(1_000 + step * 500), None) {
+            if let Some(progress) = meter.tick(t0 + ms(1_000 + step * 500)) {
                 last = progress.speed;
             }
         }
         assert_eq!(last, Some(0.0));
-        assert_eq!(meter.tick(t0 + ms(3_500), None), None);
+        assert_eq!(meter.tick(t0 + ms(3_500)), None);
 
         // Skipped file advances fraction without counting its size as transferred bytes.
         let out2 = dest.join("2.jpg");
@@ -532,31 +529,6 @@ mod tests {
         assert_eq!(p3.fraction, Some(1.0));
         assert_eq!(p3.downloaded_bytes, Some(1_000));
 
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn post_meter_speed_follows_the_runs_network_traffic() {
-        let root = std::env::temp_dir().join(format!(
-            "tsundoku-post-traffic-{}-{}",
-            std::process::id(),
-            seconds_since_epoch()
-        ));
-        fs::create_dir_all(&root).unwrap();
-        let t0 = Instant::now();
-        let ms = Duration::from_millis;
-        let mut meter = PostMeter::new(root.clone(), 1, t0);
-        let io = |other| {
-            Some(JobIo {
-                other,
-                ..JobIo::default()
-            })
-        };
-        // The files haven't grown yet (gallery-dl buffers), but the run received 600 KB/s.
-        assert_eq!(meter.tick(t0 + ms(500), io(0)), None);
-        let progress = meter.tick(t0 + ms(1_000), io(300_000)).unwrap();
-        assert_eq!(progress.speed, Some(600_000.0));
-        assert_eq!(progress.downloaded_bytes, None);
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -16,9 +16,6 @@ export interface Bandwidth {
   downloads: number | null
   /** The torrents downloading or seeding: everything they send and receive, the peer protocol and trackers too. */
   torrents: { down: number; up: number } | null
-  /** What the tools run for something other than a download (reading links, checking feeds) send and receive, while
-   * it's more than nothing (`useBackgroundTraffic`). */
-  background?: number | null
 }
 
 /** Whether a download shows its progress: while it runs, or while the check window saves its file. */
@@ -62,9 +59,9 @@ export function torrentsSpeed(
 }
 
 /** Everything together, down and up; `null` while nothing runs, so the title bar shows nothing. */
-export function bandwidthTotals({ downloads, torrents, background }: Bandwidth): { down: number; up: number } | null {
-  if (downloads === null && torrents === null && !background) return null
-  return { down: (downloads ?? 0) + (torrents?.down ?? 0) + (background ?? 0), up: torrents?.up ?? 0 }
+export function bandwidthTotals({ downloads, torrents }: Bandwidth): { down: number; up: number } | null {
+  if (downloads === null && torrents === null) return null
+  return { down: (downloads ?? 0) + (torrents?.down ?? 0), up: torrents?.up ?? 0 }
 }
 
 /** Active speed limits in bytes a second for Downloads and Torrents, `null` when unlimited. */
@@ -119,7 +116,6 @@ export function bandwidthLabel(bandwidth: Bandwidth, limits?: ActiveSpeedLimits)
       bandwidth.downloads !== null && text.downloads(formatSpeed(bandwidth.downloads)),
       bandwidth.torrents !== null &&
         text.torrents(formatSpeed(bandwidth.torrents.down), formatSpeed(bandwidth.torrents.up)),
-      Boolean(bandwidth.background) && text.background(formatSpeed(bandwidth.background ?? 0)),
       limitParts.length > 0 && text.activeLimits(limitParts),
       text.clickToAdjust,
     ]
