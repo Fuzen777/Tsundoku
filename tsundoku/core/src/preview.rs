@@ -1535,6 +1535,8 @@ fn is_web_or_text_type(media_type: &str) -> bool {
         )
 }
 
+/// Reads a link to a file itself. The file goes by the link given rather than the address it redirects to, which is
+/// often signed and stops working within the hour (a GitHub release's), and would count as a mirror of its own.
 fn try_read_direct_file(
     link: &str,
     skip_media: bool,
@@ -1621,21 +1623,26 @@ fn try_read_direct_file(
         if title.is_empty() {
             return None;
         }
-        let final_url = url.to_string();
-        let site = url
+        // A file host's link that only the redirect leads to a file is downloaded from there: the host can't read it.
+        let address = if Host::of(link).is_some() {
+            url
+        } else {
+            crate::browser::look::web_address(link)?
+        };
+        let site = address
             .host_str()
             .map(|host| host.strip_prefix("www.").unwrap_or(host))
             .filter(|host| !host.is_empty())
             .unwrap_or("direct")
             .to_owned();
-        let video_id = crate::downloads::direct_video_id(&final_url, &title);
+        let video_id = crate::downloads::direct_video_id(address.as_str(), &title);
         let inspectable = remote_zip::accept_ranges_bytes(headers)
             && remote_zip::is_archive_candidate(&title, &media_type);
         let mut video = VideoInfo {
             site: site.clone(),
             site_name: site,
             video_id,
-            url: final_url,
+            url: address.to_string(),
             title,
             uploader: None,
             account: None,
@@ -2346,6 +2353,44 @@ mod tests {
     }
 
     #[test]
+    fn a_redirected_direct_link_is_one_mirror_under_its_own_address() {
+        use crate::hosts::test_server::{Reply, TestServer};
+
+        let storage = TestServer::start(|_| {
+            Reply::new(200, vec![7u8; 4096])
+                .with("Content-Type", "application/octet-stream")
+                .with("Content-Disposition", "attachment; filename=setup.exe")
+        });
+        let signed = storage.url("/asset/1f0c?sp=r&se=soon&jwt=temporary");
+        let site = TestServer::start(move |_| {
+            Reply::new(302, Vec::new()).with("Location", signed.clone())
+        });
+        // The storage is on another host than the site, as a GitHub release's is.
+        let link = site
+            .url("/releases/download/1.0/setup.exe")
+            .replace("127.0.0.1", "localhost");
+
+        let video = try_read_direct_file(&link, false, None, &CancelToken::new())
+            .expect("the file behind the redirect is read");
+        assert_eq!(video.url, link);
+        assert_eq!(video.site, "localhost");
+        assert_eq!(video.site_name, "localhost");
+        assert_eq!(video.title, "setup.exe");
+        assert_eq!(video.files.map(|files| files.bytes), Some(4096));
+
+        // Pending keeps the link as pasted while another one folds into it, then the file once it's read.
+        let mut known = Vec::new();
+        mirrors::set_mirror_status(&mut known, &link, mirrors::MirrorStatus::Untried, None);
+        mirrors::ensure_mirror(
+            &mut known,
+            mirrors::mirror_from_video(&video, mirrors::MirrorStatus::Ready),
+        );
+        assert_eq!(known.len(), 1);
+        assert_eq!(known[0].url, link);
+        assert_eq!(known[0].status, mirrors::MirrorStatus::Ready);
+    }
+
+    #[test]
     fn reads_direct_http_files_and_rejects_pages_torrents_and_errors() {
         use crate::hosts::test_server::{Reply, TestServer};
 
@@ -2394,7 +2439,7 @@ mod tests {
 
         let redirected = try_read_direct_file(&server.url("/redirect-me"), false, None, &cancel)
             .expect("redirect to zip succeeds");
-        assert_eq!(redirected.url, server.url("/files/mod-pack.zip"));
+        assert_eq!(redirected.url, server.url("/redirect-me"));
         assert_eq!(redirected.title, "mod-pack.zip");
 
         assert!(try_read_direct_file(&server.url("/page.html"), false, None, &cancel).is_none());

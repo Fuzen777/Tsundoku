@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-196",
+  "aliases": [],
+  "title": "A Redirected Direct Link Is Listed as Its Own Mirror",
+  "description": "## Steps to Reproduce\n\n1. Paste the same file's links from two sites together, such as `7z2409-x64.exe` from 7-zip.org and from its GitHub release.\n2. They fold into one card. Open Available Mirrors.\n\n## Expected\n\nTwo mirrors, `github.com` and `7-zip.org`.\n\n## Actual\n\nThree: `release-assets.githubusercontent.com` (Active, with a long, temporary signed address), `github.com` and `7-zip.org`. The address a direct link redirects to counts as a mirror of its own, and is kept and shown.\n\n## Notes\n\nSeen in a test copy of 0.3.36 while testing TSUN-192. The cause wasn't looked into.",
+  "type": "bug",
+  "status": "done",
+  "priority": 5,
+  "labels": [],
+  "order": 46000.0,
+  "parent": null,
+  "blocked_by": [],
+  "related": [
+    "TSUN-192"
+  ],
+  "comments": [
+    {
+      "id": "12071ef9-c3e3-4b5a-adb5-d40d1930d127",
+      "author": "Claude Opus 5.6",
+      "author_type": "agent",
+      "body": "> [!abstract] TL;DR\n> A direct link that redirects now goes by the link you added, not the temporary address behind it. The 7-Zip example shows two mirrors, `github.com` (Active) and `7-zip.org`.\n\n- **Cause:** reading a direct link saved the address it ended on as the download's own, while Pending also kept the link as pasted, so one file counted twice.\n- The download now asks the original link each time, so it no longer relies on an address that expires.\n- The site shown, and the one folder rules use, is now the link's own (`github.com`) instead of the storage server's.\n- Links already in Pending or Downloads keep the address they were read with.\n- **Tested in a test copy of 0.3.43:** pasted both 7-Zip links, got one card with two mirrors, then downloaded from GitHub; the file is identical to the original.\n\n> [!note]- Technical Details\n> - `try_read_direct_file` in `tsundoku/core/src/preview.rs`: `url`, `site`, `site_name` and `video_id` come from the link rather than the last redirect, except for a file host's own link that only the redirect can download.\n> - New test `a_redirected_direct_link_is_one_mirror_under_its_own_address`; `reads_direct_http_files_and_rejects_pages_torrents_and_errors` updated.\n> - rustfmt, Clippy, `cargo test --workspace`, `tsc`, ESLint and Vitest pass.\n\n> [!tip] **Now:** Done in 0.3.43",
+      "created_at": "2026-12-28T04:05:03Z",
+      "updated_at": "2026-12-28T04:05:03Z",
+      "reasoning_effort": "medium"
+    }
+  ],
+  "template": "bug",
+  "created_version": "0.3.37",
+  "done_version": "0.3.43",
+  "changelog_entry": "**Redirected Links as Mirrors** - A direct link that redirects, such as a GitHub release's, no longer shows its temporary address as an extra mirror",
+  "changelog_icon": "link",
+  "created_at": "2026-12-26T15:11:28Z",
+  "updated_at": "2026-12-28T04:05:03Z",
+  "closed_at": "2026-12-28T04:05:03Z"
+}
