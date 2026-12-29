@@ -99,6 +99,7 @@ import { useLibtorrentAnnouncement } from "./libtorrentRelease"
 import type { MultiImageRequest } from "./multiImagePreview"
 import { addedMessage, addedTogether, NOTHING_ADDED, torrentRuns, unfinishedTorrentCount } from "./torrents"
 import { checkAllIdle, checkAllSources, newCount } from "./watchedSources"
+import { useWindowBackdrop } from "./theme"
 import { useWatchedCheckWave } from "./watchedCheckWave"
 import { prefersReducedMotion } from "./motion"
 import { DetailsDockContext } from "./tileRows"
@@ -237,6 +238,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
   // settings.json, which main.tsx reads before the first render, so it never shows open first; folded at once, and
   // still folded if saving fails (it's then only forgotten at the next start). Its width eases from one to the other.
   const { data: appearance } = useAppearanceOptions()
+  useWindowBackdrop(appearance?.backdrops)
   const { save: saveAppearance } = useSaveAppearanceOptions()
   const sidebar = useSidebarFold(appearance?.sidebarCollapsed ?? false)
   const toggleSidebar = () => {

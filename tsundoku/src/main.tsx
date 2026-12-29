@@ -43,7 +43,7 @@ import { prefersReducedMotion } from "./motion"
 import { trackQueue } from "./queueEvents"
 import { limitPageMenu } from "./shortcuts"
 import { startView } from "./startPage"
-import { applyAccent, applyAppearance, applyTheme } from "./theme"
+import { applyAccent, applyAppearance, applyTheme, currentTheme, showBackdrop } from "./theme"
 import { hydrateFoldedGroups } from "./foldedGroups"
 import { trackToolProgress } from "./toolProgress"
 import { trackTooltips } from "./tooltips"
@@ -70,7 +70,7 @@ if (windowKind === "fuzen-toasts") {
 } else {
   const queryClient = new QueryClient()
 
-  // Read before the first render: the page's background and colors depend on the backdrop and theme picked in
+  // Read before the first render: the page's background and colors depend on the transparency and theme picked in
   // Settings → Appearance, the first screen on whether the tools still need setting up, grouped views' folded
   // headers so collapsed groups paint folded right away, and the view to open on (Start Page) so it paints first.
   const [appInfo, appearance, addingOptions, needsSetup, foldedHeaders, navigation] = await Promise.all([
@@ -111,7 +111,8 @@ if (windowKind === "fuzen-toasts") {
   queryClient.setQueryData(queryKeys.appInfo, appInfo)
   queryClient.setQueryData(queryKeys.appearanceOptions, appearance)
   queryClient.setQueryData(queryKeys.toolsNeedSetup, needsSetup)
-  applyAppearance(appearance, appInfo)
+  applyAppearance(appearance)
+  await showBackdrop(appearance.backdrops, currentTheme())
   // The setup opens on its choices when they're still to be made.
   if (needsSetup) queryClient.setQueryData(queryKeys.firstRunOptions, await getFirstRunOptions())
 

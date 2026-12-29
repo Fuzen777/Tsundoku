@@ -13,6 +13,7 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
+    "fuzen-backdrop:default",
     "fuzen-title-bar:default",
     "fuzen-notifications:default",
     "opener:default",

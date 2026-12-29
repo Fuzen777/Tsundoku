@@ -1,92 +1,31 @@
-//! Settings → Appearance: whether Tsundoku is light, dark, or follows Windows, its window backdrop (`Off`, `Mica`,
-//! or `Translucent`), and its accent color. The window takes the theme and backdrop here (`DWMWA_USE_IMMERSIVE_DARK_MODE`,
-//! Mica/Acrylic DWM effects and WebView2's preferred color scheme); the UI's colors follow on their own (`data-theme`
-//! and `data-backdrop` in `src/theme.ts`), so they never wait on the WebView.
+//! Settings → Appearance: whether Tsundoku is light, dark, or follows Windows, what shows behind its window in each
+//! theme (Fuzen-Kit's backdrop plugin), and its accent color. The window takes the theme here
+//! (`DWMWA_USE_IMMERSIVE_DARK_MODE` and WebView2's preferred color scheme) and the saved backdrop at startup; the UI
+//! switches the backdrop from then on (`setBackdrop` in `src/theme.ts`), in step with its own colors.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, Webview, WebviewWindow};
+use tauri_plugin_fuzen_backdrop::Backdrop;
 use tsundoku_core::browser::ResolvedTheme;
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::settings::{AppearanceSettings, SettingsStore, Theme, WindowBackdrop};
 use tsundoku_core::system;
 
-/// Which Windows DWM backdrop effects this PC supports, and which one is currently applied to the main window.
-pub(crate) struct Backdrop {
-    supports_mica: bool,
-    supports_translucent: bool,
-    active: Mutex<WindowBackdrop>,
-}
-
-impl Backdrop {
-    /// Reads Windows' build number once at startup without probing DWM, so `Off` never flashes Mica on launch.
-    pub(crate) fn detect() -> Self {
-        let build = system::windows_build();
-        Self {
-            supports_mica: system::supports_mica_backdrop(build),
-            supports_translucent: system::supports_translucent_backdrop(build),
-            active: Mutex::new(WindowBackdrop::Off),
-        }
-    }
-
-    pub(crate) fn supports_mica(&self) -> bool {
-        self.supports_mica
-    }
-
-    pub(crate) fn supports_translucent(&self) -> bool {
-        self.supports_translucent
-    }
-
-    /// Switches the main window's live DWM backdrop when it differs from `active`, clearing the previous effect first.
-    pub(crate) fn apply(
-        &self,
-        window: &WebviewWindow,
-        requested: WindowBackdrop,
-    ) -> WindowBackdrop {
-        let target = match requested {
-            WindowBackdrop::Off => WindowBackdrop::Off,
-            WindowBackdrop::Mica if self.supports_mica => WindowBackdrop::Mica,
-            WindowBackdrop::Translucent if self.supports_translucent => WindowBackdrop::Translucent,
-            WindowBackdrop::Mica | WindowBackdrop::Translucent => WindowBackdrop::Off,
-        };
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *active == target {
-            return *active;
-        }
-        match *active {
-            WindowBackdrop::Off => {}
-            WindowBackdrop::Mica => {
-                let _ = window_vibrancy::clear_mica(window);
-            }
-            WindowBackdrop::Translucent => {
-                let _ = window_vibrancy::clear_acrylic(window);
-            }
-        }
-        let applied = match target {
-            WindowBackdrop::Off => WindowBackdrop::Off,
-            WindowBackdrop::Mica => {
-                if window_vibrancy::apply_mica(window, None).is_ok() {
-                    WindowBackdrop::Mica
-                } else {
-                    let _ = window_vibrancy::clear_mica(window);
-                    WindowBackdrop::Off
-                }
-            }
-            WindowBackdrop::Translucent => {
-                if window_vibrancy::apply_acrylic(window, None).is_ok() {
-                    WindowBackdrop::Translucent
-                } else {
-                    let _ = window_vibrancy::clear_acrylic(window);
-                    WindowBackdrop::Off
-                }
-            }
-        };
-        *active = applied;
-        applied
-    }
+/// Shows the saved backdrop of the theme the window opens in, before the page loads.
+pub(crate) fn show_saved_backdrop(window: &WebviewWindow, saved: &AppearanceSettings) {
+    let choice = match resolve_theme(window.app_handle(), saved.theme) {
+        Some(ResolvedTheme::Light) => saved.backdrops.light,
+        Some(ResolvedTheme::Dark) | None => saved.backdrops.dark,
+    };
+    let backdrop = match choice.backdrop {
+        WindowBackdrop::Solid => Backdrop::Solid,
+        WindowBackdrop::Mica => Backdrop::Mica,
+        WindowBackdrop::MicaAlt => Backdrop::MicaAlt,
+        WindowBackdrop::Acrylic => Backdrop::Acrylic,
+    };
+    let webview: &Webview = window.as_ref();
+    tauri_plugin_fuzen_backdrop::set_backdrop(&webview.window(), backdrop);
 }
 
 /// Maps a Tauri window theme to Tsundoku's `ResolvedTheme`.
@@ -134,12 +73,11 @@ pub fn appearance_options(settings: State<'_, Arc<SettingsStore>>) -> Appearance
     settings.get().appearance
 }
 
-/// Saves Settings → Appearance and gives the window the theme and backdrop right away.
+/// Saves Settings → Appearance and gives the window the theme right away.
 #[tauri::command]
 pub fn save_appearance_options(
     app: AppHandle,
     settings: State<'_, Arc<SettingsStore>>,
-    backdrop: State<'_, Backdrop>,
     options: AppearanceSettings,
 ) -> Result<AppearanceSettings, DownloadError> {
     let options = options.checked();
@@ -152,7 +90,6 @@ pub fn save_appearance_options(
         apply_theme(&window, options.theme).map_err(|error| DownloadError::Unexpected {
             detail: error.to_string(),
         })?;
-        backdrop.apply(&window, options.backdrop);
     }
     if let Some(overlay) = app.get_webview_window(tauri_plugin_fuzen_notifications::OVERLAY_LABEL) {
         let _ = apply_theme(&overlay, options.theme);

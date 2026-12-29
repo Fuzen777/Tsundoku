@@ -153,6 +153,7 @@ import type { WatchedArrangement } from "./bindings/WatchedArrangement"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
 import { describeDownloadError, describeFileTypeError, type ErrorDescription } from "./errors"
 import { applyAppearance } from "./theme"
+import { whenThemeRevealCovers } from "@fuzen/ui/core"
 
 /*
   React Query hooks over api.ts. The tool queries never go stale on their own: they change only through the app's
@@ -1258,25 +1259,35 @@ export function useAppearanceOptions() {
   return useQuery({ queryKey: queryKeys.appearanceOptions, queryFn: getAppearanceOptions, staleTime: Infinity })
 }
 
-/** Saves changes to Settings → Appearance, with the error if it failed. The UI takes a new theme and backdrop at once,
- * and goes back to the saved ones if saving fails. */
+/** Counts the saves of Settings → Appearance: only the latest one's answer is kept, so dragging Transparency Strength
+ * never jumps back to a value it passed. */
+let appearanceSaves = 0
+
+/** Saves changes to Settings → Appearance, with the error if it failed. The UI takes them at once, and goes back to the
+ * saved ones if saving fails. The window's own theme waits for the reveal to hide it, except for Auto, whose reveal has
+ * to learn Windows' theme from the window. */
 export function useSaveAppearanceOptions() {
   const queryClient = useQueryClient()
-  const { data: appInfo } = useAppInfo()
   const { data: options } = useAppearanceOptions()
   const [error, setError] = useState<ErrorDescription | null>(null)
   const save = async (changes: Partial<AppearanceSettings>): Promise<boolean> => {
-    if (!options) return false
-    const changed = { ...options, ...changes }
+    const before = queryClient.getQueryData<AppearanceSettings>(queryKeys.appearanceOptions)
+    if (!before) return false
+    const changed = { ...before, ...changes }
+    const save = ++appearanceSaves
+    const show = (shown: AppearanceSettings) => {
+      if (save !== appearanceSaves) return
+      queryClient.setQueryData(queryKeys.appearanceOptions, shown)
+      applyAppearance(shown)
+    }
     setError(null)
-    applyAppearance(changed, appInfo)
+    show(changed)
     try {
-      const saved = await saveAppearanceOptions(changed)
-      queryClient.setQueryData(queryKeys.appearanceOptions, saved)
-      applyAppearance(saved, appInfo)
+      if (changed.theme !== before.theme && changed.theme !== "auto") await whenThemeRevealCovers()
+      show(await saveAppearanceOptions(changed))
       return true
     } catch (caught) {
-      applyAppearance(options, appInfo)
+      show(before)
       setError(describeDownloadError(caught))
       return false
     }

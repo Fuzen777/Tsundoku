@@ -12,7 +12,7 @@
 
   /* Translucent overlay scrim behind floating previews (MultiImageGallery), keeping the underlying view faintly visible */
   --color-scrim: light-dark(rgb(0 0 0 / 0.58), rgb(0 0 0 / 0.68));
-  /* Window background, painted when Window Backdrop is Off (solid) */
+  /* Window background, painted while Window Transparency is Off */
   --color-bg: light-dark(#f3f3f3, #202020);
   /* The content area and panels: sunk below the window in both themes, a light gray well in light mode
      (DESIGN.md → Light Mode, Dark Mode) */
@@ -111,6 +111,7 @@
   --fui-font-mono: var(--font-mono);
   --fui-page: var(--color-bg);
   --fui-surface: var(--color-bg);
+  --fui-floating: var(--color-bg);
   --fui-control: var(--color-input);
   --fui-control-hover: var(--color-input-hover);
   --fui-active: var(--color-input-hover);
@@ -302,23 +303,34 @@ body {
   cursor: default;
 }
 
-/* With Mica or Translucent Acrylic, Windows DWM paints behind the transparent window (appearance.rs, main.tsx). */
-:root[data-backdrop="mica"] body,
-:root[data-backdrop="translucent"] body {
-  background: transparent;
-}
-
-/* Under Mica and Translucent Acrylic, keep opaque-safe surface-matched backing for sticky headers and columns. */
-:root[data-backdrop="mica"] {
+/* With Mica, Mica Alt or Acrylic behind the window (setBackdrop), the page takes Fuzen-Kit's translucent layers, and its
+   body the tint over the whole window. Menus, dialogs and pinned headers keep their opaque colors. */
+:root[data-fui-backdrop] {
+  --color-surface: var(--fui-content);
   --color-surface-solid: light-dark(#ececec, #151515);
+  --color-card: var(--fui-surface);
+  --color-input: var(--fui-control);
+  --color-input-hover: var(--fui-control-hover);
+  --color-line: var(--fui-border);
+  --color-line-strong: var(--fui-border-emphasis);
+  --color-fg-muted: var(--fui-fg-muted);
 }
 
-/* Under Translucent Acrylic, keep the title bar and sidebar frosted while making content & cards slightly firmer so text
-   stays readable over bright or busy windows behind Tsundoku in both Light and Dark themes. */
-:root[data-backdrop="translucent"] {
-  --color-surface: light-dark(rgb(245 245 245 / 0.72), rgb(20 20 20 / 0.72));
-  --color-surface-solid: light-dark(#f0f0f0, #161616);
-  --color-card: light-dark(rgb(255 255 255 / 0.88), rgb(38 38 38 / 0.78));
+/* The shared picker of Settings → Appearance, with the filled segments the settings around it have. */
+.fui-backdrop-picker .fui-segmented {
+  border-color: var(--color-line);
+  background: var(--color-input);
+}
+.fui-backdrop-picker .fui-segmented-btn {
+  padding: 0 12px;
+}
+.fui-backdrop-picker .fui-segmented-btn[aria-checked="true"],
+.fui-backdrop-picker .fui-segmented-btn[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--color-accent-fill);
+  color: var(--color-on-accent);
+}
+.fui-backdrop-picker .fui-segmented-divider {
+  display: none;
 }
 
 input,

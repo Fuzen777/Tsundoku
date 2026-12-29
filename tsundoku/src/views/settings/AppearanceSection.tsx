@@ -1,11 +1,11 @@
 import { useRef, useState } from "react"
 import { Check, Pipette } from "lucide-react"
 import { ColorPickerPopover } from "@fuzen/ui/react"
+import { BACKDROP_PER_THEME_NOTE, BackdropPicker } from "@fuzen/ui/tauri/react"
 import type { Accent } from "../../bindings/Accent"
 import type { AppearanceSettings } from "../../bindings/AppearanceSettings"
 import type { ProgressBarHeight } from "../../bindings/ProgressBarHeight"
 import type { Theme } from "../../bindings/Theme"
-import type { WindowBackdrop } from "../../bindings/WindowBackdrop"
 import { Card } from "../../components/Card"
 import { Field } from "../../components/Field"
 import { Section } from "../../components/Section"
@@ -13,9 +13,9 @@ import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
 import { Tooltip } from "../../components/Tooltip"
 import { prefersReducedMotion } from "../../motion"
-import { useAppInfo, useSaveAppearanceOptions } from "../../queries"
+import { useSaveAppearanceOptions } from "../../queries"
 import { strings } from "../../strings"
-import { applyAccent, effectiveWindowBackdrop } from "../../theme"
+import { applyAccent, useResolvedTheme } from "../../theme"
 
 const text = strings.settings
 
@@ -38,40 +38,10 @@ const SWATCH_CLASSES =
 const SELECTED_SWATCH_CLASSES = "outline-2 outline-offset-2 outline-fg-secondary"
 const DEFAULT_CUSTOM_ACCENT = "#165e83"
 
-/** Settings → General → Appearance: theme, window backdrop, and accent color, each applied live. */
+/** Settings → General → Appearance: theme, window transparency, and accent color, each applied live. */
 export function AppearanceSection() {
-  const { data: appInfo } = useAppInfo()
+  const shownTheme = useResolvedTheme()
   const { options, save, error } = useSaveAppearanceOptions()
-
-  const supportsMica = appInfo?.supportsMicaBackdrop ?? true
-  const supportsTranslucent = appInfo?.supportsTranslucentBackdrop ?? true
-  const backdropOptions = [
-    {
-      value: "mica" as const,
-      label: text.backdrops.mica,
-      hint: supportsMica ? text.backdropOptionHints.mica : text.backdropOptionHints.micaUnavailable,
-      disabled: !supportsMica,
-    },
-    {
-      value: "translucent" as const,
-      label: text.backdrops.translucent,
-      hint: supportsTranslucent
-        ? text.backdropOptionHints.translucent
-        : text.backdropOptionHints.translucentUnavailable,
-      disabled: !supportsTranslucent,
-    },
-    {
-      value: "off" as const,
-      label: text.backdrops.off,
-      hint: text.backdropOptionHints.off,
-    },
-  ] satisfies readonly { value: WindowBackdrop; label: string; hint: string; disabled?: boolean }[]
-
-  const backdropHint = !supportsTranslucent
-    ? text.backdropHintUnsupported
-    : !supportsMica
-      ? text.backdropHintNoMica
-      : text.backdropHint
 
   return (
     <Section title={text.appearance}>
@@ -85,14 +55,14 @@ export function AppearanceSection() {
             onChange={(theme) => void save({ theme })}
           />
         </Field>
-        <Field label={text.backdrop} hint={backdropHint}>
-          <SegmentedControl
-            label={text.backdrop}
-            options={backdropOptions}
-            value={effectiveWindowBackdrop(options?.backdrop ?? "off", appInfo)}
-            disabled={!options}
-            onChange={(backdrop) => void save({ backdrop })}
-          />
+        <Field label={text.backdrop} hint={BACKDROP_PER_THEME_NOTE}>
+          {options && (
+            <BackdropPicker
+              {...options.backdrops[shownTheme]}
+              ariaLabel={text.backdrop}
+              onChange={(choice) => void save({ backdrops: { ...options.backdrops, [shownTheme]: choice } })}
+            />
+          )}
         </Field>
         <Field label={text.accent} hint={text.accentHint}>
           <div role="radiogroup" aria-label={text.accent} className="flex flex-wrap gap-2">

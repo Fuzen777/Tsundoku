@@ -683,6 +683,20 @@ impl Settings {
         settings.downloads.site_cookie_sources = browsers::normalize_site_cookie_sources(
             std::mem::take(&mut settings.downloads.site_cookie_sources),
         );
+        if let Ok(BeforeBackdrops {
+            appearance:
+                AppearanceBeforeBackdrops {
+                    backdrops: None,
+                    backdrop: Some(backdrop),
+                },
+        }) = serde_json::from_slice(contents)
+        {
+            settings.appearance.backdrops = BackdropChoices::both(match backdrop.as_str() {
+                "mica" => WindowBackdrop::Mica,
+                "translucent" => WindowBackdrop::Acrylic,
+                _ => WindowBackdrop::Solid,
+            });
+        }
         if !settings
             .presets
             .list
@@ -747,6 +761,20 @@ struct BeforeRules {
 #[serde(rename_all = "camelCase", default)]
 struct DownloadsBeforeRules {
     posts_folder: Option<String>,
+}
+
+/// What `settings.json` held before each theme had its own backdrop (0.3.46): one for both, which both start with.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct BeforeBackdrops {
+    appearance: AppearanceBeforeBackdrops,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AppearanceBeforeBackdrops {
+    backdrops: Option<serde::de::IgnoredAny>,
+    backdrop: Option<String>,
 }
 
 /// What `settings.json` held before per-site pacing (0.1.147), to carry the pauses over.
@@ -1173,8 +1201,8 @@ pub struct AppearanceSettings {
     /// Light or dark, or whichever Windows uses. The window (its title bar and backdrop) and the UI's colors both
     /// follow it.
     pub theme: Theme,
-    /// What sits behind the window: a solid background (`Off`), Windows 11's `Mica`, or frosted `Translucent` Acrylic.
-    pub backdrop: WindowBackdrop,
+    /// What shows behind the window, and how clearly: one choice for the dark theme and one for the light.
+    pub backdrops: BackdropChoices,
     /// The color of primary buttons, selections, progress bars and links.
     pub accent: Accent,
     /// The color picked for `Accent::Custom`, as `#rrggbb`, kept when another accent is picked. The UI works out its
@@ -1206,7 +1234,7 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
-            backdrop: WindowBackdrop::default(),
+            backdrops: BackdropChoices::default(),
             accent: Accent::default(),
             custom_accent: DEFAULT_CUSTOM_ACCENT.to_owned(),
             progress_bar_height: ProgressBarHeight::default(),
@@ -1231,6 +1259,9 @@ impl AppearanceSettings {
             DEFAULT_CUSTOM_ACCENT.to_owned()
         };
         self.virtualize_above = self.virtualize_above.min(MAX_VIRTUALIZE_ABOVE);
+        for choice in [&mut self.backdrops.dark, &mut self.backdrops.light] {
+            choice.strength = choice.strength.min(100);
+        }
         self
     }
 }
@@ -1264,18 +1295,65 @@ pub enum Theme {
     Dark,
 }
 
-/// What renders behind the main window, chosen in Settings → Appearance.
+/// What shows behind the main window, by the names Fuzen-Kit's backdrop plugin and picker use.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum WindowBackdrop {
-    /// Solid opaque background (`--color-bg`), no DWM backdrop effect.
+    /// The theme's flat background.
     #[default]
-    Off,
-    /// Windows 11's wallpaper-tinted Mica backdrop (`DWMSBT_MAINWINDOW`).
+    Solid,
+    /// The wallpaper, heavily blurred (Windows 11).
     Mica,
-    /// Frosted translucent Acrylic backdrop showing windows behind Tsundoku.
-    Translucent,
+    /// The wallpaper with a stronger tint (Windows 11 22H2).
+    MicaAlt,
+    /// What's behind the window, blurred.
+    Acrylic,
+}
+
+/// Transparency Strength to start with, as Fuzen-Kit's `DEFAULT_BACKDROP_STRENGTH`.
+pub const DEFAULT_BACKDROP_STRENGTH: u8 = 80;
+
+/// What one theme shows behind the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct BackdropChoice {
+    pub backdrop: WindowBackdrop,
+    /// Transparency Strength, in percent: 0 is nearly solid.
+    pub strength: u8,
+}
+
+impl Default for BackdropChoice {
+    fn default() -> Self {
+        Self {
+            backdrop: WindowBackdrop::default(),
+            strength: DEFAULT_BACKDROP_STRENGTH,
+        }
+    }
+}
+
+/// What each theme shows behind the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct BackdropChoices {
+    pub dark: BackdropChoice,
+    pub light: BackdropChoice,
+}
+
+impl BackdropChoices {
+    /// The same backdrop for both themes, at the strength they start with.
+    pub fn both(backdrop: WindowBackdrop) -> Self {
+        let choice = BackdropChoice {
+            backdrop,
+            ..BackdropChoice::default()
+        };
+        Self {
+            dark: choice,
+            light: choice,
+        }
+    }
 }
 
 /// What happens when double-clicking a completed download, torrent, or individual file.
@@ -2651,24 +2729,45 @@ mod tests {
     }
 
     #[test]
-    fn appearance_backdrop_defaults_to_off_and_round_trips() {
-        assert_eq!(AppearanceSettings::default().backdrop, WindowBackdrop::Off);
-
-        let legacy = Settings::from_json(br#"{ "appearance": { "theme": "dark" } }"#).unwrap();
-        assert_eq!(legacy.appearance.theme, Theme::Dark);
-        assert_eq!(legacy.appearance.backdrop, WindowBackdrop::Off);
-
-        for (raw, expected) in [
-            ("off", WindowBackdrop::Off),
+    fn a_backdrop_saved_for_both_themes_goes_to_each() {
+        let read = |json: &str| {
+            Settings::from_json(json.as_bytes())
+                .unwrap()
+                .appearance
+                .backdrops
+        };
+        assert_eq!(read("{}"), BackdropChoices::default());
+        for (saved, expected) in [
+            ("off", WindowBackdrop::Solid),
             ("mica", WindowBackdrop::Mica),
-            ("translucent", WindowBackdrop::Translucent),
+            ("translucent", WindowBackdrop::Acrylic),
         ] {
-            let json = format!(r#"{{ "appearance": {{ "backdrop": "{raw}" }} }}"#);
-            let parsed = Settings::from_json(json.as_bytes()).unwrap();
-            assert_eq!(parsed.appearance.backdrop, expected);
-            let encoded = serde_json::to_string(&parsed.appearance.backdrop).unwrap();
-            assert_eq!(encoded, format!(r#""{raw}""#));
+            let json = format!(r#"{{ "appearance": {{ "backdrop": "{saved}" }} }}"#);
+            let choices = read(&json);
+            assert_eq!(choices, BackdropChoices::both(expected));
+            assert_eq!(choices.light.strength, DEFAULT_BACKDROP_STRENGTH);
         }
+    }
+
+    #[test]
+    fn each_theme_keeps_its_own_backdrop() {
+        let mut settings = Settings::default();
+        settings.appearance.backdrops = BackdropChoices {
+            dark: BackdropChoice {
+                backdrop: WindowBackdrop::MicaAlt,
+                strength: 35,
+            },
+            light: BackdropChoice {
+                backdrop: WindowBackdrop::Acrylic,
+                strength: 100,
+            },
+        };
+        let saved = serde_json::to_vec(&settings).unwrap();
+        let read = Settings::from_json(&saved).unwrap();
+        assert_eq!(read.appearance, settings.appearance);
+
+        settings.appearance.backdrops.dark.strength = 250;
+        assert_eq!(settings.appearance.checked().backdrops.dark.strength, 100);
     }
 
     #[test]

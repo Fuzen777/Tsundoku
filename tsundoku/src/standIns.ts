@@ -986,8 +986,6 @@ export const standIns = {
   appInfo: {
     version: "browser",
     isDev: false,
-    supportsMicaBackdrop: true,
-    supportsTranslucentBackdrop: true,
     dataFolder: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku`,
     startedInTray: false,
     portable: false,
@@ -2366,7 +2364,7 @@ export const standIns = {
   buildDebugLogExport: (options: DebugLogExportOptions): string => buildStandInDebugLogExport(options),
   appearanceOptions: {
     theme: "auto",
-    backdrop: "off",
+    backdrops: { dark: { backdrop: "solid", strength: 80 }, light: { backdrop: "solid", strength: 80 } },
     accent: "indigo",
     customAccent: "#165e83",
     progressBarHeight: "normal",

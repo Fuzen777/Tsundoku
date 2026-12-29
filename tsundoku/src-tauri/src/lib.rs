@@ -213,7 +213,6 @@ fn dismiss_long_paths_offer(
 #[tauri::command]
 fn app_info(
     app: AppHandle,
-    backdrop: State<'_, appearance::Backdrop>,
     data_folder: State<'_, DataFolder>,
     location_meta: State<'_, DataLocationMeta>,
 ) -> AppInfo {
@@ -243,8 +242,6 @@ fn app_info(
     AppInfo {
         version: app.package_info().version.to_string(),
         is_dev: IS_DEV_BUILD,
-        supports_mica_backdrop: backdrop.supports_mica(),
-        supports_translucent_backdrop: backdrop.supports_translucent(),
         data_folder: data_folder.path.display().to_string(),
         started_in_tray: app
             .try_state::<background::StartedInTray>()
@@ -920,6 +917,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         // Windows' Snap Layouts over the title bar's Maximize, which `@fuzen/ui` draws.
         .plugin(tauri_plugin_fuzen_title_bar::init())
+        // Mica, Mica Alt or Acrylic behind the window, which the UI changes with `setBackdrop`.
+        .plugin(tauri_plugin_fuzen_backdrop::init())
         // Shared desktop notification overlay, coordinated across Fuzen apps.
         .plugin(
             tauri_plugin_fuzen_notifications::Builder::new()
@@ -989,7 +988,6 @@ pub fn run() {
             let window = app
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines the main window");
-            app.manage(appearance::Backdrop::detect());
 
             let tool_manager =
                 open_data(app).unwrap_or_else(|error| start_failure::fail(&error.to_string()));
@@ -1016,8 +1014,7 @@ pub fn run() {
                     appearance::resolve_theme(app.handle(), saved_appearance.theme),
                 );
             }
-            app.state::<appearance::Backdrop>()
-                .apply(&window, saved_appearance.backdrop);
+            appearance::show_saved_backdrop(&window, &saved_appearance);
 
             // Started by Windows with the tray on, the window waits there until it's opened.
             if !app.state::<background::StartedInTray>().0 {

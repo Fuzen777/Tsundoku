@@ -13,14 +13,6 @@ version: string,
  */
 isDev: boolean, 
 /**
- * Whether this Windows build supports Windows 11's Mica backdrop.
- */
-supportsMicaBackdrop: boolean, 
-/**
- * Whether this Windows build supports frosted Acrylic translucency (Windows 10 v1809+ and Windows 11).
- */
-supportsTranslucentBackdrop: boolean, 
-/**
  * The data folder (settings, tools, history, logs), shown in Settings → About with Open Folder.
  */
 dataFolder: string, 

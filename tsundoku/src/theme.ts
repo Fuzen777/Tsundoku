@@ -1,34 +1,24 @@
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
+import { saveBackdropChoice, setBackdrop } from "@fuzen/ui/tauri/react"
 import type { Accent } from "./bindings/Accent"
-import type { AppInfo } from "./bindings/AppInfo"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
+import type { BackdropChoices } from "./bindings/BackdropChoices"
 import type { ProgressBarHeight } from "./bindings/ProgressBarHeight"
 import type { Theme } from "./bindings/Theme"
-import type { WindowBackdrop } from "./bindings/WindowBackdrop"
-
-export type BackdropSupport = Pick<AppInfo, "supportsMicaBackdrop" | "supportsTranslucentBackdrop">
-export type AppliedBackdrop = "solid" | "mica" | "translucent"
 
 /**
- * Resolves the requested window backdrop against the running OS's DWM capabilities, falling back to `off`
- * (`solid`) when Mica or Acrylic isn't supported.
+ * Hands Fuzen-Kit what each theme shows behind the window. settings.json holds the choices, so a backup has them;
+ * Fuzen-Kit's own copy is what its theme change reads to know the backdrop that comes next.
  */
-export function effectiveWindowBackdrop(backdrop: WindowBackdrop, support?: BackdropSupport): WindowBackdrop {
-  if (!support) return backdrop
-  if (backdrop === "mica" && !support.supportsMicaBackdrop) return "off"
-  if (backdrop === "translucent" && !support.supportsTranslucentBackdrop) return "off"
-  return backdrop
+export function shareBackdropChoices({ dark, light }: BackdropChoices) {
+  saveBackdropChoice("dark", dark)
+  saveBackdropChoice("light", light)
 }
 
-/** Maps a requested backdrop + OS support tuple to the `<html data-backdrop="...">` token used by `index.css`. */
-export function backdropAttribute(backdrop: WindowBackdrop, support?: BackdropSupport): AppliedBackdrop {
-  const effective = effectiveWindowBackdrop(backdrop, support)
-  return effective === "off" ? "solid" : effective
-}
-
-/** Sets `<html data-backdrop="...">` so `index.css` shows a solid `--color-bg` or lets Mica / Acrylic show through. */
-export function applyBackdrop(backdrop: WindowBackdrop, support?: BackdropSupport) {
-  document.documentElement.dataset.backdrop = backdropAttribute(backdrop, support)
+/** Shows what `theme` has behind the window, once the page's change of theme, if any, covers it. */
+export async function showBackdrop(backdrops: BackdropChoices, theme: ResolvedTheme): Promise<void> {
+  const { backdrop, strength } = backdrops[theme]
+  await setBackdrop(backdrop, strength)
 }
 
 /**
@@ -72,14 +62,23 @@ function subscribeResolvedTheme(changed: () => void): () => void {
   }
 }
 
-function getResolvedThemeSnapshot(): ResolvedTheme {
+/** The theme the page shows now. */
+export function currentTheme(): ResolvedTheme {
   const windowsDark = typeof window.matchMedia === "function" ? window.matchMedia(WINDOWS_DARK).matches : false
   return resolveTheme(document.documentElement.dataset.theme, windowsDark)
 }
 
 /** The currently shown theme (`"light"` or `"dark"`), reacting live to `data-theme` and Windows theme changes. */
 export function useResolvedTheme(): ResolvedTheme {
-  return useSyncExternalStore(subscribeResolvedTheme, getResolvedThemeSnapshot)
+  return useSyncExternalStore(subscribeResolvedTheme, currentTheme)
+}
+
+/** Keeps what's behind the window at the shown theme's choice, as either changes. */
+export function useWindowBackdrop(backdrops: BackdropChoices | undefined) {
+  const theme = useResolvedTheme()
+  useEffect(() => {
+    if (backdrops) void showBackdrop(backdrops, theme)
+  }, [backdrops, theme])
 }
 
 /** Resolves the configured border-hugging progress bar height to its CSS pixel value. */
@@ -102,13 +101,10 @@ export function applyProgressBarHeight(height?: ProgressBarHeight) {
   root.dataset.progressBarHeight = height ?? "normal"
 }
 
-/** The theme, window backdrop, accent, and progress bar height, as Settings → Appearance has them. */
-export function applyAppearance(
-  { theme, backdrop, accent, customAccent, progressBarHeight }: AppearanceSettings,
-  support?: BackdropSupport,
-) {
+/** The theme, each theme's backdrop, the accent, and progress bar height, as Settings → Appearance has them. */
+export function applyAppearance({ theme, backdrops, accent, customAccent, progressBarHeight }: AppearanceSettings) {
+  shareBackdropChoices(backdrops)
   applyTheme(theme)
-  applyBackdrop(backdrop, support)
   applyAccent(accent, customAccent)
   applyProgressBarHeight(progressBarHeight)
 }
