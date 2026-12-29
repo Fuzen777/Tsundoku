@@ -2226,9 +2226,9 @@ impl Torrents {
         // Opening magnet links and .torrent files: registered with Windows, or not, at once. Failing, the switches
         // stay as they were.
         if saved.handlers != before.handlers
-            && let Err(error) = self.switch_handlers(before.handlers, saved.handlers)
+            && let Err(error) = self.apply_handlers(saved.handlers)
         {
-            let _ = self.switch_handlers(saved.handlers, before.handlers);
+            let _ = self.apply_handlers(before.handlers);
             let _ = self
                 .settings
                 .update(|settings| settings.torrents.handlers = before.handlers);

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::atomic_file::write_atomically;
-use crate::torrents::handlers::Associations;
+use fuzen_launch::Registry;
 
 /// The extension's ID, the only one the browser lets start the helper.
 pub const EXTENSION_ID: &str = "tsundoku@fuzen777";
@@ -91,7 +91,7 @@ struct StoredManifest {
 
 /// Checks whether Firefox/Zen is currently registered to start *this* executable as the native host.
 pub fn inspect(
-    registry: &dyn Associations,
+    registry: &dyn Registry,
     folder: &Path,
     identifier: &str,
     exe: &Path,
@@ -153,7 +153,7 @@ fn same_path_str(a: &str, b: &str) -> bool {
 /// Writes the manifest into `folder` naming `exe`, then the registry's entry naming the manifest (only when it names
 /// another). Answers the manifest's path.
 pub fn register(
-    registry: &dyn Associations,
+    registry: &dyn Registry,
     folder: &Path,
     identifier: &str,
     exe: &Path,
@@ -184,7 +184,7 @@ pub fn register(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::torrents::handlers::fake::FakeAssociations;
+    use fuzen_launch::FakeRegistry;
 
     #[test]
     fn names_the_helper_after_the_identifier() {
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn registers_this_exe_and_follows_it_when_it_moves() {
         let folder = tempfile::tempdir().unwrap();
-        let registry = FakeAssociations::default();
+        let registry = FakeRegistry::default();
         let manifest = register(
             &registry,
             folder.path(),
@@ -221,11 +221,8 @@ mod tests {
         assert_eq!(written["type"], "stdio");
         assert_eq!(written["allowed_extensions"][0], EXTENSION_ID);
         assert_eq!(
-            registry.values(),
-            [format!(
-                r"software\mozilla\nativemessaginghosts\io.github.fuzen777.tsundoku | (Default) = {}",
-                manifest.display()
-            )]
+            registry.get(&format!(r"{HOSTS_KEY}\io.github.fuzen777.tsundoku"), ""),
+            Some(manifest.display().to_string())
         );
 
         // Another copy started: the manifest names it.
@@ -251,14 +248,17 @@ mod tests {
             Path::new(r"D:\Dev\test\tsundoku.exe"),
         )
         .unwrap();
-        assert_eq!(registry.values().len(), 2);
-        assert!(registry.values()[0].contains(r"\io.github.fuzen777.tsundoku |"));
+        assert_eq!(registry.subkeys(HOSTS_KEY).len(), 2);
+        assert_eq!(
+            registry.get(&format!(r"{HOSTS_KEY}\io.github.fuzen777.tsundoku"), ""),
+            Some(manifest.display().to_string())
+        );
     }
 
     #[test]
     fn inspects_missing_registered_and_other_copy_states() {
         let folder = tempfile::tempdir().unwrap();
-        let registry = FakeAssociations::default();
+        let registry = FakeRegistry::default();
         let id = "io.github.fuzen777.tsundoku";
         let exe_a = Path::new(r"D:\Apps\Tsundoku\tsundoku.exe");
         let exe_b = Path::new(r"E:\Portable\Tsundoku\tsundoku.exe");

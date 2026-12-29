@@ -824,12 +824,12 @@ fn live_registration(
     identifier: &str,
     fallback: &HelperRegistration,
 ) -> HelperRegistration {
-    use tsundoku_core::torrents::handlers::WindowsAssociations;
+    use fuzen_launch::WindowsRegistry;
 
     let Ok(exe) = std::env::current_exe() else {
         return fallback.clone();
     };
-    tsundoku_core::browser::inspect(&WindowsAssociations, folder, identifier, &exe)
+    tsundoku_core::browser::inspect(&WindowsRegistry, folder, identifier, &exe)
 }
 
 #[cfg(not(windows))]
@@ -843,10 +843,10 @@ fn live_registration(
 
 #[cfg(windows)]
 fn register(folder: &std::path::Path, identifier: &str) -> HelperRegistration {
-    use tsundoku_core::torrents::handlers::WindowsAssociations;
+    use fuzen_launch::WindowsRegistry;
 
     let registered = std::env::current_exe().and_then(|exe| {
-        tsundoku_core::browser::register(&WindowsAssociations, folder, identifier, &exe)
+        tsundoku_core::browser::register(&WindowsRegistry, folder, identifier, &exe)
     });
     match registered {
         Ok(_) => HelperRegistration::Registered,

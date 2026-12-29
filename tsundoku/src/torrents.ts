@@ -1,8 +1,6 @@
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { NetworkStatus } from "./bindings/NetworkStatus"
-import type { HandlersStatus } from "./bindings/HandlersStatus"
-import type { OpenedBy } from "./bindings/OpenedBy"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentHandlers } from "./bindings/TorrentHandlers"
 import type { TorrentLayout } from "./bindings/TorrentLayout"
@@ -726,35 +724,18 @@ export interface NetworkLine {
   detail?: string
 }
 
-/** What Settings → Torrents says of who opens magnet links or .torrent files: Tsundoku as a success, another app or
- * another copy as a warning while the switch asks for Tsundoku, anything else as a plain line. */
-export function openedByLine(
-  what: "magnet" | "torrentFiles",
-  openedBy: OpenedBy,
-  switchedOn: boolean,
-): { tone: StatusTone; message: string; detail?: string } {
-  const text = strings.settings.openedBy(what)
-  const notUs: StatusTone = switchedOn ? "warning" : "neutral"
-  switch (openedBy.kind) {
-    case "thisCopy":
-      return { tone: "success", message: text.thisCopy }
-    case "otherCopy":
-      return { tone: notUs, message: text.otherCopy, detail: openedBy.path }
-    case "otherApp":
-      return { tone: notUs, message: text.otherApp(openedBy.name) }
-    case "windowsAsks":
-      return { tone: "neutral", message: text.windowsAsks }
-    case "nobody":
-      return { tone: "neutral", message: text.nobody }
-  }
+/** The picker's IDs, as the core has them (`torrents/handlers.rs`). */
+const MAGNET_ID = "magnet"
+const TORRENT_FILES_ID = ".torrent"
+
+/** What's ticked in Settings → Torrents' Open with Tsundoku, as the shared picker's IDs. */
+export function tickedHandlers({ magnet, torrentFiles }: TorrentHandlers): string[] {
+  return [...(magnet ? [MAGNET_ID] : []), ...(torrentFiles ? [TORRENT_FILES_ID] : [])]
 }
 
-/** Whether Settings → Torrents offers Windows' Default Apps settings: a switch is on and Tsundoku doesn't open them. */
-export function offersDefaultApps(status: HandlersStatus, handlers: TorrentHandlers): boolean {
-  return (
-    (handlers.magnet && status.magnet.kind !== "thisCopy") ||
-    (handlers.torrentFiles && status.torrentFiles.kind !== "thisCopy")
-  )
+/** The setting for the picker's ticked IDs. */
+export function handlersOf(ids: readonly string[]): TorrentHandlers {
+  return { magnet: ids.includes(MAGNET_ID), torrentFiles: ids.includes(TORRENT_FILES_ID) }
 }
 
 /** The folder .torrent files are taken from, as Settings → Torrents shows it: the one picked, else the one the core

@@ -60,7 +60,6 @@ pub use self::folder::{
     LOOK_EVERY as FOLDER_LOOK_EVERY, RecycleBin, SystemRecycleBin, TorrentFolderState,
     TorrentFolderStatus,
 };
-use self::handlers::Associations;
 use self::links::MagnetLink;
 pub use self::missing::LOOK_EVERY as MISSING_LOOK_EVERY;
 pub use self::network::{
@@ -359,7 +358,7 @@ pub struct TorrentServices {
     /// Where a .torrent file taken from the folder goes once added, when Settings says so.
     pub recycle_bin: Arc<dyn RecycleBin>,
     /// The current user's registry, where opening magnet links and .torrent files with Tsundoku is registered.
-    pub associations: Arc<dyn Associations>,
+    pub registry: Arc<dyn fuzen_launch::Registry>,
     /// This copy's exe, which that registration names.
     pub exe: PathBuf,
 }
@@ -623,7 +622,7 @@ pub struct Torrents {
     /// The folder .torrent files are taken from, between looks.
     folder: Mutex<FolderWatch>,
     recycle_bin: Arc<dyn RecycleBin>,
-    associations: Arc<dyn Associations>,
+    registry: Arc<dyn fuzen_launch::Registry>,
     exe: PathBuf,
 }
 
@@ -685,7 +684,7 @@ impl Torrents {
             notices: ChangeNotices::default(),
             folder: Mutex::new(FolderWatch::default()),
             recycle_bin: services.recycle_bin,
-            associations: services.associations,
+            registry: services.registry,
             exe: services.exe,
         });
         let notifying = Arc::downgrade(&torrents);
@@ -700,7 +699,7 @@ impl Torrents {
         torrents.read_waiting();
         torrents.schedule();
         torrents.seed_again();
-        torrents.claim_handlers();
+        torrents.refresh_handlers();
         // One whose files were moving when the app closed.
         torrents.resume_moves();
         // The folder .torrent files are taken from: at once, for those saved while Tsundoku was closed, then now and

@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window"
 import { ask, open, save } from "@tauri-apps/plugin-dialog"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { formatSlowIpcMessage, SLOW_IPC_THRESHOLD_MS } from "./debugLog"
+import type { FileAssociationsStatus } from "@fuzen/ui/core"
 import type { FileType } from "./bindings/FileType"
 import { DEFAULT_FILE_TYPES } from "./fileTypes"
 import { hasActiveWatchedSchedule } from "./watchedSchedule"
@@ -52,7 +53,6 @@ import type { FirstRunChoices } from "./bindings/FirstRunChoices"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
-import type { HandlersStatus } from "./bindings/HandlersStatus"
 import type { HistoryData } from "./bindings/HistoryData"
 import type { HistoryExportFormat } from "./bindings/HistoryExportFormat"
 import type { HistoryFile } from "./bindings/HistoryFile"
@@ -2802,9 +2802,15 @@ export function getTorrentFolderStatus(): Promise<TorrentFolderStatus> {
 }
 
 /** Who Windows opens magnet links and .torrent files with, for Settings → Torrents. */
-export function getTorrentHandlersStatus(): Promise<HandlersStatus> {
+export function getTorrentHandlersStatus(): Promise<FileAssociationsStatus> {
   if (!isTauri()) return Promise.resolve(standIns.torrentHandlers)
-  return invoke<HandlersStatus>("torrent_handlers_status")
+  return invoke<FileAssociationsStatus>("torrent_handlers_status")
+}
+
+/** Take Back and Use This Copy: registers this copy again for what's ticked. Rejects with Windows' reason. */
+export function reapplyTorrentHandlers(): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<void>("reapply_torrent_handlers")
 }
 
 /** Opens Windows' Default Apps settings at Tsundoku's page. Rejects with Windows' reason. */

@@ -36,7 +36,7 @@ import type { FetchedTorrentLinks } from "./bindings/FetchedTorrentLinks"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
-import type { HandlersStatus } from "./bindings/HandlersStatus"
+import type { FileAssociationsStatus } from "@fuzen/ui/core"
 import type { HistoryFile } from "./bindings/HistoryFile"
 import type { HistoryData } from "./bindings/HistoryData"
 import type { HistoryFilters } from "./bindings/HistoryFilters"
@@ -2116,10 +2116,31 @@ export const standIns = {
   } satisfies TorrentOptions,
   /** Who opens magnet links and .torrent files: Windows asks, and qBittorrent. */
   torrentHandlers: {
-    magnet: { kind: "windowsAsks" },
-    torrentFiles: { kind: "otherApp", name: "qBittorrent" },
-    defaultAppsPage: "ms-settings:defaultapps?registeredAppUser=Tsundoku",
-  } satisfies HandlersStatus,
+    registered: false,
+    ownedByThisCopy: false,
+    defaultAppsUri: "ms-settings:defaultapps?registeredAppUser=Tsundoku",
+    effectiveIds: [],
+    entries: [
+      {
+        id: "magnet",
+        kind: "urlScheme",
+        target: "magnet",
+        label: "Magnet Links",
+        ownerKind: "windowsAsks",
+        ownerLabel: "Windows",
+        canDirectClaim: false,
+      },
+      {
+        id: ".torrent",
+        kind: "fileExtension",
+        target: ".torrent",
+        label: ".torrent Files",
+        ownerKind: "other",
+        ownerLabel: "qBittorrent",
+        canDirectClaim: true,
+      },
+    ],
+  } satisfies FileAssociationsStatus,
   /** The folder .torrent files are taken from: Downloads, off. */
   torrentFolder: { folder: ["C:", "Users", "You", "Downloads"].join("\\"), state: "off" } satisfies TorrentFolderStatus,
   torrentNetwork: {

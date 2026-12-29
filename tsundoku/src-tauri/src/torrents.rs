@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use fuzen_launch::FileAssociationsStatus;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
-use tauri_plugin_opener::OpenerExt;
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::pending::files::{self, LinkFileKind};
 use tsundoku_core::settings::TorrentOptions;
-use tsundoku_core::torrents::handlers::HandlersStatus;
+use tsundoku_core::torrents::handlers::REGISTERED_NAME;
 use tsundoku_core::torrents::{
     AddedTorrents, FetchedTorrentLinks, NetworkStatus, Torrent, TorrentDetails, TorrentError,
     TorrentFolderStatus, TorrentListener, TorrentProgress, Torrents,
@@ -234,18 +234,23 @@ pub fn torrent_folder_status(torrents: TorrentList<'_>) -> TorrentFolderStatus {
 
 /// Who Windows opens magnet links and .torrent files with, for Settings → Torrents.
 #[tauri::command]
-pub fn torrent_handlers_status(torrents: TorrentList<'_>) -> HandlersStatus {
+pub fn torrent_handlers_status(torrents: TorrentList<'_>) -> FileAssociationsStatus {
     torrents.handlers_status()
+}
+
+/// Take Back and Use This Copy: registers this copy again for what's ticked. Fails with Windows' reason.
+#[tauri::command]
+pub fn reapply_torrent_handlers(torrents: TorrentList<'_>) -> Result<(), String> {
+    torrents
+        .reapply_handlers()
+        .map_err(|error| error.to_string())
 }
 
 /// Opens Windows' Default Apps settings at Tsundoku's page, off the window's thread. Fails with Windows' reason.
 #[tauri::command]
-pub async fn open_default_apps(app: AppHandle, torrents: TorrentList<'_>) -> Result<(), String> {
-    let page = torrents.handlers_status().default_apps_page;
-    tauri::async_runtime::spawn_blocking(move || {
-        app.opener()
-            .open_url(page, None::<&str>)
-            .map_err(|error| error.to_string())
+pub async fn open_default_apps() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        fuzen_launch::open_default_apps_settings(REGISTERED_NAME).map_err(|error| error.to_string())
     })
     .await
     .unwrap_or_else(|error| Err(error.to_string()))

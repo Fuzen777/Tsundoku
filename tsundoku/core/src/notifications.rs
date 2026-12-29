@@ -7,7 +7,7 @@ use std::path::{Component, Path, Prefix};
 
 use crate::atomic_file::write_atomically;
 use crate::data_folder::DataPaths;
-use crate::torrents::handlers::Associations;
+use fuzen_launch::Registry;
 
 const AUMID_KEY: &str = r"Software\Classes\AppUserModelId";
 pub const DISPLAY_NAME: &str = "Tsundoku";
@@ -69,7 +69,7 @@ pub fn installed_icon_file(identifier: &str) -> Option<std::path::PathBuf> {
 /// Writes `icon_png` atomically to `icon_file` and ensures `HKCU\Software\Classes\AppUserModelId\<identifier>` points
 /// at it with Tsundoku's display name and transparent icon background.
 pub fn register(
-    registry: &dyn Associations,
+    registry: &dyn Registry,
     identifier: &str,
     icon_file: &Path,
     icon_png: &[u8],
@@ -97,7 +97,7 @@ pub fn register(
 /// Removes the AUMID registry entry when `IconUri` matches `own_icon_file`, so uninstalling an installed copy leaves
 /// a portable copy's registration untouched.
 pub fn unregister(
-    registry: &dyn Associations,
+    registry: &dyn Registry,
     identifier: &str,
     own_icon_file: &Path,
 ) -> io::Result<()> {
@@ -115,7 +115,7 @@ pub fn unregister(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::torrents::handlers::fake::FakeAssociations;
+    use fuzen_launch::FakeRegistry;
 
     #[test]
     fn skips_cargo_target_builds_and_allows_installed_and_portable_copies() {
@@ -164,7 +164,7 @@ mod tests {
     fn registers_icon_atomically_and_updates_when_changed_or_moved() {
         let dir = tempfile::tempdir().unwrap();
         let icon = dir.path().join("data").join("notification-icon.png");
-        let registry = FakeAssociations::default();
+        let registry = FakeRegistry::default();
         let id = "io.github.fuzen777.tsundoku";
 
         let written = register(&registry, id, &icon, b"png-v1").unwrap();
@@ -204,7 +204,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let installed_icon = dir.path().join("installed").join("notification-icon.png");
         let portable_icon = dir.path().join("portable").join("notification-icon.png");
-        let registry = FakeAssociations::default();
+        let registry = FakeRegistry::default();
         let id = "io.github.fuzen777.tsundoku";
         let key = aumid_key(id);
 

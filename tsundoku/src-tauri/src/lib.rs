@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use fuzen_launch::{Registry, WindowsRegistry};
 use tauri::utils::config::AppDirectoriesOverride;
 use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_fuzen_notifications::FuzenNotificationsExt;
@@ -64,9 +65,7 @@ use tsundoku_core::settings::SettingsStore;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::thumbnails::{FfmpegMaker, Thumbnails};
 use tsundoku_core::tools::ToolManager;
-use tsundoku_core::torrents::handlers::{
-    self, Associations, Handler, ReadOnlyAssociations, WindowsAssociations,
-};
+use tsundoku_core::torrents::handlers::{self, ReadOnlyRegistry};
 use tsundoku_core::torrents::{
     FOLDER_LOOK_EVERY, FOLLOW_EVERY, MISSING_LOOK_EVERY, SystemRecycleBin, TorrentServices,
     TorrentState, Torrents, moving::UNFINISHED_FOLDER,
@@ -521,10 +520,10 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         folder_look_every: Some(FOLDER_LOOK_EVERY),
         missing_look_every: Some(MISSING_LOOK_EVERY),
         recycle_bin: Arc::new(SystemRecycleBin),
-        associations: if IS_DEV_BUILD {
-            Arc::new(ReadOnlyAssociations) as Arc<dyn Associations>
+        registry: if IS_DEV_BUILD {
+            Arc::new(ReadOnlyRegistry(WindowsRegistry)) as Arc<dyn Registry>
         } else {
-            Arc::new(WindowsAssociations)
+            Arc::new(WindowsRegistry)
         },
         exe: std::env::current_exe()?,
     })?;
@@ -687,9 +686,7 @@ pub fn run() {
     // and nothing starts.
     if std::env::args().nth(1).as_deref() == Some(handlers::REMOVE_HANDLERS_ARG) {
         if !IS_DEV_BUILD && let Ok(exe) = std::env::current_exe() {
-            for handler in Handler::ALL {
-                let _ = handlers::unregister(&WindowsAssociations, handler, &exe);
-            }
+            let _ = handlers::unregister(&WindowsRegistry, &exe);
         }
         notifications::unregister_installed(&context.config().identifier);
         return;
@@ -1311,6 +1308,7 @@ pub fn run() {
             torrents::torrent_folder_status,
             torrents::torrent_handlers_status,
             torrents::open_default_apps,
+            torrents::reapply_torrent_handlers,
             torrents::opened_at_start,
             background::background_options,
             background::save_background_options,

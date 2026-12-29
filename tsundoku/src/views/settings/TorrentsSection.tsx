@@ -1,6 +1,7 @@
+import { FileAssociationsPicker } from "@fuzen/ui/react"
 import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
-import { openDefaultApps, pickFolder } from "../../api"
+import { openDefaultApps, reapplyTorrentHandlers, pickFolder } from "../../api"
 import type { AfterUnpacking } from "../../bindings/AfterUnpacking"
 import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
@@ -26,8 +27,8 @@ import { strings } from "../../strings"
 import {
   hoursField,
   networkLines,
-  offersDefaultApps,
-  openedByLine,
+  handlersOf,
+  tickedHandlers,
   parseHoursField,
   parsePeersField,
   parsePortField,
@@ -787,61 +788,40 @@ function FolderGroup({ options, save }: { options: TorrentOptions | undefined; s
 }
 
 /**
- * Open with Tsundoku: a switch each for magnet links and .torrent files, saved at once, each with who Windows opens
- * them with now, read every 2 seconds; while a switch is on and another app opens them, Windows' Default Apps
- * settings, where the user's choice is made.
+ * Open with Tsundoku: the shared picker for magnet links and .torrent files, with who Windows opens them with now, read
+ * every 2 seconds, and the steps for what only Windows' Default Apps settings can change.
  */
 function OpenWithGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
-  const { data: status } = useTorrentHandlersStatus()
+  const { data: status, refetch } = useTorrentHandlersStatus()
   const { isDev } = useIdentity()
-  const [openFailed, setOpenFailed] = useState<string | null>(null)
-  const handlers = options?.handlers ?? { magnet: false, torrentFiles: false }
-  const switches = [
-    { key: "magnet", label: text.openMagnets, hint: text.openMagnetsHint },
-    { key: "torrentFiles", label: text.openTorrentFiles, hint: text.openTorrentFilesHint },
-  ] as const
+  const [failure, setFailure] = useState<{ message: string; detail: string } | null>(null)
 
-  async function chooseInWindows() {
-    setOpenFailed(null)
-    try {
-      await openDefaultApps()
-    } catch (caught) {
-      setOpenFailed(String(caught))
-    }
+  const attempt = (action: () => Promise<void>, message: string) => {
+    setFailure(null)
+    action()
+      .then(() => refetch())
+      .catch((caught: unknown) => setFailure({ message, detail: String(caught) }))
   }
 
   return (
     <Group title={text.openWith}>
-      {switches.map(({ key, label, hint }) => {
-        const line = status ? openedByLine(key, status[key], handlers[key]) : null
-        return (
-          <div key={key} className="flex flex-col gap-1.5">
-            <div className="flex flex-col gap-1">
-              <Checkbox
-                label={label}
-                checked={handlers[key]}
-                disabled={!options || isDev}
-                onChange={(on) => void save({ handlers: { ...handlers, [key]: on } })}
-              />
-              <p className="pl-6 text-xs text-fg-muted">{hint}</p>
-            </div>
-            {line && (
-              <div className="pl-6" aria-live="polite">
-                <StatusMessage tone={line.tone} message={line.message} detail={line.detail} />
-              </div>
-            )}
-          </div>
-        )
-      })}
       <p className="text-xs text-fg-muted">{isDev ? text.openWithDevHint : text.openWithHint}</p>
-      {status && offersDefaultApps(status, handlers) && (
-        <div>
-          <Button size="sm" onClick={() => void chooseInWindows()}>
-            {text.chooseInWindows}
-          </Button>
-        </div>
+      {!isDev && options && status && (
+        <FileAssociationsPicker
+          appName="Tsundoku"
+          className="open-with-picker"
+          selectedIds={tickedHandlers(options.handlers)}
+          status={status}
+          onChangeSelected={(ids) => {
+            setFailure(null)
+            void save({ handlers: handlersOf(ids) }).then(() => refetch())
+          }}
+          onRefreshStatus={() => void refetch()}
+          onReapply={() => attempt(reapplyTorrentHandlers, text.reapplyFailed)}
+          onOpenDefaultApps={() => attempt(openDefaultApps, text.defaultAppsFailed)}
+        />
       )}
-      {openFailed !== null && <StatusMessage tone="danger" message={text.defaultAppsFailed} detail={openFailed} />}
+      {failure && <StatusMessage tone="danger" {...failure} />}
     </Group>
   )
 }

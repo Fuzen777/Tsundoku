@@ -3684,26 +3684,12 @@ export const strings = {
     /** Settings → Torrents' switches for what Windows opens with Tsundoku. */
     openWith: "Open with Tsundoku",
     openMagnets: "Open Magnet Links with Tsundoku",
-    openMagnetsHint:
-      "A magnet link clicked in your browser or another app is added to Torrents as a pasted one. It's taken from the app that opens them now, such as qBittorrent.",
     openTorrentFiles: "Open .torrent Files with Tsundoku",
-    openTorrentFilesHint: "A .torrent file opened in File Explorer or your browser is added to Torrents as a dropped one.",
     openWithDevHint: "Tsundoku Dev never opens these from Windows. They stay with Tsundoku.",
     openWithHint:
-      "Windows keeps the app you chose for them: while another one opens them, choose Tsundoku in Windows' Default Apps settings.",
-    chooseInWindows: "Choose in Windows Settings…",
+      "What you open from your browser, File Explorer or another app is added to Torrents. Ticking .torrent Files takes them from the app that has them now, unless Windows wants you to confirm it, and unticking gives them back.",
+    reapplyFailed: "Couldn't register Tsundoku with Windows.",
     defaultAppsFailed: "Couldn't open Windows' Default Apps settings.",
-    /** Who Windows opens them with now (`OpenedBy`). */
-    openedBy: (what: "magnet" | "torrentFiles") => {
-      const them = what === "magnet" ? "magnet links" : ".torrent files"
-      return {
-        thisCopy: `Windows opens ${them} with Tsundoku.`,
-        otherCopy: `Windows opens ${them} with another copy of Tsundoku.`,
-        otherApp: (name: string) => `Windows opens ${them} with ${name}.`,
-        windowsAsks: `Windows asks which app to open ${them} with.`,
-        nobody: `No app opens ${them}.`,
-      }
-    },
     fromFolderRecycleHint:
       "Otherwise it stays where it is. A file whose torrent is in Torrents already or was downloaded before is left where it is.",
     connection: "Connection",

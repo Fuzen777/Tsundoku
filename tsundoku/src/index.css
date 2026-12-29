@@ -333,6 +333,12 @@ body {
   display: none;
 }
 
+/* The shared picker of Settings → Torrents, whose labels are words rather than extensions: room for them beside the app
+   that opens them now. */
+.open-with-picker .fui-fa-grid {
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+}
+
 input,
 textarea {
   user-select: text;
