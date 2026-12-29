@@ -24,12 +24,14 @@ import {
   RefreshCw,
   Rss,
   SlidersHorizontal,
+  Sunrise,
   TextCursorInput,
   Trash2,
 } from "lucide-react"
 import {
   checkWatchedSource,
   checkWatchedSources,
+  wakeWatchedSource,
   confirmWithUser,
   downloadLockedWatchedItems,
   downloadNewWatchedItems,
@@ -102,7 +104,7 @@ import {
   type ErrorDescription,
 } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
-import { formatDay, formatRoughAge, formatTimeAgo, joinDetails } from "../format"
+import { formatDay, formatRoughAge, formatRoughSpan, formatTimeAgo, joinDetails } from "../format"
 import { isKnown, isSelectable, itemKey, nounOf, ofType } from "../listingPicker"
 import { useListingProgressDisplay } from "../listingProgress"
 import {
@@ -159,6 +161,8 @@ import {
   activeDisplayPreset,
   allLockedItems,
   allNewItems,
+  DORMANT_GROUP,
+  isDormant,
   checkAllIdle,
   checkAllSources,
   emptyAllNewAction,
@@ -446,6 +450,22 @@ export function WatchedView({ onLeaveAllNew }: { onLeaveAllNew: () => void }) {
               keyOf={(source) => source.id}
               headingExtra={(group) => {
                 if (group.key === "disabled") return null
+                if (group.key === DORMANT_GROUP) {
+                  return (
+                    <>
+                      <GroupNewCount sources={group.items} disabledSites={disabledSites} />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={checkAllIdle(group.items)}
+                        data-tooltip={text.checkAllDormantHint}
+                        onClick={() => check(group.items.map((source) => source.id))}
+                      >
+                        {text.checkAllDormant}
+                      </Button>
+                    </>
+                  )
+                }
                 if (group.key.startsWith("disabled-site:")) {
                   return (
                     <span className="shrink-0 rounded bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-muted">
@@ -470,10 +490,12 @@ export function WatchedView({ onLeaveAllNew }: { onLeaveAllNew: () => void }) {
                 const enabledIds = group.items
                   .filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
                   .map((source) => source.id)
+                const isDormantGroup = group.key === DORMANT_GROUP
                 const checkAction = {
-                  label: text.checkGroup(group.label),
+                  label: isDormantGroup ? text.checkAllDormant : text.checkGroup(group.label),
                   icon: RefreshCw,
-                  inline: true as const,
+                  // Dormant has it as a button.
+                  inline: !isDormantGroup,
                   disabled:
                     enabledIds.length === 0 ||
                     group.items
@@ -814,7 +836,7 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
   const timerActive = !paused.watched && source.scheduleInfo.effectiveMode !== "off"
   const nowMs = useScheduleNow(timerActive)
   const scheduleTimer =
-    !source.checking && !source.disabled && !isSiteDisabled(source.siteName, disabledSites)
+    !source.checking && !source.dormant && !source.disabled && !isSiteDisabled(source.siteName, disabledSites)
       ? describeSourceTimer(source, globalSchedule, paused.watched, nowMs)
       : null
   const presetName = presets?.presets.find((preset) => preset.id === source.presetId)?.name
@@ -824,6 +846,7 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
   const name = sourceName(source)
   const disableStatus = sourceDisableStatus(source, disabledSites)
   const effectivelyDisabled = disableStatus !== "active"
+  const dormant = isDormant(source, disabledSites)
   const disableBadge =
     disableStatus === "both"
       ? text.bothDisabledBadge
@@ -846,6 +869,8 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
     icon: source.pinned ? PinOff : Pin,
     onSelect: () => act(() => setSourcePinned(source.id, !source.pinned)),
   }
+  const wakeUp = () => act(() => wakeWatchedSource(source.id))
+  const wakeUpItems: ContextMenuItem[] = dormant ? [{ label: text.wakeUp, icon: Sunrise, onSelect: wakeUp }] : []
   const toggleDisabledItem: ContextMenuItem = {
     label: source.disabled ? text.enable : text.disable,
     icon: source.disabled ? Eye : EyeOff,
@@ -900,6 +925,7 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
     },
   ]
   const moreItems: ContextMenuItem[] = [
+    ...wakeUpItems,
     ...(!display.showExtraActions && source.downloadedCount > 0
       ? [{ label: text.showInHistory, icon: History, onSelect: () => showWatchedDownloads(source.id) }]
       : []),
@@ -922,6 +948,7 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
   ]
   const cardMenuItems = (): ContextMenuItem[] => [
     ...(!source.checking ? [{ label: text.checkNow, icon: RefreshCw, onSelect: check }] : []),
+    ...wakeUpItems,
     ...(source.downloadedCount > 0
       ? [{ label: text.showInHistory, icon: History, onSelect: () => showWatchedDownloads(source.id) }]
       : []),
@@ -967,6 +994,11 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
         disabled={source.checking}
         onClick={check}
       />
+      {dormant && (
+        <Button size="sm" variant="secondary" data-tooltip={text.wakeUpHint} onClick={wakeUp}>
+          {text.wakeUp}
+        </Button>
+      )}
       {display.showExtraActions && (
         <>
           <IconButton
@@ -1005,7 +1037,7 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
       className={classes(
         "relative flex flex-col",
         compact ? "@container gap-2 px-3 py-1.5" : "gap-3 p-4",
-        effectivelyDisabled && "opacity-75",
+        (effectivelyDisabled || dormant) && "opacity-75",
       )}
     >
       {compact ? (
@@ -1059,6 +1091,7 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
                 display.showDetails && (
                   <span className="hidden min-w-0 items-center gap-2 truncate @4xl:inline-flex">
                     {group === "none" && <span className="shrink-0">{source.siteName}</span>}
+                    {dormant && <span className="shrink-0">{silenceOf(source)}</span>}
                     <span className="shrink-0">
                       {source.lastCheckedAt === null
                         ? text.neverChecked
@@ -1308,6 +1341,11 @@ function LatestDownload({
   )
 }
 
+/** How long a source has found nothing: "Nothing new for 9 months". */
+function silenceOf(source: WatchedSource): string {
+  return text.nothingNewFor(formatRoughSpan(Math.floor((Date.now() / 1000 - source.quietSince) / 86_400)))
+}
+
 /** "Checked 2 hours ago · 3 new · 12 downloaded · 2 skipped · Last post 3 weeks ago", the new items in the accent. */
 function SourceSummary({ source, checkingLabel }: { source: WatchedSource; checkingLabel: string }) {
   const waiting = source.newItems.length
@@ -1326,7 +1364,11 @@ function SourceSummary({ source, checkingLabel }: { source: WatchedSource; check
         <>
           {source.lastCheckedAt === null ? text.neverChecked : text.checked(formatTimeAgo(source.lastCheckedAt))}
           {" · "}
-          <span className={waiting > 0 ? "font-medium text-accent" : undefined}>{heldBack && waiting === 0 ? text.heldCheck.sourceWaits : text.newCount(waiting)}</span>
+          <span className={waiting > 0 ? "font-medium text-accent" : undefined}>{heldBack && waiting === 0
+              ? text.heldCheck.sourceWaits
+              : source.dormant && waiting === 0
+                ? silenceOf(source)
+                : text.newCount(waiting)}</span>
         </>
       )}
       {counts && ` · ${counts}`}

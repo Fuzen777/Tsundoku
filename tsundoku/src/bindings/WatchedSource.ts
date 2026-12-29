@@ -89,6 +89,15 @@ disabled: boolean,
  */
 pinned: boolean, 
 /**
+ * Checks found nothing for `WatchedSettings::dormant_after_days`: left out of Check All and scheduled checks until
+ * one finds something or it's woken up.
+ */
+dormant: boolean, 
+/**
+ * Since when it has found nothing, in seconds since 1970.
+ */
+quietSince: number, 
+/**
  * Explicit `Browser · Profile · Container` cookie source configured for this Feed (`None` = Rules / Automatic).
  */
 cookieSource: CookieSource | null, 

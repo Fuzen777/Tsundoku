@@ -75,6 +75,13 @@ export function formatRoughAge(isoDate: string, locale?: string, now = Date.now(
   return relative.format(-Math.round(days / 365), "year")
 }
 
+/** Roughly how long some days are, in the reader's language: "9 months", "2 years". */
+export function formatRoughSpan(days: number, locale?: string): string {
+  const [value, unit] =
+    days < 60 ? [days, "day"] : days < 730 ? [Math.floor(days / 30.44), "month"] : [Math.floor(days / 365.25), "year"]
+  return new Intl.NumberFormat(locale, { style: "unit", unit: String(unit), unitDisplay: "long" }).format(Number(value))
+}
+
 /** How long ago a moment given in seconds since 1970 was, in the reader's language: "5 minutes ago", "yesterday". */
 export function formatTimeAgo(secondsSinceEpoch: number, locale?: string, now = Date.now()): string {
   const seconds = Math.max(0, Math.round(now / 1000 - secondsSinceEpoch))

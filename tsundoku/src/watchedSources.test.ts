@@ -85,6 +85,8 @@ function source(id: number, facts: Partial<WatchedSource> = {}): WatchedSource {
     skippedItems: [],
     disabled: false,
     pinned: false,
+    dormant: false,
+    quietSince: 1000 + id,
     cookieSource: null,
     resolvedCookies: null,
     scheduleOverride: null,
@@ -272,6 +274,29 @@ describe("allNewItems", () => {
       "Favorites on youtube.com",
       "favorites on x.com",
     ])
+  })
+})
+
+describe("dormant sources", () => {
+  const active = source(1)
+  const quiet = source(2, { dormant: true })
+  const quietAndFailed = source(3, { dormant: true, pinned: true, lastError: { kind: "unsupportedSite" } })
+  const quietAndOff = source(4, { dormant: true, disabled: true })
+  const all = [quietAndOff, quietAndFailed, quiet, active]
+
+  it("sit together just above Disabled, pinned and failed ones too, whatever the grouping", () => {
+    for (const group of ["site", "none"] as const) {
+      const { groups, headings } = arrangeSources(all, { ...DEFAULT_WATCHED_ARRANGEMENT, group })
+      expect(headings).toBe(true)
+      expect(groups.map((each) => each.key).slice(1)).toEqual(["dormant", "disabled"])
+      expect(ids(groups[0].items)).toEqual([1])
+      expect(ids(groups[1].items).sort()).toEqual([2, 3])
+      expect(ids(groups[2].items)).toEqual([4])
+    }
+  })
+
+  it("are left out of Check All", () => {
+    expect(ids(checkAllSources(all, DEFAULT_WATCHED_ARRANGEMENT))).toEqual([1])
   })
 })
 

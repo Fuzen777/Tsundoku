@@ -90,6 +90,9 @@ export function filterSources(
 /** The sorts in the order the toolbar lists them. */
 export const WATCHED_SORTS: readonly WatchedSort[] = ["mostNew", "name", "lastChecked", "latestPost", "added"]
 
+/** The Dormant group's key: folded to start with (`DORMANT_HEADER_KEY` in the core). */
+export const DORMANT_GROUP = "dormant"
+
 /** The sources grouped and sorted, and whether the groups get headings. */
 export interface ArrangedSources {
   groups: ItemGroup<WatchedSource>[]
@@ -159,15 +162,20 @@ export function watchedSites(sources: readonly Pick<WatchedSource, "siteName">[]
   return [...byKey.values()].sort(collator.compare)
 }
 
-/** Whether a source's last check failed: disabled sources keep errors on their card rather than Needs Attention. */
+/** Whether a source is in the Dormant group: it found nothing for long, and isn't disabled, which comes first. */
+export function isDormant(source: WatchedSource, disabledSites: readonly string[] = []): boolean {
+  return source.dormant && !isSourceEffectivelyDisabled(source, disabledSites)
+}
+
+/** Whether a source's last check failed: dormant ones keep errors on their card too, and disabled sources keep errors on their card rather than Needs Attention. */
 export function needsAttention(source: WatchedSource, disabledSites: readonly string[] = []): boolean {
-  return !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError !== null
+  return !isSourceEffectivelyDisabled(source, disabledSites) && !source.dormant && source.lastError !== null
 }
 
 /**
  * Sorts the sources, then groups them: Needs Attention first for active failed checks, then active Pinned sources
- * across sites, then active sites (or Sources / Other Sources when ungrouped), with disabled sites and individually
- * disabled sources placed cleanly at the bottom.
+ * across sites, then active sites (or Sources / Other Sources when ungrouped), with dormant sources, disabled sites and
+ * individually disabled sources placed cleanly at the bottom.
  */
 export function arrangeSources(
   sources: readonly WatchedSource[],
@@ -177,12 +185,17 @@ export function arrangeSources(
   const filtered = filterSources(sources, arrangement)
   const sorted = sortSources(filtered, arrangement.sort, arrangement.descending)
   const failed = sorted.filter((source) => needsAttention(source, disabledSites))
-  const pinned = sorted.filter(
-    (source) => !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError === null && source.pinned,
+  const active = sorted.filter(
+    (source) =>
+      !isSourceEffectivelyDisabled(source, disabledSites) && !source.dormant && source.lastError === null,
   )
-  const enabled = sorted.filter(
-    (source) => !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError === null && !source.pinned,
-  )
+  const pinned = active.filter((source) => source.pinned)
+  const enabled = active.filter((source) => !source.pinned)
+  const dormant = sorted.filter((source) => isDormant(source, disabledSites))
+  const dormantGroups: ItemGroup<WatchedSource>[] =
+    dormant.length > 0
+      ? [{ key: DORMANT_GROUP, label: strings.watched.dormantGroup, rank: 1, items: dormant }]
+      : []
   const disabledAll = sorted.filter((source) => isSourceEffectivelyDisabled(source, disabledSites))
   const groups: ItemGroup<WatchedSource>[] = []
   if (failed.length > 0) {
@@ -200,6 +213,7 @@ export function arrangeSources(
       else bySite.set(key, { key, label: source.siteName, rank: 0, items: [source] })
     }
     groups.push(...[...bySite.values()].sort((first, second) => collator.compare(first.label, second.label)))
+    groups.push(...dormantGroups)
 
     const disabledSiteGroups = new Map<string, ItemGroup<WatchedSource>>()
     const individuallyDisabled: WatchedSource[] = []
@@ -229,13 +243,14 @@ export function arrangeSources(
         label:
           failed.length > 0 || pinned.length > 0
             ? strings.watched.otherSources
-            : disabledAll.length > 0
+            : disabledAll.length > 0 || dormant.length > 0
               ? strings.watched.activeSources
               : "",
         rank: 0,
         items: enabled,
       })
     }
+    groups.push(...dormantGroups)
     if (disabledAll.length > 0) {
       groups.push({
         key: "disabled",
@@ -247,7 +262,12 @@ export function arrangeSources(
   }
   return {
     groups,
-    headings: arrangement.group === "site" || failed.length > 0 || pinned.length > 0 || disabledAll.length > 0,
+    headings:
+      arrangement.group === "site" ||
+      failed.length > 0 ||
+      pinned.length > 0 ||
+      dormant.length > 0 ||
+      disabledAll.length > 0,
   }
 }
 
@@ -328,7 +348,7 @@ export function allNewItems(
 }
 
 /**
- * What Check All checks: every source that isn't disabled (nor its site), in the order Sources shows them whatever
+ * What Check All checks: every source that isn't dormant or disabled (nor its site), in the order Sources shows them whatever
  * Only With New hides, since sources on one site are checked one after the other in that order.
  */
 export function checkAllSources(
@@ -338,7 +358,7 @@ export function checkAllSources(
 ): WatchedSource[] {
   return arrangeSources(sources, { ...arrangement, onlyWithNew: false }, disabledSites)
     .groups.flatMap((group) => group.items)
-    .filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+    .filter((source) => !source.dormant && !isSourceEffectivelyDisabled(source, disabledSites))
 }
 
 /** Whether Check All has nothing to start: no source to check, or every one already checking. */

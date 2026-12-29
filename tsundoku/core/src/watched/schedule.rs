@@ -54,12 +54,29 @@ pub struct WatchedSourceScheduleInfo {
     pub daily_minute: Option<u8>,
 }
 
+/// When a source was last checked, and last woken up by hand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CheckTimes {
+    pub last_checked_at: Option<i64>,
+    pub woken_at: Option<i64>,
+}
+
 /// Lightweight post-timing input extracted from `watched_items`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostTimestampSample {
     pub upload_date: Option<String>,
     pub approximate_date: Option<String>,
     pub first_seen_at: i64,
+}
+
+/// Whether a source found nothing new for so long that it's dormant: `after_days` between the last time it found something
+/// (or was followed, or woken up) and its last check that worked, so failed checks never make one dormant.
+pub fn is_dormant(after_days: Option<u32>, quiet_since: i64, last_worked_at: Option<i64>) -> bool {
+    after_days
+        .zip(last_worked_at)
+        .is_some_and(|(days, worked)| {
+            worked.saturating_sub(quiet_since) >= i64::from(days) * DAY_SECS
+        })
 }
 
 /// Unix timestamp (seconds) of the most recent occurrence of local `hour:minute` at or before `now_unix_secs`.
@@ -165,12 +182,14 @@ pub fn collect_recent_post_timestamps(samples: &[PostTimestampSample]) -> Vec<i6
     distinct
 }
 
-/// Computes `(effective_interval_secs, median_post_gap_secs)` for an `Auto` source.
+/// Computes `(effective_interval_secs, median_post_gap_secs)` for an `Auto` source. A source woken up by hand counts its
+/// silence from then, so it's checked as often as when it last posted.
 pub fn compute_auto_interval_secs(
     samples: &[PostTimestampSample],
     min_hours: u32,
     max_hours: Option<u32>,
     now_unix_secs: i64,
+    woken_at: Option<i64>,
 ) -> (i64, Option<i64>) {
     let timestamps = collect_recent_post_timestamps(samples);
     let (target_hours, median_gap) = if timestamps.len() >= 2 {
@@ -185,7 +204,8 @@ pub fn compute_auto_interval_secs(
         } else {
             (gaps[mid - 1] + gaps[mid]) / 2
         };
-        let hiatus_gap = now_unix_secs.saturating_sub(timestamps[0]);
+        let hiatus_gap = now_unix_secs
+            .saturating_sub(woken_at.map_or(timestamps[0], |woken| woken.max(timestamps[0])));
         let effective_cadence = median.max(hiatus_gap);
         (
             (effective_cadence as f64) / 3.0 / (HOUR_SECS as f64),
@@ -204,13 +224,17 @@ pub fn compute_auto_interval_secs(
     (i64::from(clamped) * HOUR_SECS, median_gap)
 }
 
-/// Evaluates a single source's effective schedule, cadence metadata, and next due timestamp.
+/// Evaluates a single source's effective schedule, cadence metadata, and next due timestamp, which an `unscheduled`
+/// source (disabled or dormant) has none of.
 pub fn evaluate_source_schedule(
     global: WatchedSchedule,
     override_opt: Option<SourceScheduleOverride>,
     samples: &[PostTimestampSample],
-    last_checked_at: Option<i64>,
-    disabled: bool,
+    CheckTimes {
+        last_checked_at,
+        woken_at,
+    }: CheckTimes,
+    unscheduled: bool,
     now_unix_secs: i64,
     local_secs_of_day: u32,
 ) -> WatchedSourceScheduleInfo {
@@ -232,8 +256,8 @@ pub fn evaluate_source_schedule(
             max_hours,
         } => {
             let (interval, median_gap) =
-                compute_auto_interval_secs(samples, min_hours, max_hours, now_unix_secs);
-            let next_check_at = (!disabled).then(|| {
+                compute_auto_interval_secs(samples, min_hours, max_hours, now_unix_secs, woken_at);
+            let next_check_at = (!unscheduled).then(|| {
                 last_checked_at.map_or(now_unix_secs, |checked| {
                     checked.saturating_add(interval).max(now_unix_secs)
                 })
@@ -252,7 +276,7 @@ pub fn evaluate_source_schedule(
             schedule: ManualCheckSchedule::Every { hours },
         } => {
             let interval = i64::from(hours) * HOUR_SECS;
-            let next_check_at = (!disabled).then(|| {
+            let next_check_at = (!unscheduled).then(|| {
                 last_checked_at.map_or(now_unix_secs, |checked| {
                     checked.saturating_add(interval).max(now_unix_secs)
                 })
@@ -272,7 +296,7 @@ pub fn evaluate_source_schedule(
         } => {
             let slot = last_daily_slot(now_unix_secs, local_secs_of_day, hour, minute);
             let overdue = last_checked_at.is_none_or(|checked| checked < slot);
-            let next_check_at = (!disabled).then_some(if overdue {
+            let next_check_at = (!unscheduled).then_some(if overdue {
                 now_unix_secs
             } else {
                 slot + DAY_SECS
@@ -297,6 +321,7 @@ pub fn is_source_overdue_with_samples(
     last_checked_at: Option<i64>,
     now_unix_secs: i64,
     local_secs_of_day: u32,
+    woken_at: Option<i64>,
 ) -> bool {
     match effective.checked() {
         WatchedSchedule::Off => false,
@@ -305,7 +330,7 @@ pub fn is_source_overdue_with_samples(
             max_hours,
         } => {
             let (interval, _) =
-                compute_auto_interval_secs(samples, min_hours, max_hours, now_unix_secs);
+                compute_auto_interval_secs(samples, min_hours, max_hours, now_unix_secs, woken_at);
             last_checked_at.is_none_or(|checked| checked.saturating_add(interval) <= now_unix_secs)
         }
         WatchedSchedule::Manual {
@@ -336,6 +361,7 @@ pub fn is_source_overdue(
         last_checked_at,
         now_unix_secs,
         local_secs_of_day,
+        None,
     )
 }
 
@@ -411,21 +437,21 @@ mod tests {
         // Biweekly poster (14d median / 3 = 4.67d -> nearest step 3d = 72h).
         let biweekly = dated_samples(&["2026-12-15", "2026-12-01", "2026-11-17", "2026-11-03"]);
         let (interval, median) =
-            compute_auto_interval_secs(&biweekly, 1, Some(720), day_noon("2026-12-16"));
+            compute_auto_interval_secs(&biweekly, 1, Some(720), day_noon("2026-12-16"), None);
         assert_eq!(median, Some(14 * DAY_SECS));
         assert_eq!(interval, 72 * HOUR_SECS);
 
         // Monthly poster (30d median / 3 = 10d -> nearest step 7d = 168h).
         let monthly = dated_samples(&["2026-12-01", "2026-11-01", "2026-10-02", "2026-09-02"]);
         let (interval, median) =
-            compute_auto_interval_secs(&monthly, 1, Some(720), day_noon("2026-12-05"));
+            compute_auto_interval_secs(&monthly, 1, Some(720), day_noon("2026-12-05"), None);
         assert_eq!(median, Some(30 * DAY_SECS));
         assert_eq!(interval, 168 * HOUR_SECS);
 
         // Daily poster (1d / 3 = 8h -> nearest step 6h).
         let daily = dated_samples(&["2026-12-10", "2026-12-09", "2026-12-08", "2026-12-07"]);
         let (interval, _) =
-            compute_auto_interval_secs(&daily, 1, Some(168), day_noon("2026-12-10"));
+            compute_auto_interval_secs(&daily, 1, Some(168), day_noon("2026-12-10"), None);
         assert_eq!(interval, 6 * HOUR_SECS);
     }
 
@@ -435,18 +461,41 @@ mod tests {
         // or clamped to 7d (168h) with a 7d cap.
         let silent = dated_samples(&["2026-10-01", "2026-09-24", "2026-09-17"]);
         let (uncapped, median) =
-            compute_auto_interval_secs(&silent, 1, None, day_noon("2026-11-30"));
+            compute_auto_interval_secs(&silent, 1, None, day_noon("2026-11-30"), None);
         assert_eq!(median, Some(7 * DAY_SECS));
         assert_eq!(uncapped, 336 * HOUR_SECS);
 
-        let (capped, _) = compute_auto_interval_secs(&silent, 1, Some(168), day_noon("2026-11-30"));
+        let (capped, _) =
+            compute_auto_interval_secs(&silent, 1, Some(168), day_noon("2026-11-30"), None);
         assert_eq!(capped, 168 * HOUR_SECS);
 
         // New post arrives today -> hiatus drops to 0, snaps right back to 7d/3 = 56h -> 48h!
         let active = dated_samples(&["2026-11-30", "2026-11-23", "2026-11-16", "2026-11-09"]);
         let (snapped_back, _) =
-            compute_auto_interval_secs(&active, 1, Some(168), day_noon("2026-11-30"));
+            compute_auto_interval_secs(&active, 1, Some(168), day_noon("2026-11-30"), None);
         assert_eq!(snapped_back, 48 * HOUR_SECS);
+    }
+
+    #[test]
+    fn auto_cadence_starts_over_when_a_source_is_woken_up() {
+        let silent = dated_samples(&["2026-04-15", "2026-04-08", "2026-04-01"]);
+        let now = day_noon("2026-11-30");
+        let interval = |woken_at| compute_auto_interval_secs(&silent, 1, None, now, woken_at).0;
+        assert_eq!(interval(None), 720 * HOUR_SECS);
+        assert_eq!(interval(Some(now)), 48 * HOUR_SECS);
+        // Its silence counts again from then.
+        assert_eq!(interval(Some(now - 60 * DAY_SECS)), 336 * HOUR_SECS);
+    }
+
+    #[test]
+    fn a_source_is_dormant_once_its_silence_reaches_the_days_at_a_check_that_worked() {
+        let now = 1_700_000_000;
+        let days_ago = |days: i64| now - days * DAY_SECS;
+        assert!(is_dormant(Some(180), days_ago(180), Some(now)));
+        assert!(!is_dormant(Some(180), days_ago(179), Some(now)));
+        assert!(!is_dormant(Some(180), days_ago(400), Some(days_ago(300))));
+        assert!(!is_dormant(Some(180), days_ago(400), None));
+        assert!(!is_dormant(None, days_ago(400), Some(now)));
     }
 
     #[test]
@@ -454,11 +503,11 @@ mod tests {
         let now = 1_700_000_000;
         // Fewer than 2 items -> 24h fallback clamped to [floor, cap].
         let one = dated_samples(&["2026-12-01"]);
-        let (interval, median) = compute_auto_interval_secs(&one, 6, Some(168), now);
+        let (interval, median) = compute_auto_interval_secs(&one, 6, Some(168), now, None);
         assert_eq!(median, None);
         assert_eq!(interval, 24 * HOUR_SECS);
 
-        let (capped_down, _) = compute_auto_interval_secs(&one, 1, Some(12), now);
+        let (capped_down, _) = compute_auto_interval_secs(&one, 1, Some(12), now, None);
         assert_eq!(capped_down, 12 * HOUR_SECS);
 
         // Bulk-followed undated batch (all same first_seen_at) collapses to 1 timestamp -> fallback 24h.
@@ -469,7 +518,7 @@ mod tests {
                 first_seen_at: now - offset * 5,
             })
             .collect();
-        let (interval, median) = compute_auto_interval_secs(&batch, 1, Some(168), now);
+        let (interval, median) = compute_auto_interval_secs(&batch, 1, Some(168), now, None);
         assert_eq!(median, None);
         assert_eq!(interval, 24 * HOUR_SECS);
 
@@ -482,9 +531,16 @@ mod tests {
                 first_seen_at: now - days * DAY_SECS,
             })
             .collect();
-        let (interval, median) = compute_auto_interval_secs(&discovered, 1, Some(168), now);
+        let (interval, median) = compute_auto_interval_secs(&discovered, 1, Some(168), now, None);
         assert_eq!(median, Some(3 * DAY_SECS));
         assert_eq!(interval, 24 * HOUR_SECS);
+    }
+
+    fn checked_at(at: i64) -> CheckTimes {
+        CheckTimes {
+            last_checked_at: Some(at),
+            woken_at: None,
+        }
     }
 
     #[test]
@@ -501,7 +557,7 @@ mod tests {
             global_auto,
             None,
             &monthly,
-            Some(now - 3600),
+            checked_at(now - 3600),
             false,
             now,
             12 * 3600,
@@ -517,7 +573,7 @@ mod tests {
                 cap: AutoCapOverride::Hours { hours: 24 },
             }),
             &monthly,
-            Some(now - 3600),
+            checked_at(now - 3600),
             false,
             now,
             12 * 3600,
@@ -532,7 +588,7 @@ mod tests {
                 schedule: ManualCheckSchedule::Every { hours: 48 },
             }),
             &[],
-            Some(now - HOUR_SECS),
+            checked_at(now - HOUR_SECS),
             false,
             now,
             12 * 3600,
@@ -547,7 +603,7 @@ mod tests {
             global_auto,
             Some(SourceScheduleOverride::Off),
             &monthly,
-            Some(now - 10 * DAY_SECS),
+            checked_at(now - 10 * DAY_SECS),
             false,
             now,
             12 * 3600,

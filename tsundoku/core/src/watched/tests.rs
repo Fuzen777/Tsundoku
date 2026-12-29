@@ -3683,3 +3683,71 @@ fn ask_every_time_watched_source_keeps_new_and_downloads_with_quality_selection(
     let args = items[0].preset.as_ref().unwrap().to_args().unwrap();
     assert_eq!(&args[..2], ["-f", "313+251"]);
 }
+
+#[test]
+fn a_quiet_source_goes_dormant_and_wakes_by_a_find_or_by_hand() {
+    use crate::settings::{
+        ManualCheckSchedule, SourceScheduleOverride, WatchedSchedule, WatchedSettings,
+    };
+    const DAY: i64 = 86_400;
+    let now = super::now_seconds();
+    let test = Test::new();
+    let id = test.add(&["b", "a"], FirstItems::FromNow);
+    let store = &test.sources.store;
+    let dormant_with = |schedule_override: Option<SourceScheduleOverride>| {
+        store.set_schedule_override(id, schedule_override).unwrap();
+        test.source(id).dormant
+    };
+    test.sources
+        .set_options(WatchedSettings {
+            schedule: WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 1 },
+            },
+            ..WatchedSettings::default()
+        })
+        .unwrap();
+    store.set_found(id, now - 200 * DAY).unwrap();
+    test.database
+        .lock()
+        .execute(
+            "UPDATE watched_sources SET added_at = ?1",
+            [now - 300 * DAY],
+        )
+        .unwrap();
+
+    // The last check that worked was before the 180 days were over, and one that fails since changes nothing.
+    store.set_checked(id, now - 100 * DAY, None).unwrap();
+    store
+        .set_checked(id, now - DAY, Some(&PreviewError::UnsupportedSite))
+        .unwrap();
+    assert!(!test.source(id).dormant);
+
+    store.set_checked(id, now - DAY, None).unwrap();
+    let quiet = test.source(id);
+    assert!(quiet.dormant);
+    assert_eq!(quiet.quiet_since, now - 200 * DAY);
+    assert_eq!(quiet.schedule_info.next_check_at, None);
+    assert_eq!(test.sources.run_scheduled_due(), 0);
+    // It stays dormant when a check fails, and never is one with its own schedule.
+    store
+        .set_checked(id, now - DAY, Some(&PreviewError::UnsupportedSite))
+        .unwrap();
+    assert!(test.source(id).dormant);
+    assert!(!dormant_with(Some(SourceScheduleOverride::Off)));
+    assert!(dormant_with(None));
+
+    // Check Now on it still works, and what it finds wakes it.
+    test.reader.lists(&["b", "a"]);
+    test.check(id);
+    assert!(test.source(id).dormant);
+    test.reader.lists(&["c", "b", "a"]);
+    test.check(id);
+    assert_eq!(test.new_ids(id), ["c"]);
+    assert!(!test.source(id).dormant);
+
+    store.set_found(id, now - 200 * DAY).unwrap();
+    assert!(test.source(id).dormant);
+    test.sources.wake_up(id).unwrap();
+    assert!(!test.source(id).dormant);
+    assert!(test.source(id).schedule_info.next_check_at.is_some());
+}

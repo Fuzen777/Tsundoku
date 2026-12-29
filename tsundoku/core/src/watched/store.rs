@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::picture::SourcePicture;
+use super::schedule::{self, CheckTimes};
 use super::{ItemKey, NewItemsStart, WatchedError, WatchedTickChange};
 use crate::browsers::{CookieAttribution, CookieSource};
 use crate::database::Database;
@@ -89,9 +90,35 @@ pub(super) struct StoredSource {
     pub cookie_source: Option<CookieSource>,
     pub resolved_cookies: Option<CookieAttribution>,
     pub schedule_override: Option<SourceScheduleOverride>,
+    /// When a check last found something.
+    pub last_found_at: Option<i64>,
+    /// When a check last worked.
+    pub last_worked_at: Option<i64>,
+    /// When it was last woken up by hand.
+    pub woken_at: Option<i64>,
 }
 
 impl StoredSource {
+    pub fn check_times(&self) -> CheckTimes {
+        CheckTimes {
+            last_checked_at: self.last_checked_at,
+            woken_at: self.woken_at,
+        }
+    }
+
+    /// Since when it has found nothing: its last find or waking up, else when it was followed.
+    pub fn quiet_since(&self) -> i64 {
+        self.last_found_at
+            .max(self.woken_at)
+            .map_or(self.added_at, |at| at.max(self.added_at))
+    }
+
+    /// Whether it found nothing for `after_days`. A source with its own check schedule never is.
+    pub fn is_dormant(&self, after_days: Option<u32>) -> bool {
+        self.schedule_override.is_none()
+            && schedule::is_dormant(after_days, self.quiet_since(), self.last_worked_at)
+    }
+
     /// The name shown for the source: the custom name if set, else the site's name.
     pub fn shown_name(&self) -> &str {
         self.custom_name.as_deref().unwrap_or(&self.name)
@@ -115,7 +142,7 @@ pub(super) struct WatchedStore {
     database: Arc<Database>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_browser, cookie_profile, cookie_container, pinned, resolved_cookies, schedule";
+const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_browser, cookie_profile, cookie_container, pinned, resolved_cookies, schedule, last_found_at, last_worked_at, woken_at";
 
 impl WatchedStore {
     pub fn new(database: Arc<Database>) -> Self {
@@ -371,8 +398,8 @@ impl WatchedStore {
             .execute(
                 "INSERT INTO watched_sources (url, kind, name, custom_name, site_name, thumbnail_url, folder, preset,
                     added_at, last_checked_at, last_error, new_items_start, unpack, cookie_browser, cookie_profile,
-                    cookie_container, resolved_cookies, schedule)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                    cookie_container, resolved_cookies, schedule, last_worked_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 params![
                     source.url,
                     kind_name(source.kind),
@@ -391,6 +418,7 @@ impl WatchedStore {
                     cookie_container,
                     source.resolved_cookies.as_ref().map(to_json),
                     source.schedule_override.as_ref().map(to_json),
+                    source.last_worked_at,
                 ],
             )
             .map_err(storage_error)?;
@@ -450,6 +478,31 @@ impl WatchedStore {
         transaction.commit().map_err(storage_error)
     }
 
+    /// Records that a check found something, which keeps the source from going dormant and wakes a dormant one.
+    pub fn set_found(&self, source: i64, at: i64) -> Result<(), WatchedError> {
+        self.set_moment(source, "last_found_at", at)
+    }
+
+    /// Records that the source was woken up by hand.
+    pub fn set_woken(&self, source: i64, at: i64) -> Result<(), WatchedError> {
+        self.set_moment(source, "woken_at", at)
+    }
+
+    fn set_moment(&self, source: i64, column: &str, at: i64) -> Result<(), WatchedError> {
+        let changed = self
+            .database
+            .lock()
+            .execute(
+                &format!("UPDATE watched_sources SET {column} = ?2 WHERE id = ?1"),
+                params![source, at],
+            )
+            .map_err(storage_error)?;
+        if changed == 0 {
+            return Err(WatchedError::NotFound);
+        }
+        Ok(())
+    }
+
     /// Records a check: when, and its error or none.
     pub fn set_checked(
         &self,
@@ -460,7 +513,9 @@ impl WatchedStore {
         let connection = self.database.lock();
         connection
             .execute(
-                "UPDATE watched_sources SET last_checked_at = ?2, last_error = ?3 WHERE id = ?1",
+                "UPDATE watched_sources SET last_checked_at = ?2, last_error = ?3,
+                    last_worked_at = CASE WHEN ?3 IS NULL THEN ?2 ELSE last_worked_at END
+                WHERE id = ?1",
                 params![source, at, error.map(to_json)],
             )
             .map_err(storage_error)?;
@@ -830,6 +885,9 @@ fn source_from_row(row: &Row<'_>) -> rusqlite::Result<StoredSource> {
             .get::<_, Option<String>>(21)?
             .and_then(|json| from_json::<SourceScheduleOverride>(&json))
             .map(SourceScheduleOverride::checked),
+        last_found_at: row.get(22)?,
+        last_worked_at: row.get(23)?,
+        woken_at: row.get(24)?,
     })
 }
 

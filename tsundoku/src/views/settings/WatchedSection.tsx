@@ -35,6 +35,9 @@ const MODE_OPTIONS: readonly { value: GlobalScheduleMode; label: string }[] = [
   { value: "manual", label: scheduleText.modes.manual },
 ]
 
+/** The delays Sources Go Dormant After offers, in days. */
+const DORMANT_AFTER_DAYS = [30, 90, 180, 365, 730]
+
 /** Settings → Downloads → Feeds: new items default and unified Off | Auto | Manual check scheduling with Auto floor/cap. */
 export function WatchedSection() {
   const { options, save, error } = useSaveWatchedOptions()
@@ -77,6 +80,25 @@ export function WatchedSection() {
           />
           <p className="pl-6 text-xs text-fg-muted">{text.showNewOnceCheckedHint}</p>
         </div>
+        <Field label={text.dormantAfter} hint={text.dormantAfterHint}>
+          <SelectInput
+            aria-label={text.dormantAfter}
+            className="w-fit"
+            value={String(options?.dormantAfterDays ?? "never")}
+            disabled={!options}
+            onChange={(event) => {
+              const days = event.target.value
+              void save({ dormantAfterDays: days === "never" ? null : Number(days) })
+            }}
+          >
+            <option value="never">{text.dormantNever}</option>
+            {DORMANT_AFTER_DAYS.map((days) => (
+              <option key={days} value={String(days)}>
+                {days % 365 === 0 ? text.dormantYears(days / 365) : text.dormantDays(days)}
+              </option>
+            ))}
+          </SelectInput>
+        </Field>
         <Field label={scheduleText.label} hint={scheduleText.hint}>
           <div className="flex flex-col gap-2.5">
             <div>

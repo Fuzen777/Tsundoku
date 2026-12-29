@@ -1227,6 +1227,7 @@ pub fn run() {
             watched::check_watched_source,
             watched::check_watched_sources,
             watched::set_watched_source_disabled,
+            watched::wake_watched_source,
             watched::set_watched_source_pinned,
             watched::set_watched_site_disabled,
             watched::download_watched_items,

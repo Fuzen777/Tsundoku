@@ -239,6 +239,12 @@ pub struct WatchedSource {
     /// Pinned by the user into the top Pinned section in Feeds (preserving pinned state across disable/enable).
     #[serde(default)]
     pub pinned: bool,
+    /// Checks found nothing for `WatchedSettings::dormant_after_days`: left out of Check All and scheduled checks until
+    /// one finds something or it's woken up.
+    pub dormant: bool,
+    /// Since when it has found nothing, in seconds since 1970.
+    #[ts(type = "number")]
+    pub quiet_since: i64,
     /// Explicit `Browser · Profile · Container` cookie source configured for this Feed (`None` = Rules / Automatic).
     #[serde(default)]
     pub cookie_source: Option<CookieSource>,
@@ -614,6 +620,9 @@ impl WatchedSources {
             cookie_source,
             resolved_cookies: new.resolved_cookies,
             schedule_override: None,
+            last_found_at: None,
+            last_worked_at: Some(now),
+            woken_at: None,
         };
         let queued: Vec<ItemKey> = items
             .iter()
@@ -919,6 +928,14 @@ impl WatchedSources {
         Ok(())
     }
 
+    /// Wake Up: a dormant source goes back among the others, its silence and its automatic checks starting over.
+    pub fn wake_up(&self, id: i64) -> Result<(), WatchedError> {
+        self.store.set_woken(id, now_seconds())?;
+        self.scheduler_wake.1.notify_all();
+        self.notify();
+        Ok(())
+    }
+
     /// Pins or unpins a single watched source to the top Pinned section in Feeds.
     pub fn set_pinned(&self, id: i64, pinned: bool) -> Result<(), WatchedError> {
         self.store.set_pinned(id, pinned)?;
@@ -987,6 +1004,7 @@ impl WatchedSources {
     fn is_source_eligible_for_schedule(&self, source: &StoredSource) -> bool {
         let watched = self.settings.get().watched;
         !self.is_effectively_disabled(source, &watched)
+            && !source.is_dormant(watched.dormant_after_days)
             && self.queue.site_wait(&source.url).is_none()
             && !crate::pixiv_warning::holds(&source.url)
     }
@@ -1023,6 +1041,7 @@ impl WatchedSources {
                         source.last_checked_at,
                         now,
                         local_secs,
+                        source.woken_at,
                     )
                 } else {
                     schedule::is_source_overdue(effective, source.last_checked_at, now, local_secs)
@@ -1090,7 +1109,7 @@ impl WatchedSources {
                 global_schedule,
                 source.schedule_override,
                 &samples,
-                source.last_checked_at,
+                source.check_times(),
                 false,
                 now,
                 local_secs,
@@ -1917,6 +1936,11 @@ impl WatchedSources {
                 .iter()
                 .filter(|(_, _, state)| *state == Some(ItemState::New))
                 .count();
+        if new_found > 0 || !items.is_empty() {
+            self.store
+                .set_found(source.id, now)
+                .map_err(storage_failure)?;
+        }
         self.store
             .insert_items(
                 source.id,
@@ -1947,13 +1971,15 @@ impl WatchedSources {
     ) -> WatchedSource {
         let watched = self.settings.get().watched.checked();
         let disabled = self.is_effectively_disabled(&source, &watched);
+        let dormant = source.is_dormant(watched.dormant_after_days);
+        let quiet_since = source.quiet_since();
         let samples = post_samples_of(&items);
         let schedule_info = schedule::evaluate_source_schedule(
             watched.schedule,
             source.schedule_override,
             &samples,
-            source.last_checked_at,
-            disabled,
+            source.check_times(),
+            disabled || dormant,
             now_seconds(),
             local_time::local_seconds_of_day(),
         );
@@ -2014,6 +2040,8 @@ impl WatchedSources {
             skipped_items,
             disabled: source.disabled,
             pinned: source.pinned,
+            dormant,
+            quiet_since,
             cookie_source: source.cookie_source,
             resolved_cookies: source.resolved_cookies,
             schedule_override: source.schedule_override,

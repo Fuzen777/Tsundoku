@@ -23,6 +23,10 @@ notifyNew: boolean,
  */
 showNewOnceChecked: boolean, 
 /**
+ * How many days without anything new make a source dormant, or `None` for never.
+ */
+dormantAfterDays: number | null, 
+/**
  * Sites whose watched sources are bulk-disabled (`site_name` normalized lowercase), independent of each
  * source's own `disabled` flag.
  */

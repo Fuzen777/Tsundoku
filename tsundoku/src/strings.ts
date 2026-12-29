@@ -1858,6 +1858,12 @@ export const strings = {
     activeSources: "Sources",
     /** Collapsible group at the bottom of Watched holding disabled sources (and sites when ungrouped). */
     disabledGroup: "Disabled",
+    dormantGroup: "Dormant",
+    checkAllDormant: "Check All Dormant",
+    checkAllDormantHint: "Checks these sources once. One that finds something new goes back among the others.",
+    wakeUp: "Wake Up",
+    wakeUpHint: "Puts it back among the others, checked automatically again",
+    nothingNewFor: (span: string) => `Nothing new for ${span}`,
     disable: "Disable",
     enable: "Enable",
     disableSite: (site: string) => `Disable ${site}`,
@@ -3295,6 +3301,12 @@ export const strings = {
     showNewOnceChecked: "Show New Items Once Checks Finish",
     showNewOnceCheckedHint:
       "Items found while a check runs wait until every source is checked. Items already in the list stay usable.",
+    dormantAfter: "Sources Go Dormant After",
+    dormantAfterHint:
+      "A source without anything new for this long moves to Dormant in Feeds, where only you check it. A new item or Wake Up brings it back. Sources with their own schedule never move.",
+    dormantNever: "Never",
+    dormantDays: (days: number) => `${days} Days`,
+    dormantYears: (years: number) => (years === 1 ? "1 Year" : `${years} Years`),
     newItemsStartHint: "For what checks find on every followed source. A source can pick its own under Edit.",
     watchedSchedule: {
       label: "Check Automatically",

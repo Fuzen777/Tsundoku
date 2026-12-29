@@ -667,6 +667,15 @@ impl Settings {
                 .push(REMOVED_BEFORE_HEADER_KEY.to_owned());
             settings.folded_headers = std::mem::take(&mut settings.folded_headers).normalized();
         }
+        if settings.last_run_version.is_some()
+            && !ran_since(settings.last_run_version.as_deref(), DORMANT_FOLDED_SINCE)
+        {
+            settings
+                .folded_headers
+                .watched
+                .push(DORMANT_HEADER_KEY.to_owned());
+            settings.folded_headers = std::mem::take(&mut settings.folded_headers).normalized();
+        }
         if let Ok(before) = serde_json::from_slice::<BeforeSiteCookieSources>(contents) {
             for (site, container) in before.downloads.site_containers {
                 if let Some(key) = browsers::normalize_site_key(&site)
@@ -730,6 +739,9 @@ const PIXIV_PACE_SINCE: (u32, u32, u32) = (0, 2, 18);
 const BROWSER_STARTER_RULE_SINCE: (u32, u32, u32) = (0, 2, 112);
 /// The version that introduced the `Removed Before` status group collapsed by default in Pending (`TSUN-114`).
 const REMOVED_BEFORE_FOLDED_SINCE: (u32, u32, u32) = (0, 2, 196);
+
+/// The version that introduced the Dormant group, collapsed to start with, in Feeds (`TSUN-206`).
+const DORMANT_FOLDED_SINCE: (u32, u32, u32) = (0, 3, 48);
 
 /// Whether the version that ran last (`Settings::last_run_version`) is `version` or a later one.
 fn ran_since(last_run: Option<&str>, version: (u32, u32, u32)) -> bool {
@@ -1145,10 +1157,15 @@ pub struct WatchedSettings {
     pub notify_new: bool,
     /// Whether what a check finds shows only once the whole check ends, rather than source by source.
     pub show_new_once_checked: bool,
+    /// How many days without anything new make a source dormant, or `None` for never.
+    pub dormant_after_days: Option<u32>,
     /// Sites whose watched sources are bulk-disabled (`site_name` normalized lowercase), independent of each
     /// source's own `disabled` flag.
     pub disabled_sites: Vec<String>,
 }
+
+/// Half a year without anything new makes a source dormant to start with.
+pub const DEFAULT_DORMANT_AFTER_DAYS: u32 = 180;
 
 impl Default for WatchedSettings {
     fn default() -> Self {
@@ -1157,6 +1174,7 @@ impl Default for WatchedSettings {
             schedule: WatchedSchedule::Off,
             notify_new: true,
             show_new_once_checked: true,
+            dormant_after_days: Some(DEFAULT_DORMANT_AFTER_DAYS),
             disabled_sites: Vec::new(),
         }
     }
@@ -1166,6 +1184,7 @@ impl WatchedSettings {
     /// Returns the settings with bounded schedule parameters and normalized `disabled_sites`.
     pub fn checked(mut self) -> Self {
         self.schedule = self.schedule.checked();
+        self.dormant_after_days = self.dormant_after_days.map(|days| days.max(1));
         let mut normalized: Vec<String> = self
             .disabled_sites
             .into_iter()
@@ -2372,6 +2391,9 @@ impl Default for PickerLayouts {
 /// Default collapsed heading key for the `Removed Before` group in Pending (`TSUN-114`).
 pub const REMOVED_BEFORE_HEADER_KEY: &str = "/removedBefore";
 
+/// Default collapsed heading key for the Dormant group in Feeds (`TSUN-206`).
+pub const DORMANT_HEADER_KEY: &str = "/dormant";
+
 /// Heading keys folded away in each grouped list view (`foldedGroups.ts`), kept across launches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -2389,7 +2411,7 @@ impl Default for FoldedHeaders {
         Self {
             pending: vec![REMOVED_BEFORE_HEADER_KEY.to_owned()],
             queue: Vec::new(),
-            watched: Vec::new(),
+            watched: vec![DORMANT_HEADER_KEY.to_owned()],
             history: Vec::new(),
             torrents: Vec::new(),
         }
@@ -2729,6 +2751,43 @@ mod tests {
         assert_eq!(with("#12345"), DEFAULT_CUSTOM_ACCENT);
         assert_eq!(with("red"), DEFAULT_CUSTOM_ACCENT);
         assert_eq!(with("#12345g"), DEFAULT_CUSTOM_ACCENT);
+    }
+
+    #[test]
+    fn the_dormant_group_starts_folded_once() {
+        let watched = |json: &str| {
+            Settings::from_json(json.as_bytes())
+                .unwrap()
+                .folded_headers
+                .watched
+        };
+        assert_eq!(watched("{}"), vec![DORMANT_HEADER_KEY]);
+        assert_eq!(
+            watched(
+                r#"{ "lastRunVersion": "0.3.47", "foldedHeaders": { "watched": ["/pinned"] } }"#
+            ),
+            vec![DORMANT_HEADER_KEY, "/pinned"]
+        );
+        assert!(
+            watched(r#"{ "lastRunVersion": "0.3.48", "foldedHeaders": { "watched": [] } }"#)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn never_going_dormant_is_kept() {
+        let days = |json: &str| {
+            Settings::from_json(json.as_bytes())
+                .unwrap()
+                .watched
+                .dormant_after_days
+        };
+        assert_eq!(days("{}"), Some(DEFAULT_DORMANT_AFTER_DAYS));
+        assert_eq!(days(r#"{ "watched": { "dormantAfterDays": null } }"#), None);
+        assert_eq!(
+            days(r#"{ "watched": { "dormantAfterDays": 30 } }"#),
+            Some(30)
+        );
     }
 
     #[test]

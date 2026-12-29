@@ -17,7 +17,7 @@ import {
   parseTimeInputValue,
 } from "./watchedSchedule"
 
-type SampleSource = Pick<WatchedSource, "disabled" | "siteName" | "scheduleOverride" | "scheduleInfo">
+type SampleSource = Pick<WatchedSource, "disabled" | "dormant" | "siteName" | "scheduleOverride" | "scheduleInfo">
 
 function makeSource(
   globalSchedule: WatchedSchedule,
@@ -29,6 +29,7 @@ function makeSource(
 ): SampleSource {
   return {
     disabled,
+    dormant: false,
     siteName: "youtube.com",
     scheduleOverride,
     scheduleInfo: computeStandInScheduleInfo(

@@ -2207,11 +2207,16 @@ export const standIns = {
     schedule: { kind: "off" },
     notifyNew: true,
     showNewOnceChecked: true,
+    dormantAfterDays: 180,
     disabledSites: [],
   } as WatchedSettings,
   setWatchedSourceDisabled(id: number, disabled: boolean) {
     if (disabled) standInDisabledSources.add(id)
     else standInDisabledSources.delete(id)
+    notifyStandInWatched()
+  },
+  wakeWatchedSource(id: number) {
+    standInWokenSources.add(id)
     notifyStandInWatched()
   },
   setWatchedSourcePinned(id: number, pinned: boolean) {
@@ -2288,6 +2293,8 @@ export const standIns = {
       skippedItems: [],
       disabled: false,
       pinned: false,
+      dormant: false,
+      quietSince: Math.floor(Date.now() / 1000),
       cookieSource,
       resolvedCookies: source.resolvedCookies ?? standInAttribution(cookieSource),
       scheduleOverride: null,
@@ -3925,7 +3932,7 @@ export const standIns = {
   foldedHeaders: {
     pending: ["/removedBefore"],
     queue: [],
-    watched: [],
+    watched: ["/dormant"],
     history: [],
     torrents: [],
   } satisfies FoldedHeaders,
@@ -4663,6 +4670,13 @@ function isOnX(link: string): boolean {
  * an Instagram account whose last check failed and an X account with new posts, one of them found by the account too. */
 const standInDisabledSources = new Set<number>()
 const standInPinnedSources = new Set<number>()
+function isStandInDormant(id: number): boolean {
+  const after = standIns.watchedOptions.dormantAfterDays
+  return after !== null && !standInWokenSources.has(id) && (STAND_IN_QUIET_DAYS.get(id) ?? 0) >= after
+}
+const standInWokenSources = new Set<number>()
+/** The stand-in sources that found nothing for long, by ID, with the days since. */
+const STAND_IN_QUIET_DAYS: ReadonlyMap<number, number> = new Map([[3, 275]])
 const STAND_IN_COOKIE_SOURCES: DiscoveredCookieSource[] = [
   {
     source: { browser: "zen", profile: "abc.Default (release)", container: DEFAULT_CONTAINER_STORE_ID },
@@ -4773,7 +4787,7 @@ function watchedStandIns(): WatchedSource[] {
   const channel = listingStandIn("channel")
   const account = listingStandIn("account")
   const now = Math.floor(Date.now() / 1000)
-  const sources: Omit<WatchedSource, "scheduleOverride" | "scheduleInfo">[] = [
+  const sources: Omit<WatchedSource, "scheduleOverride" | "scheduleInfo" | "dormant" | "quietSince">[] = [
     {
       id: 1,
       url: channel.url,
@@ -5017,6 +5031,8 @@ function watchedStandIns(): WatchedSource[] {
         ...source,
         disabled,
         pinned: source.pinned || standInPinnedSources.has(source.id),
+        dormant: isStandInDormant(source.id),
+        quietSince: now - (STAND_IN_QUIET_DAYS.get(source.id) ?? 1) * 86_400,
         cookieSource: override,
         resolvedCookies,
         scheduleOverride,

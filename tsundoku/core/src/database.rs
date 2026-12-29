@@ -533,6 +533,14 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE watched_sources ADD COLUMN schedule TEXT;",
     // 59: where a download renamed while it ran goes once done (`PlannedMove` JSON; TSUN-167).
     "ALTER TABLE queue_items ADD COLUMN move_when_done TEXT;",
+    // 60: what makes a watched source dormant (TSUN-206), in seconds since 1970: when a check last found something, when
+    // one last worked, and when it was woken up by hand. A source that failed last starts without `last_worked_at`.
+    "ALTER TABLE watched_sources ADD COLUMN last_found_at INTEGER;
+    ALTER TABLE watched_sources ADD COLUMN last_worked_at INTEGER;
+    ALTER TABLE watched_sources ADD COLUMN woken_at INTEGER;
+    UPDATE watched_sources SET
+        last_found_at = (SELECT MAX(first_seen_at) FROM watched_items WHERE source = watched_sources.id),
+        last_worked_at = CASE WHEN last_error IS NULL THEN last_checked_at END;",
 ];
 
 pub struct Database {

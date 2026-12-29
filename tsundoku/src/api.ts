@@ -2346,6 +2346,15 @@ export async function setWatchedSourceDisabled(id: number, disabled: boolean): P
   await invoke("set_watched_source_disabled", { id, disabled })
 }
 
+/** Wake Up: puts a dormant source back among the others, its automatic checks starting over. */
+export async function wakeWatchedSource(id: number): Promise<void> {
+  if (!isTauri()) {
+    standIns.wakeWatchedSource(id)
+    return
+  }
+  await invoke("wake_watched_source", { id })
+}
+
 /** Pins or unpins a single watched source into the top Pinned section in Feeds. */
 export async function setWatchedSourcePinned(id: number, pinned: boolean): Promise<void> {
   if (!isTauri()) {

@@ -232,6 +232,12 @@ pub fn set_watched_source_disabled(
     watched.set_disabled(id, disabled)
 }
 
+/// Wake Up: a dormant source goes back among the others.
+#[tauri::command]
+pub fn wake_watched_source(watched: Watched<'_>, id: i64) -> Result<(), WatchedError> {
+    watched.wake_up(id)
+}
+
 #[tauri::command]
 pub fn set_watched_source_pinned(
     watched: Watched<'_>,

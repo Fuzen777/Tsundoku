@@ -304,7 +304,7 @@ export function formatRelativeCountdown(deltaMs: number): string {
 /** Subtle status label shown in Settings → Feeds and the Feeds header while global OR any per-source timer is active. */
 export function describeWatchedSchedule(
   globalSchedule: WatchedSchedule,
-  sources: readonly Pick<WatchedSource, "scheduleInfo" | "disabled" | "siteName" | "scheduleOverride">[],
+  sources: readonly Pick<WatchedSource, "scheduleInfo" | "disabled" | "dormant" | "siteName" | "scheduleOverride">[],
   paused: boolean,
   nowMs = Date.now(),
   locale?: string,
@@ -314,7 +314,9 @@ export function describeWatchedSchedule(
   if (!active) return null
   const text = strings.watched.schedule
   if (paused) return { text: text.paused, paused: true, tooltip: text.pausedHint }
-  const eligible = sources.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+  const eligible = sources.filter(
+    (source) => !source.dormant && !isSourceEffectivelyDisabled(source, disabledSites),
+  )
   if (eligible.length === 0) return { text: text.noSources, paused: false }
   const nextMs = nextScheduledCheckMs(eligible)
   if (nextMs === null) return null
@@ -413,7 +415,7 @@ export function useScheduleNow(active: boolean): number {
 /** Subscribes to live 30-second refreshes so the subtle "Next check…" hint stays accurate. */
 export function useWatchedScheduleStatus(
   schedule: WatchedSchedule | undefined,
-  sources: readonly Pick<WatchedSource, "scheduleInfo" | "disabled" | "siteName" | "scheduleOverride">[],
+  sources: readonly Pick<WatchedSource, "scheduleInfo" | "disabled" | "dormant" | "siteName" | "scheduleOverride">[],
   paused: boolean,
   disabledSites: readonly string[] = [],
 ): WatchedScheduleStatus | null {
