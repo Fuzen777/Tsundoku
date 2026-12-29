@@ -1143,6 +1143,8 @@ pub struct WatchedSettings {
     pub schedule: WatchedSchedule,
     /// Whether scheduled runs show one summary notification when they find new items while the window isn't in front.
     pub notify_new: bool,
+    /// Whether what a check finds shows only once the whole check ends, rather than source by source.
+    pub show_new_once_checked: bool,
     /// Sites whose watched sources are bulk-disabled (`site_name` normalized lowercase), independent of each
     /// source's own `disabled` flag.
     pub disabled_sites: Vec<String>,
@@ -1154,6 +1156,7 @@ impl Default for WatchedSettings {
             new_items_start: NewItemsStart::default(),
             schedule: WatchedSchedule::Off,
             notify_new: true,
+            show_new_once_checked: true,
             disabled_sites: Vec::new(),
         }
     }

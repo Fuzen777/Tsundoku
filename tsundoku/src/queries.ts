@@ -152,6 +152,7 @@ import type { TorrentArrangement } from "./bindings/TorrentArrangement"
 import type { WatchedArrangement } from "./bindings/WatchedArrangement"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
 import { describeDownloadError, describeFileTypeError, type ErrorDescription } from "./errors"
+import { presentWatched, releaseHold } from "./heldChecks"
 import { applyAppearance } from "./theme"
 import { whenThemeRevealCovers } from "@fuzen/ui/core"
 
@@ -527,7 +528,16 @@ export function useRuleTrial(video: VideoInfo, presetId: string | null, enabled:
 
 /** The watched sources, kept current by `watched-changed`. */
 export function useWatchedSources() {
-  return useQuery({ queryKey: queryKeys.watched, queryFn: getWatchedSources, staleTime: Infinity })
+  return useQuery({ queryKey: queryKeys.watched, queryFn: async () => presentWatched(await getWatchedSources()), staleTime: Infinity })
+}
+
+/** Show What's Found So Far: stops holding back what the running check finds. */
+export function useShowFoundSoFar() {
+  const queryClient = useQueryClient()
+  return () => {
+    const sources = releaseHold()
+    if (sources) queryClient.setQueryData(queryKeys.watched, sources)
+  }
 }
 
 /** The pictures a watched source can show instead of its listing's, read once its picture is being picked. */

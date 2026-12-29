@@ -1882,6 +1882,18 @@ export const strings = {
     sourceOnSite: (name: string, site: string) => `${name} on ${site}`,
     checkNow: "Check Now",
     checking: "Checking…",
+    /** While a check's finds wait for its end (Show New Items Once Checks Finish). */
+    heldCheck: {
+      title: "Check in Progress",
+      body: (done: number, total: number) =>
+        `${done.toLocaleString()} of ${total.toLocaleString()} sources done. New items show here once every source is checked.`,
+      bodySingle: (checking: string) => `${checking} New items show here once it's done.`,
+      showSoFar: "Show What's Found So Far",
+      joinLater: "New items join this list once the check ends.",
+      noneYet: "Nothing new so far. The check is still running.",
+      sourceWaits: "new items once the check ends",
+    },
+    checkFinishedTooltip: (tab: string) => `${tab} — Check finished`,
     checkingWave: {
       single: (name: string) => `Checking ${name}…`,
       many: (current: number, total: number) => `Checking ${current.toLocaleString()} of ${total.toLocaleString()}…`,
@@ -3280,6 +3292,9 @@ export const strings = {
       "Show Tsundoku's own stacking toast cards above the taskbar instead of Windows notifications, so bursts stack and group together without stealing focus. Stays hidden over full-screen apps.",
     /** Settings → Feeds: what every followed source does unless it has its own choice (Edit). */
     watched: "Feeds",
+    showNewOnceChecked: "Show New Items Once Checks Finish",
+    showNewOnceCheckedHint:
+      "Items found while a check runs wait until every source is checked. Items already in the list stay usable.",
     newItemsStartHint: "For what checks find on every followed source. A source can pick its own under Edit.",
     watchedSchedule: {
       label: "Check Automatically",

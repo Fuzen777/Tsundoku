@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
-import { Loader2 } from "lucide-react"
+import { Check, Loader2 } from "lucide-react"
 import { mainNavItems, settingsNavItem, type NavItem, type ViewId } from "../navigation"
 import { viewKeys } from "../shortcuts"
 import { strings } from "../strings"
@@ -15,6 +15,8 @@ interface ViewTabsProps {
   attention?: Partial<Record<ViewId, string>>
   /** Replaces a view's tab icon with an inline spinner while keeping width and count badges stable. */
   busy?: Partial<Record<ViewId, boolean>>
+  /** Replaces a view's tab icon with a checkmark: its work ended while another view was open. */
+  finished?: Partial<Record<ViewId, boolean>>
   /** Live override for a tab's tooltip text (e.g. active Feeds check progress). */
   tooltips?: Partial<Record<ViewId, string>>
   /** What right-clicking a view's tab does in its stead of a menu, such as Feeds' Check All. */
@@ -41,6 +43,7 @@ export function ViewTabs({
   counts = {},
   attention = {},
   busy = {},
+  finished = {},
   tooltips = {},
   contextActions = {},
   beforeSettings,
@@ -82,6 +85,7 @@ export function ViewTabs({
       count={counts[item.id]}
       attention={attention[item.id]}
       busy={busy[item.id]}
+      finished={finished[item.id]}
       tooltip={tooltips[item.id]}
       onContextAction={contextActions[item.id]}
       onSelect={onSelect}
@@ -109,6 +113,7 @@ interface ViewTabProps {
   count?: number
   attention?: string
   busy?: boolean
+  finished?: boolean
   tooltip?: string
   onContextAction?: () => void
   onSelect: (view: ViewId) => void
@@ -116,7 +121,7 @@ interface ViewTabProps {
 
 /** A tab, its icon then its name: a plain button rather than a `<Button>`, like the sidebar's chapters (DESIGN.md →
  * Buttons). */
-function ViewTab({ item, selected, count, attention, busy, tooltip, onContextAction, onSelect }: ViewTabProps) {
+function ViewTab({ item, selected, count, attention, busy, finished, tooltip, onContextAction, onSelect }: ViewTabProps) {
   const Icon = item.icon
   const baseTooltip = tooltip ?? item.label
   return (
@@ -139,7 +144,13 @@ function ViewTab({ item, selected, count, attention, busy, tooltip, onContextAct
       )}
     >
       <span className="relative inline-flex shrink-0">
-        {busy ? <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden /> : <Icon size={16} />}
+        {busy ? (
+          <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden />
+        ) : finished ? (
+          <Check size={16} strokeWidth={2.5} className="text-success" aria-hidden />
+        ) : (
+          <Icon size={16} />
+        )}
         {attention && <span aria-hidden className="absolute -top-1 -right-1 size-2 rounded-full bg-warning" />}
       </span>
       {/* Every tab's name fits from about 66 rem, with two-digit counts and the speeds and Pause button before Settings;

@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import { strings } from "./strings"
 import { sourceName } from "./watchedSources"
@@ -126,4 +126,17 @@ export function useWatchedCheckWave(
     syncCheckWave(sources)
   }, [sources])
   return describeCheckWave(trackedIds, sources)
+}
+
+/** Whether a check ended while Feeds wasn't open, until it's opened or the next check starts. */
+export function useCheckFinished(checking: boolean, viewingFeeds: boolean): boolean {
+  const [wasChecking, setWasChecking] = useState(checking)
+  const [finished, setFinished] = useState(false)
+  if (checking !== wasChecking) {
+    setWasChecking(checking)
+    setFinished(!checking && !viewingFeeds)
+  } else if (finished && viewingFeeds) {
+    setFinished(false)
+  }
+  return finished
 }

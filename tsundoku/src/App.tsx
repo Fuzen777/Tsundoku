@@ -100,7 +100,7 @@ import type { MultiImageRequest } from "./multiImagePreview"
 import { addedMessage, addedTogether, NOTHING_ADDED, torrentRuns, unfinishedTorrentCount } from "./torrents"
 import { checkAllIdle, checkAllSources, newCount } from "./watchedSources"
 import { useWindowBackdrop } from "./theme"
-import { useWatchedCheckWave } from "./watchedCheckWave"
+import { useCheckFinished, useWatchedCheckWave } from "./watchedCheckWave"
 import { prefersReducedMotion } from "./motion"
 import { DetailsDockContext } from "./tileRows"
 import { useOfferToast } from "./undo"
@@ -219,6 +219,8 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
   const { data: watchedOptions } = useWatchedOptions()
   const newlyWatched = newCount(watched, watchedOptions?.disabledSites ?? [])
   const feedsCheckWave = useWatchedCheckWave(watched)
+  const feedsCheckFinished =
+    useCheckFinished(feedsCheckWave !== null, view === "watched") && (watchedOptions?.showNewOnceChecked ?? true)
   const { arrangement: watchedArrangement } = useWatchedArrangement()
   // Right-clicking the Feeds tab: Check All, as the Feeds view's button does, without leaving the view open.
   const checkAllFeeds = () => {
@@ -861,7 +863,14 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
                     browserStatus?.extensionOutdated ? { settings: strings.extensionUpdate.tabTooltip } : undefined
                   }
                   busy={feedsCheckWave ? { watched: true } : undefined}
-                  tooltips={{ watched: feedsCheckWave ? feedsCheckWave.tabTooltip : strings.nav.watchedTooltip }}
+                  finished={feedsCheckFinished ? { watched: true } : undefined}
+                  tooltips={{
+                    watched:
+                      feedsCheckWave?.tabTooltip ??
+                      (feedsCheckFinished
+                        ? strings.watched.checkFinishedTooltip(strings.nav.watched)
+                        : strings.nav.watchedTooltip),
+                  }}
                   contextActions={{ watched: checkAllFeeds }}
                   // The open view clicked again goes back to its top.
                   onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}

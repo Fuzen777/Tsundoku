@@ -19,6 +19,10 @@ schedule: WatchedSchedule,
  */
 notifyNew: boolean, 
 /**
+ * Whether what a check finds shows only once the whole check ends, rather than source by source.
+ */
+showNewOnceChecked: boolean, 
+/**
  * Sites whose watched sources are bulk-disabled (`site_name` normalized lowercase), independent of each
  * source's own `disabled` flag.
  */

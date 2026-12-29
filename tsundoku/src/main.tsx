@@ -39,6 +39,7 @@ import {
 import type { SeenDownload } from "./bindings/SeenDownload"
 import { withSeen } from "./browserSeen"
 import { formatUiError } from "./debugLog"
+import { presentWatched } from "./heldChecks"
 import { prefersReducedMotion } from "./motion"
 import { trackQueue } from "./queueEvents"
 import { limitPageMenu } from "./shortcuts"
@@ -93,7 +94,7 @@ if (windowKind === "fuzen-toasts") {
     queryClient.setQueryData(queryKeys.queue, queue)
     queryClient.setQueryData(queryKeys.torrents, torrents)
     queryClient.setQueryData(queryKeys.pending, pending)
-    queryClient.setQueryData(queryKeys.watched, watched)
+    queryClient.setQueryData(queryKeys.watched, presentWatched(watched))
     queryClient.setQueryData(queryKeys.watchedOptions, watchedOptions)
   }
   const initialView = startView(navigation, () => {

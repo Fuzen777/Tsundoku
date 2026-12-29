@@ -152,7 +152,9 @@ import {
   useScheduleNow,
   useWatchedScheduleStatus,
 } from "../watchedSchedule"
-import { useWatchedCheckWave } from "../watchedCheckWave"
+import { useHeldCheck } from "../heldChecks"
+import { useWatchedCheckWave, type CheckWaveSummary } from "../watchedCheckWave"
+import { CheckInProgress } from "../components/CheckInProgress"
 import {
   activeDisplayPreset,
   allLockedItems,
@@ -426,7 +428,7 @@ export function WatchedView({ onLeaveAllNew }: { onLeaveAllNew: () => void }) {
           {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
           {error && <StatusMessage tone="danger" {...error} />}
           {showingAll ? (
-            <AllNewItems sources={sources} disabledSites={disabledSites} />
+            <AllNewItems sources={sources} checkWave={checkWave} disabledSites={disabledSites} />
           ) : shown.length === 0 && arrangement.onlyWithNew ? (
             <div className="flex flex-col items-center gap-3 py-8">
               <EmptyState icon={Rss} title={text.onlyWithNewEmptyTitle} body={text.onlyWithNewEmptyBody} />
@@ -1309,6 +1311,7 @@ function LatestDownload({
 /** "Checked 2 hours ago · 3 new · 12 downloaded · 2 skipped · Last post 3 weeks ago", the new items in the accent. */
 function SourceSummary({ source, checkingLabel }: { source: WatchedSource; checkingLabel: string }) {
   const waiting = source.newItems.length
+  const heldBack = useHeldCheck().heldIds.has(source.id)
   const counts = joinDetails([
     source.downloadedCount > 0 && text.downloadedCount(source.downloadedCount),
     source.lockedItems.length > 0 && text.lockedCount(source.lockedItems.length),
@@ -1323,7 +1326,7 @@ function SourceSummary({ source, checkingLabel }: { source: WatchedSource; check
         <>
           {source.lastCheckedAt === null ? text.neverChecked : text.checked(formatTimeAgo(source.lastCheckedAt))}
           {" · "}
-          <span className={waiting > 0 ? "font-medium text-accent" : undefined}>{text.newCount(waiting)}</span>
+          <span className={waiting > 0 ? "font-medium text-accent" : undefined}>{heldBack && waiting === 0 ? text.heldCheck.sourceWaits : text.newCount(waiting)}</span>
         </>
       )}
       {counts && ` · ${counts}`}
@@ -1825,21 +1828,25 @@ function SkippedItems({ source }: { source: WatchedSource }) {
  * when locked posts exist), each named with its source, taking what the view's height leaves it. */
 function AllNewItems({
   sources,
+  checkWave,
   disabledSites,
 }: {
   sources: readonly WatchedSource[]
+  checkWave: CheckWaveSummary | null
   disabledSites: readonly string[]
 }) {
   const { data: options } = useWatchedOptions()
   const { data: presets } = usePresets()
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
+  const { holding } = useHeldCheck()
   const newItems = allNewItems(sources, disabledSites)
   const lockedItems = allLockedItems(sources, disabledSites)
   const allCombined = [...newItems, ...lockedItems]
   const rulePresets = useRulePresets(allCombined.map((item) => item.video))
   const qualityFlow = useWatchedQualityFlow()
   if (newItems.length === 0 && lockedItems.length === 0) {
-    return <p className="text-fg-secondary">{text.allNewNone}</p>
+    if (checkWave && holding) return <CheckInProgress wave={checkWave} />
+    return <p className="text-fg-secondary">{checkWave ? text.heldCheck.noneYet : text.allNewNone}</p>
   }
   const byId = new Map(sources.map((source) => [source.id, source]))
   const presetFor = (item: SourcedItem): Preset | null => {
@@ -1862,6 +1869,12 @@ function AllNewItems({
   return (
     <Card className="flex min-h-0 flex-col gap-2 p-4">
       {actionError && <StatusMessage tone="danger" {...actionError} />}
+      {checkWave && holding && (
+        <p className="flex shrink-0 items-center gap-2 rounded-md bg-input px-3 py-2 text-xs text-fg-secondary">
+          <Loader2 size={13} className="shrink-0 text-accent motion-safe:animate-spin" aria-hidden />
+          {text.heldCheck.joinLater}
+        </p>
+      )}
       <TabbedWatchedPicker
         scopeKey="allNew"
         fill

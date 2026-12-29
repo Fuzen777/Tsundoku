@@ -2206,6 +2206,7 @@ export const standIns = {
     newItemsStart: "unticked",
     schedule: { kind: "off" },
     notifyNew: true,
+    showNewOnceChecked: true,
     disabledSites: [],
   } as WatchedSettings,
   setWatchedSourceDisabled(id: number, disabled: boolean) {

@@ -267,7 +267,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     "rar",
     "archive",
   ]),
-  entry("watched", "settings-watched", text.watched, ["feeds", "follow", "rss", "watched", "schedule", "check automatically", "new items start", "unticked", "ticked", "daily"]),
+  entry("watched", "settings-watched", text.watched, ["feeds", "follow", "rss", "watched", "schedule", "check automatically", "new items start", "show new items once checks finish", "check in progress", "unticked", "ticked", "daily"]),
 
   // Torrents
   entry("torrents-seeding", "settings-torrents", text.torrentsSeeding, ["seed", "seeding", "ratio", "hours", "extracted archives", "cleanup"]),

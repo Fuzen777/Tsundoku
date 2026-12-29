@@ -29,6 +29,7 @@ import type { WatchedSource } from "./bindings/WatchedSource"
 import { forgetPickersBut } from "./keptPickers"
 import { createLiveStore } from "./liveStore"
 import { changeListArrangements } from "./queries"
+import { presentWatched, setHoldEnabled } from "./heldChecks"
 import { syncCheckWave } from "./watchedCheckWave"
 import { resolveDownloadProgress } from "./queueItems"
 import { combinedFraction } from "./queueSources"
@@ -139,10 +140,18 @@ export function trackQueue(queryClient: QueryClient): void {
   void onWatchedChanged((sources, scheduled) => {
     lastWatchedScheduled = scheduled
     syncCheckWave(sources)
-    queryClient.setQueryData(queryKeys.watched, sources)
+    queryClient.setQueryData(queryKeys.watched, presentWatched(sources))
     for (const source of sources) {
       if (!source.checking) watchedProgress.delete(source.id)
     }
+  })
+  // Show New Items Once Checks Finish turned on or off during a check applies to that check.
+  const watchedOptionsHash = hashKey(queryKeys.watchedOptions)
+  queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.query.queryHash !== watchedOptionsHash) return
+    const options = event.query.state.data as WatchedSettings | undefined
+    const sources = options ? setHoldEnabled(options.showNewOnceChecked) : null
+    if (sources) queryClient.setQueryData(queryKeys.watched, sources)
   })
   void onWatchedProgress(({ id, progress: value }) => {
     if (value) watchedProgress.set(id, value)
