@@ -1,3 +1,11 @@
 {
-  "identifier": "io.github.fuzen777.tsundoku.browsertest"
+  "identifier": "io.github.fuzen777.tsundoku.browsertest",
+  "bundle": {
+    "icon": [
+      "icons/dev/32x32.png",
+      "icons/dev/128x128.png",
+      "icons/dev/128x128@2x.png",
+      "icons/dev/icon.ico"
+    ]
+  }
 }
