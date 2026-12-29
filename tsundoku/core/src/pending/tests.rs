@@ -4489,3 +4489,71 @@ fn add_browser_images_deduplicates_keeps_headers_in_memory_and_reuses_package() 
     assert_eq!(second.already_here, 2);
     assert_eq!(second.package_id, Some(pkg_id));
 }
+
+#[test]
+fn what_is_picked_from_a_page_goes_in_one_package_and_its_link_leaves() {
+    use crate::page_files::{Looked, PageFiles, PageItem};
+
+    let test = Test::new();
+    let page = "https://www.example.com/sketchbook";
+    test.reader.answer(page, Err(PreviewError::UnsupportedSite));
+    test.links.add(&[page.to_owned()]).unwrap();
+    test.wait_until_read(page);
+    let unsupported = test.links.list()[0].id;
+
+    let item = |url: &str, name: &str, group: &str| PageItem {
+        url: url.to_owned(),
+        name: name.to_owned(),
+        group: group.to_owned(),
+        site: "example.com".to_owned(),
+        width: None,
+        height: None,
+    };
+    let items = vec![
+        item("https://www.example.com/pack.zip", "pack.zip", "archives"),
+        item("https://www.example.com/cover.jpg", "cover.jpg", "images"),
+    ];
+    let looked = Looked {
+        files: PageFiles {
+            url: page.to_owned(),
+            title: "Sketchbook".to_owned(),
+            site: "example.com".to_owned(),
+            from_browser: false,
+            items: items.clone(),
+        },
+        browser: None,
+        store_id: None,
+    };
+    let picked: Vec<&PageItem> = items.iter().collect();
+    let links = ["https://youtu.be/jNQXAC9IVRw".to_owned()];
+    let outcome = test
+        .links
+        .add_page_files(&looked, &picked, &links, "Sketchbook")
+        .unwrap();
+    test.links.page_looked_at(unsupported).unwrap();
+    assert_eq!((outcome.added, outcome.already_here), (3, 0));
+    assert!(outcome.package_id.is_some());
+
+    let list = test.links.list();
+    assert_eq!(list.len(), 3, "the page's own link left");
+    assert!(
+        list.iter()
+            .all(|link| link.package_id == outcome.package_id)
+    );
+    let pack = &list[0];
+    assert_eq!(pack.state, PendingState::Ready);
+    let video = &pack.preview.as_ref().unwrap().video;
+    assert_eq!(video.title, "pack.zip");
+    assert_eq!(video.thumbnail_url, None);
+    let direct = video.direct.as_ref().unwrap();
+    assert_eq!(direct.page.as_deref(), Some(page));
+    assert!(!direct.from_browser && direct.size_unknown);
+
+    // Again: nothing twice, and the same package.
+    let again = test
+        .links
+        .add_page_files(&looked, &picked, &links, "sketchbook")
+        .unwrap();
+    assert_eq!((again.added, again.already_here), (0, 3));
+    assert_eq!(again.package_id, outcome.package_id);
+}

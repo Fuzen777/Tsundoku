@@ -29,6 +29,7 @@ import {
   pickedBytes,
   pickState,
   sharedTree,
+  typeTree,
   shownPaths,
   visibleRows,
   withFiles,
@@ -106,6 +107,9 @@ interface SharedFilesListProps {
   /** The files take the height the column around them leaves (the files picker's card or full page), rather than at
    * most `min(24rem, 45vh)`. */
   fill?: boolean
+  /** Files sit under their types instead of their folders, and the type boxes over the list go: each type's row has
+   * one. */
+  groupByType?: boolean
   /** At the end of the line over the files, after the filter: the files picker's view controls. */
   controls?: ReactNode
   /** Each file's progress (a torrent's, once it started), shown in place of a mark: its words after its size in List,
@@ -141,6 +145,7 @@ export function SharedFilesList({
   view = "list",
   size = 2,
   fill = false,
+  groupByType = false,
   controls,
   progressOf,
   onFileMenu,
@@ -150,7 +155,11 @@ export function SharedFilesList({
 }: SharedFilesListProps) {
   const showSelection = selectable
   const disabled = disabledByOwner || readOnly || !showSelection
-  const tree = useMemo(() => sharedTree(files), [files])
+  const fileTypes = useFileTypes()
+  const tree = useMemo(
+    () => (groupByType ? typeTree(files, fileTypes) : sharedTree(files)),
+    [files, fileTypes, groupByType],
+  )
   const paths = useMemo(() => shownPaths(files), [files])
   const [folded, setFolded] = useState<ReadonlySet<string>>(
     () => new Set(files.length > FOLDED_ABOVE ? folderPaths(tree) : []),
@@ -210,7 +219,6 @@ export function SharedFilesList({
     if (allBox.current) allBox.current.indeterminate = some
   }, [some])
   const allLabel = matching ? text.selectShown : text.selectAll
-  const fileTypes = useFileTypes()
   const types = useMemo(() => filesByType(files, scope, fileTypes), [files, scope, fileTypes])
 
   const markOf = (index: number): Mark | null => {
@@ -225,6 +233,7 @@ export function SharedFilesList({
     files,
     paths,
     picked,
+    sized,
     matching,
     disabled,
     showSelection,
@@ -287,7 +296,7 @@ export function SharedFilesList({
           </div>
         )}
       </div>
-      {!readOnly && showSelection && types.length > 1 && (
+      {!readOnly && showSelection && !groupByType && types.length > 1 && (
         <div role="group" aria-label={text.types.label} className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {types.map(({ type, files: ofType }) => (
             <TypeBox
@@ -319,6 +328,8 @@ interface ShownFiles {
   /** Each file's path from the list's top: its box's name. */
   paths: readonly string[]
   picked: ReadonlySet<number>
+  /** Every file's size is known. */
+  sized: boolean
   /** While filtering, the files that match. */
   matching: ReadonlySet<number> | null
   disabled: boolean
@@ -385,6 +396,7 @@ function FileRows({ rows, shown, className }: { rows: readonly SharedRow[]; show
               path={shown.files[row.index].path}
               number={shown.files[row.index].number}
               size={shown.files[row.index].size}
+              detail={shown.files[row.index].detail}
               depth={row.depth}
               picked={shown.picked.has(row.index)}
               mark={shown.markOf(row.index)}
@@ -415,6 +427,7 @@ function ShownFolderRow({ row, shown }: { row: Extract<SharedRow, { kind: "folde
       state={folderState(row.folder, shown.picked, shown.matching)}
       // While filtering, every folder is open and can't be folded.
       canFold={shown.matching === null}
+      sized={shown.sized}
       disabled={shown.disabled}
       showSelection={shown.showSelection}
       onToggle={shown.onToggleFolder}
@@ -593,6 +606,8 @@ interface FolderRowProps {
   open: boolean
   state: "all" | "some" | "none"
   canFold: boolean
+  /** Its files' sizes are known, to say what they weigh together. */
+  sized: boolean
   disabled?: boolean
   showSelection: boolean
   onToggle: (folder: SharedFolder, on: boolean) => void
@@ -606,6 +621,7 @@ const FolderRow = memo(function FolderRow({
   open,
   state,
   canFold,
+  sized,
   disabled,
   showSelection,
   onToggle,
@@ -656,7 +672,9 @@ const FolderRow = memo(function FolderRow({
             {folder.name}
           </span>
           <span className="shrink-0 text-xs text-fg-secondary tabular-nums">
-            {text.folderContents(folder.allFiles.length, formatBytes(folder.bytes))}
+            {sized
+              ? text.folderContents(folder.allFiles.length, formatBytes(folder.bytes))
+              : folder.allFiles.length.toLocaleString()}
           </span>
         </RowBody>
       </div>
@@ -674,6 +692,8 @@ interface FileRowProps {
   /** A post's file's number in the post. */
   number?: number
   size: number | null
+  /** What it says in place of its size (`ListedFile.detail`). */
+  detail?: string
   depth: number
   picked: boolean
   mark: Mark | null
@@ -696,6 +716,7 @@ const FileRow = memo(function FileRow({
   path,
   number,
   size,
+  detail,
   depth,
   picked,
   mark,
@@ -772,9 +793,13 @@ const FileRow = memo(function FileRow({
             {markLabel[mark]}
           </span>
         )}
-        <span className="w-18 shrink-0 text-right text-xs text-fg-secondary tabular-nums">
-          {size !== null && formatBytes(size)}
-        </span>
+        {detail !== undefined ? (
+          <span className="max-w-1/3 shrink-0 truncate text-right text-xs text-fg-secondary tabular-nums">{detail}</span>
+        ) : (
+          <span className="w-18 shrink-0 text-right text-xs text-fg-secondary tabular-nums">
+            {size !== null && formatBytes(size)}
+          </span>
+        )}
         {progress && (
           <span className="w-16 shrink-0 text-right text-xs text-fg-secondary tabular-nums">{progress.text}</span>
         )}

@@ -107,6 +107,7 @@ import { DestinationLine, PickedRuleWarning } from "../components/DestinationLin
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
+import { PageFilesPicker } from "../components/PageFilesPicker"
 import { MirrorsPill } from "../components/MirrorsPill"
 import { alternateMirrors, switchMirrorMenuItems } from "../mirrors"
 import { PackageDialog } from "../components/PackageDialog"
@@ -134,7 +135,7 @@ import { pendingPicture } from "../creatorPictures"
 import { cachedPreviewSource } from "../previewThumbnails"
 import { knownTileShapes } from "../masonryLayout"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
-import { describeDownloadError, describePreviewError, fixFor, needsPassword, type ErrorDescription } from "../errors"
+import { describeDownloadError, describePreviewError, fixFor, mayHoldPageFiles, needsPassword, type ErrorDescription } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
 import { formatCalendarDate, formatContents, formatDay, formatDuration, hostOf, joinDetails, linkLabel } from "../format"
 import { listsPostFiles, pickedOf, pickSummary, postLeftOutMessage } from "../postFiles"
@@ -1038,6 +1039,7 @@ function PendingRow({
   onHide,
 }: PendingRowProps) {
   const linkPackage = link.packageId !== null ? (packageMap(packages).get(link.packageId) ?? null) : null
+  const [lookingForFiles, setLookingForFiles] = useState(false)
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const [inspectingZip, setInspectingZip] = useState(false)
   const [zipFallback, setZipFallback] = useState<RemoteZipFallback | null>(null)
@@ -1196,332 +1198,341 @@ function PendingRow({
   const opensPicker = opensPickerOnDoubleClick(link)
 
   return (
-    <Card
-      data-select-key={onHide ? undefined : String(link.id)}
-      data-pending-drag-id={onHide || !acceptsBatchRuleOrFolder(link) ? undefined : String(link.id)}
-      // A click focuses it, for F2, though Tab goes past it.
-      tabIndex={openGallery ? 0 : -1}
-      className={classes(
-        "flex items-start gap-3 p-3",
-        openGallery ? "focus-visible:outline-2 focus-visible:outline-accent" : "outline-none",
-      )}
-      onContextMenu={menu.onContextMenu}
-      onKeyDown={(event) => {
-        if (openGallery && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
-          event.preventDefault()
-          openGallery()
-          return
-        }
-        menu.openFromKey(event)
-      }}
-      onDoubleClick={(event) => {
-        if (opensPicker && !onAControl(event.target)) pickFromPending(link.id, link.link, link.cookieSource)
-      }}
-      // Its double-click opens the picker rather than selecting a word of its title.
-      onMouseDown={(event) => {
-        if (opensPicker && event.detail > 1 && !onAControl(event.target)) event.preventDefault()
-      }}
-    >
-      <input
-        type="checkbox"
-        className="mt-1 size-4 shrink-0 accent-accent"
-        aria-label={strings.pending.select}
-        data-tooltip={strings.pending.select}
-        checked={selected}
-        onChange={(event) => onSelect(event.target.checked)}
-      />
-      {listed ? (
-        <div className="flex aspect-video w-24 shrink-0 items-center justify-center">
-          <ListingPicture listing={listed.listing} size="row" cacheOnDisk={Boolean(link.savedListing)} />
-        </div>
-      ) : picture?.kind === "creator" ? (
-        <CreatorThumbnail url={picture.url} className="w-24" />
-      ) : !picture ? (
-        // Nothing of its own nor of its creator's: its site's icon.
-        <SiteThumbnail page={video?.url ?? link.link} site={video?.siteName ?? hostOf(link.link)} className="w-24" />
-      ) : (
-        <Thumbnail
-          key={picture.url}
-          url={thumbnail?.url ?? picture.url}
-          fallbackUrl={thumbnail?.fallbackUrl}
-          className="w-24"
+    <>
+      <Card
+        data-select-key={onHide ? undefined : String(link.id)}
+        data-pending-drag-id={onHide || !acceptsBatchRuleOrFolder(link) ? undefined : String(link.id)}
+        // A click focuses it, for F2, though Tab goes past it.
+        tabIndex={openGallery ? 0 : -1}
+        className={classes(
+          "flex items-start gap-3 p-3",
+          openGallery ? "focus-visible:outline-2 focus-visible:outline-accent" : "outline-none",
+        )}
+        onContextMenu={menu.onContextMenu}
+        onKeyDown={(event) => {
+          if (openGallery && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+            event.preventDefault()
+            openGallery()
+            return
+          }
+          menu.openFromKey(event)
+        }}
+        onDoubleClick={(event) => {
+          if (opensPicker && !onAControl(event.target)) pickFromPending(link.id, link.link, link.cookieSource)
+        }}
+        // Its double-click opens the picker rather than selecting a word of its title.
+        onMouseDown={(event) => {
+          if (opensPicker && event.detail > 1 && !onAControl(event.target)) event.preventDefault()
+        }}
+      >
+        <input
+          type="checkbox"
+          className="mt-1 size-4 shrink-0 accent-accent"
+          aria-label={strings.pending.select}
+          data-tooltip={strings.pending.select}
+          checked={selected}
+          onChange={(event) => onSelect(event.target.checked)}
         />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <p className="min-w-0 truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
-            {listed?.listing.title ?? video?.title ?? linkLabel(link.link)}
-          </p>
-          {(link.cookieSource !== null || (link.state === "failed" && link.error?.kind === "signInRequired")) && (
-            <CookieSourceSwitcher
-              compact
-              value={link.cookieSource}
-              cookieSources={cookieSources}
-              onChange={(next) =>
-                act(async () => {
-                  await setPendingCookieSource(link.id, next)
-                  if (link.state === "failed") {
-                    await readPendingLinkAgain(link.id)
-                  }
-                })
-              }
+        {listed ? (
+          <div className="flex aspect-video w-24 shrink-0 items-center justify-center">
+            <ListingPicture listing={listed.listing} size="row" cacheOnDisk={Boolean(link.savedListing)} />
+          </div>
+        ) : picture?.kind === "creator" ? (
+          <CreatorThumbnail url={picture.url} className="w-24" />
+        ) : !picture ? (
+          // Nothing of its own nor of its creator's: its site's icon.
+          <SiteThumbnail page={video?.url ?? link.link} site={video?.siteName ?? hostOf(link.link)} className="w-24" />
+        ) : (
+          <Thumbnail
+            key={picture.url}
+            url={thumbnail?.url ?? picture.url}
+            fallbackUrl={thumbnail?.fallbackUrl}
+            className="w-24"
+          />
+        )}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="min-w-0 truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
+              {listed?.listing.title ?? video?.title ?? linkLabel(link.link)}
+            </p>
+            {(link.cookieSource !== null || (link.state === "failed" && link.error?.kind === "signInRequired")) && (
+              <CookieSourceSwitcher
+                compact
+                value={link.cookieSource}
+                cookieSources={cookieSources}
+                onChange={(next) =>
+                  act(async () => {
+                    await setPendingCookieSource(link.id, next)
+                    if (link.state === "failed") {
+                      await readPendingLinkAgain(link.id)
+                    }
+                  })
+                }
+              />
+            )}
+          </div>
+          {listed ? (
+            <p className="truncate text-xs text-fg-secondary tabular-nums">{listed.details}</p>
+          ) : video ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <p className="min-w-0 truncate text-xs text-fg-secondary tabular-nums">
+                {joinDetails([
+                  video.uploader,
+                  video.siteName,
+                  video.durationSeconds !== null && formatDuration(video.durationSeconds),
+                  video.uploadDate && formatCalendarDate(video.uploadDate),
+                  pickSummary(video) ??
+                    formatContents(video) ??
+                    (video.bestHeight === null ? strings.preview.audioOnly : strings.preview.quality(video.bestHeight)),
+                ])}
+              </p>
+              <MirrorsPill
+                mirrors={link.mirrors}
+                activeUrl={pageOf(link)}
+                activeHostName={video.siteName}
+                onSwitch={(url) => act(() => switchPendingMirror(link.id, url))}
+              />
+            </div>
+          ) : (
+            <>
+              {link.creator?.name && <p className="truncate text-xs text-fg-secondary">{link.creator.name}</p>}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <ReadingStatus link={link} />
+                {link.state !== "needsPicking" && (
+                  <MirrorsPill
+                    mirrors={link.mirrors}
+                    activeUrl={pageOf(link)}
+                    onSwitch={(url) => act(() => switchPendingMirror(link.id, url))}
+                  />
+                )}
+              </div>
+            </>
+          )}
+          {hold && <StatusMessage tone="neutral" message={describeSiteWait(hold)} detail={holdTimeLeft ?? undefined} />}
+          {video && !preview?.inQueue && (
+            <PendingDestination
+              folderInHeading={folderInHeading}
+              video={video}
+              presetId={presetId}
+              chosenFolder={link.folder}
+              onChoose={(folder) => act(() => setPendingFolder(link.id, folder))}
+              packageInfo={linkPackage}
+              packages={packages}
+              onChoosePackage={(pkgId) => act(() => setPendingPackages([link.id], pkgId).then(() => undefined))}
+              onNewPackage={onNewPackage}
+              chosenRuleId={link.ruleId}
+              onChooseRule={(ruleId) => act(() => setPendingRule(link.id, ruleId))}
+              resolved={destinationResolved}
+              provided={destination}
             />
           )}
-        </div>
-        {listed ? (
-          <p className="truncate text-xs text-fg-secondary tabular-nums">{listed.details}</p>
-        ) : video ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <p className="min-w-0 truncate text-xs text-fg-secondary tabular-nums">
-              {joinDetails([
-                video.uploader,
-                video.siteName,
-                video.durationSeconds !== null && formatDuration(video.durationSeconds),
-                video.uploadDate && formatCalendarDate(video.uploadDate),
-                pickSummary(video) ??
-                  formatContents(video) ??
-                  (video.bestHeight === null ? strings.preview.audioOnly : strings.preview.quality(video.bestHeight)),
-              ])}
-            </p>
-            <MirrorsPill
-              mirrors={link.mirrors}
-              activeUrl={pageOf(link)}
-              activeHostName={video.siteName}
-              onSwitch={(url) => act(() => switchPendingMirror(link.id, url))}
+          {!video && link.state !== "needsPicking" && (link.folder || link.ruleId || linkPackage) && (
+            <UnreadDestination
+              folder={link.folder}
+              packageInfo={linkPackage}
+              ruleId={link.ruleId}
+              folderInHeading={folderInHeading}
             />
-          </div>
-        ) : (
-          <>
-            {link.creator?.name && <p className="truncate text-xs text-fg-secondary">{link.creator.name}</p>}
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <ReadingStatus link={link} />
-              {link.state !== "needsPicking" && (
-                <MirrorsPill
-                  mirrors={link.mirrors}
-                  activeUrl={pageOf(link)}
-                  onSwitch={(url) => act(() => switchPendingMirror(link.id, url))}
+          )}
+          {preview?.lastDownload && (
+            <StatusMessage
+              tone="warning"
+              message={strings.preview.alreadyDownloaded(
+                formatDay(preview.lastDownload.downloadedAt),
+                preview.lastDownload.preset,
+              )}
+            />
+          )}
+          {preview?.inQueue && <StatusMessage tone="neutral" message={strings.pending.inQueue} />}
+          {link.removedBefore && <StatusMessage tone="neutral" message={strings.pending.removedBeforeLabel} />}
+          {video && picksFiles && showsFiles && (
+            <div data-pending-drag-ignore>
+              {sharedFiles.length > 0 ? (
+                <SavedSharedFiles
+                  video={video}
+                  downloadedBefore={!!preview?.lastDownload}
+                  save={(picked) => setPendingSharedFiles(link.id, [...picked])}
+                  onError={(error) => setActionError(describeDownloadError(error))}
+                />
+              ) : (
+                <PendingPostFiles
+                  video={video}
+                  downloadedBefore={!!preview?.lastDownload}
+                  save={(picked) => setPendingPostFiles(link.id, [...picked])}
+                  onError={(error) => setActionError(describeDownloadError(error))}
                 />
               )}
             </div>
-          </>
-        )}
-        {hold && <StatusMessage tone="neutral" message={describeSiteWait(hold)} detail={holdTimeLeft ?? undefined} />}
-        {video && !preview?.inQueue && (
-          <PendingDestination
-            folderInHeading={folderInHeading}
-            video={video}
-            presetId={presetId}
-            chosenFolder={link.folder}
-            onChoose={(folder) => act(() => setPendingFolder(link.id, folder))}
-            packageInfo={linkPackage}
-            packages={packages}
-            onChoosePackage={(pkgId) => act(() => setPendingPackages([link.id], pkgId).then(() => undefined))}
-            onNewPackage={onNewPackage}
-            chosenRuleId={link.ruleId}
-            onChooseRule={(ruleId) => act(() => setPendingRule(link.id, ruleId))}
-            resolved={destinationResolved}
-            provided={destination}
-          />
-        )}
-        {!video && link.state !== "needsPicking" && (link.folder || link.ruleId || linkPackage) && (
-          <UnreadDestination
-            folder={link.folder}
-            packageInfo={linkPackage}
-            ruleId={link.ruleId}
-            folderInHeading={folderInHeading}
-          />
-        )}
-        {preview?.lastDownload && (
-          <StatusMessage
-            tone="warning"
-            message={strings.preview.alreadyDownloaded(
-              formatDay(preview.lastDownload.downloadedAt),
-              preview.lastDownload.preset,
-            )}
-          />
-        )}
-        {preview?.inQueue && <StatusMessage tone="neutral" message={strings.pending.inQueue} />}
-        {link.removedBefore && <StatusMessage tone="neutral" message={strings.pending.removedBeforeLabel} />}
-        {video && picksFiles && showsFiles && (
-          <div data-pending-drag-ignore>
-            {sharedFiles.length > 0 ? (
-              <SavedSharedFiles
-                video={video}
-                downloadedBefore={!!preview?.lastDownload}
-                save={(picked) => setPendingSharedFiles(link.id, [...picked])}
-                onError={(error) => setActionError(describeDownloadError(error))}
+          )}
+          {link.state === "needsPassword" && (
+            <div data-pending-drag-ignore>
+              <PendingPassword
+                link={link}
+                autoFocus={opens === "password"}
+                onUnlock={(password) => act(() => unlockPendingLink(link.id, password))}
               />
-            ) : (
-              <PendingPostFiles
-                video={video}
-                downloadedBefore={!!preview?.lastDownload}
-                save={(picked) => setPendingPostFiles(link.id, [...picked])}
-                onError={(error) => setActionError(describeDownloadError(error))}
-              />
-            )}
-          </div>
-        )}
-        {link.state === "needsPassword" && (
-          <div data-pending-drag-ignore>
-            <PendingPassword
-              link={link}
-              autoFocus={opens === "password"}
-              onUnlock={(password) => act(() => unlockPendingLink(link.id, password))}
-            />
-          </div>
-        )}
-        {link.state === "needsPicking" && (
-          <div className="flex flex-col gap-0.5">
-            <p className="flex items-center gap-1.5 text-xs text-fg-secondary">
-              <ListChecks size={12} className="shrink-0" />
-              {strings.pending.toPick[link.listing ?? "other"]}
-            </p>
-            {link.prefetchState === "fetching" && (
-              <p className="flex items-center gap-1.5 text-xs text-accent">
-                <Loader2 size={12} className="shrink-0 animate-spin" />
-                {strings.pending.prefetching}
-              </p>
-            )}
-            {link.prefetchState === "queued" && (
+            </div>
+          )}
+          {link.state === "needsPicking" && (
+            <div className="flex flex-col gap-0.5">
               <p className="flex items-center gap-1.5 text-xs text-fg-secondary">
-                <Clock size={12} className="shrink-0" />
-                {strings.pending.prefetchQueued}
+                <ListChecks size={12} className="shrink-0" />
+                {strings.pending.toPick[link.listing ?? "other"]}
               </p>
-            )}
-            {!link.prefetchState && link.prefetchError && (
-              <p className="flex items-center gap-1.5 text-xs text-warning">
-                <CircleAlert size={12} className="shrink-0" />
-                {strings.pending.prefetchFailed(describePreviewError(link.prefetchError).message)}
-              </p>
-            )}
-          </div>
-        )}
-        {link.state === "failed" && link.error && (
-          <StatusMessage
-            tone={hasNothingToDownload(link.error) ? "neutral" : "danger"}
-            {...describePreviewError(link.error)}
-          >
-            {(fixFor(link.error) || alternateMirrors(link.mirrors, pageOf(link)).length > 0) && (
-              <FailureFixes
-                error={link.error}
-                link={link.link}
-                mirrors={link.mirrors}
-                activeUrl={pageOf(link)}
-                activeHostName={video?.siteName}
-                onTryAnotherMirror={() => act(() => tryNextPendingMirror(link.id))}
-                onSwitchMirror={(url) => act(() => switchPendingMirror(link.id, url))}
-                // The row has Try Again of its own; setting up gallery-dl reads the link again by itself.
-                onRetry={
-                  fixFor(link.error) === "signIn" ? undefined : () => act(() => readPendingLinkAgain(link.id))
-                }
-                onSignInDone={() => act(() => readPendingLinkAgain(link.id))}
-              />
-            )}
-          </StatusMessage>
-        )}
-        {actionError && <StatusMessage tone="danger" {...actionError} />}
-        {zipFallback && <StatusMessage tone="neutral" message={remoteZipFallbackMessage(zipFallback)} />}
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-        {video && !video.post && !video.files && !preview?.inQueue && (
-          <>
-            <PresetRuleLink rule={rulePreset && rulePreset.presetId === presetId ? rulePreset.rule : null} />
-            <SelectInput
-              aria-label={strings.pending.preset}
-              data-tooltip={
-                showsDefault && batchPresetName ? strings.pending.defaultPresetHint(batchPresetName) : strings.pending.preset
-              }
-              value={showsDefault ? DEFAULT_PRESET : (presetId ?? "")}
-              disabled={!presets}
-              onChange={(event) => {
-                const chosen = event.target.value
-                act(() =>
-                  setPendingPreset(link.id, chosen === DEFAULT_PRESET || chosen === allPresetId ? null : chosen),
-                )
-              }}
+              {link.prefetchState === "fetching" && (
+                <p className="flex items-center gap-1.5 text-xs text-accent">
+                  <Loader2 size={12} className="shrink-0 animate-spin" />
+                  {strings.pending.prefetching}
+                </p>
+              )}
+              {link.prefetchState === "queued" && (
+                <p className="flex items-center gap-1.5 text-xs text-fg-secondary">
+                  <Clock size={12} className="shrink-0" />
+                  {strings.pending.prefetchQueued}
+                </p>
+              )}
+              {!link.prefetchState && link.prefetchError && (
+                <p className="flex items-center gap-1.5 text-xs text-warning">
+                  <CircleAlert size={12} className="shrink-0" />
+                  {strings.pending.prefetchFailed(describePreviewError(link.prefetchError).message)}
+                </p>
+              )}
+            </div>
+          )}
+          {link.state === "failed" && link.error && (
+            <StatusMessage
+              tone={hasNothingToDownload(link.error) ? "neutral" : "danger"}
+              {...describePreviewError(link.error)}
             >
-              {batchPresetId && !rulePreset && <option value={DEFAULT_PRESET}>{strings.pending.defaultPreset}</option>}
-              {presets?.presets.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
-              ))}
-            </SelectInput>
-          </>
-        )}
-        {gallery && openGallery && <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} />}
-        {picksFiles && (
-          <IconButton
-            label={
-              showsFiles
-                ? strings.postFiles.hideFiles
-                : readOnlyArchive
-                  ? strings.remoteZip.showFiles
-                  : strings.postFiles.pickFiles
-            }
-            icon={ListChecks}
-            aria-expanded={showsFiles}
-            onClick={toggleShownFiles}
-          />
-        )}
-        {showInspectRemoteZip && (
-          <IconButton
-            label={inspectingZip ? strings.remoteZip.inspecting : strings.remoteZip.inspectContents}
-            icon={inspectingZip ? Loader2 : FolderSearch}
-            disabled={busy || inspectingZip}
-            onClick={inspectZip}
-          />
-        )}
-        {link.state === "needsPicking" ? (
-          <IconButton
-            label={strings.pending.pick}
-            icon={ListChecks}
-            variant="secondary"
-            onClick={() => pickFromPending(link.id, link.link, link.cookieSource)}
-          />
-        ) : link.state === "failed" ? (
-          <IconButton
-            label={strings.pending.tryAgain}
-            icon={RefreshCw}
-            variant="secondary"
-            onClick={() => act(() => readPendingLinkAgain(link.id))}
-          />
-        ) : (
-          link.state !== "needsPassword" &&
-          !preview?.inQueue &&
-          !link.startWhenRead && (
-            <>
-              {onChooseQuality && (
-                <IconButton
-                  label={strings.qualityPicker.chooseQuality}
-                  icon={SlidersHorizontal}
-                  disabled={busy}
-                  onClick={onChooseQuality}
+              {(fixFor(link.error) ||
+                mayHoldPageFiles(link.error) ||
+                alternateMirrors(link.mirrors, pageOf(link)).length > 0) && (
+                <FailureFixes
+                  error={link.error}
+                  link={link.link}
+                  mirrors={link.mirrors}
+                  activeUrl={pageOf(link)}
+                  activeHostName={video?.siteName}
+                  onTryAnotherMirror={() => act(() => tryNextPendingMirror(link.id))}
+                  onSwitchMirror={(url) => act(() => switchPendingMirror(link.id, url))}
+                  onLookForFiles={() => setLookingForFiles(true)}
+                  // The row has Try Again of its own; setting up gallery-dl reads the link again by itself.
+                  onRetry={
+                    fixFor(link.error) === "signIn" ? undefined : () => act(() => readPendingLinkAgain(link.id))
+                  }
+                  onSignInDone={() => act(() => readPendingLinkAgain(link.id))}
                 />
               )}
-              <IconButton
-                label={preview?.lastDownload ? strings.pending.downloadAgain : strings.pending.start}
-                icon={Download}
-                variant="secondary"
-                disabled={busy || !presetId || nothingPicked}
-                onClick={onStart}
-              />
+            </StatusMessage>
+          )}
+          {actionError && <StatusMessage tone="danger" {...actionError} />}
+          {zipFallback && <StatusMessage tone="neutral" message={remoteZipFallbackMessage(zipFallback)} />}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+          {video && !video.post && !video.files && !preview?.inQueue && (
+            <>
+              <PresetRuleLink rule={rulePreset && rulePreset.presetId === presetId ? rulePreset.rule : null} />
+              <SelectInput
+                aria-label={strings.pending.preset}
+                data-tooltip={
+                  showsDefault && batchPresetName ? strings.pending.defaultPresetHint(batchPresetName) : strings.pending.preset
+                }
+                value={showsDefault ? DEFAULT_PRESET : (presetId ?? "")}
+                disabled={!presets}
+                onChange={(event) => {
+                  const chosen = event.target.value
+                  act(() =>
+                    setPendingPreset(link.id, chosen === DEFAULT_PRESET || chosen === allPresetId ? null : chosen),
+                  )
+                }}
+              >
+                {batchPresetId && !rulePreset && <option value={DEFAULT_PRESET}>{strings.pending.defaultPreset}</option>}
+                {presets?.presets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </SelectInput>
             </>
-          )
+          )}
+          {gallery && openGallery && <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} />}
+          {picksFiles && (
+            <IconButton
+              label={
+                showsFiles
+                  ? strings.postFiles.hideFiles
+                  : readOnlyArchive
+                    ? strings.remoteZip.showFiles
+                    : strings.postFiles.pickFiles
+              }
+              icon={ListChecks}
+              aria-expanded={showsFiles}
+              onClick={toggleShownFiles}
+            />
+          )}
+          {showInspectRemoteZip && (
+            <IconButton
+              label={inspectingZip ? strings.remoteZip.inspecting : strings.remoteZip.inspectContents}
+              icon={inspectingZip ? Loader2 : FolderSearch}
+              disabled={busy || inspectingZip}
+              onClick={inspectZip}
+            />
+          )}
+          {link.state === "needsPicking" ? (
+            <IconButton
+              label={strings.pending.pick}
+              icon={ListChecks}
+              variant="secondary"
+              onClick={() => pickFromPending(link.id, link.link, link.cookieSource)}
+            />
+          ) : link.state === "failed" ? (
+            <IconButton
+              label={strings.pending.tryAgain}
+              icon={RefreshCw}
+              variant="secondary"
+              onClick={() => act(() => readPendingLinkAgain(link.id))}
+            />
+          ) : (
+            link.state !== "needsPassword" &&
+            !preview?.inQueue &&
+            !link.startWhenRead && (
+              <>
+                {onChooseQuality && (
+                  <IconButton
+                    label={strings.qualityPicker.chooseQuality}
+                    icon={SlidersHorizontal}
+                    disabled={busy}
+                    onClick={onChooseQuality}
+                  />
+                )}
+                <IconButton
+                  label={preview?.lastDownload ? strings.pending.downloadAgain : strings.pending.start}
+                  icon={Download}
+                  variant="secondary"
+                  disabled={busy || !presetId || nothingPicked}
+                  onClick={onStart}
+                />
+              </>
+            )
+          )}
+          <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(pageOf(link))} />
+          <IconButton label={strings.pending.remove} icon={Trash2} onClick={() => act(() => removeLinks([link.id]))} />
+          {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}
+        </div>
+        {menu.at && (
+          <ContextMenu
+            label={batchMenu ? batchMenu.label : strings.tiles.menu(title)}
+            items={batchMenu ? withThisItem(batchMenu.items(), rowMenuItems()) : rowMenuItems()}
+            at={menu.at}
+            onClose={menu.close}
+          />
         )}
-        <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(pageOf(link))} />
-        <IconButton label={strings.pending.remove} icon={Trash2} onClick={() => act(() => removeLinks([link.id]))} />
-        {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}
-      </div>
-      {menu.at && (
-        <ContextMenu
-          label={batchMenu ? batchMenu.label : strings.tiles.menu(title)}
-          items={batchMenu ? withThisItem(batchMenu.items(), rowMenuItems()) : rowMenuItems()}
-          at={menu.at}
-          onClose={menu.close}
-        />
+      </Card>
+      {/* Outside the row, whose menu and keys would otherwise take the dialog's. */}
+      {lookingForFiles && (
+        <PageFilesPicker link={link.link} pendingId={link.id} onClose={() => setLookingForFiles(false)} />
       )}
-    </Card>
+    </>
   )
 }
 

@@ -15,6 +15,10 @@ export interface ListedFile {
   path: string
   size: number | null
   number?: number
+  /** The type it's grouped under in place of its name's (`typeTree`), such as a page's supported links. */
+  group?: { id: string; name: string }
+  /** What its row says in place of a size it doesn't have: a page's file's site or dimensions. */
+  detail?: string
 }
 
 /** One folder of a shared folder's list, with what's in it in the order the host gave it. */
@@ -74,6 +78,34 @@ export function sharedTree(files: readonly ListedFile[]): SharedFolder {
     }
     folder.files.push(index)
   })
+  return top
+}
+
+/** The files under a folder for each of their types (Settings → File Types), in the types' order, then the groups files
+ * name themselves (`ListedFile.group`): Group by Type. */
+export function typeTree(files: readonly ListedFile[], types: readonly FileType[]): SharedFolder {
+  const top: SharedFolder = { path: "", name: "", folders: [], files: [], allFiles: [], bytes: 0 }
+  const byGroup = new Map<string, SharedFolder>()
+  const folderOf = (id: string, name: string) => {
+    const known = byGroup.get(id)
+    if (known) return known
+    const folder: SharedFolder = { path: name, name, folders: [], files: [], allFiles: [], bytes: 0 }
+    byGroup.set(id, folder)
+    return folder
+  }
+  files.forEach((file, index) => {
+    const id = file.group?.id ?? typeOfFile(types, file.path)
+    const folder = folderOf(id, findType(types, id)?.name ?? file.group?.name ?? id)
+    const size = file.size ?? 0
+    folder.files.push(index)
+    folder.allFiles.push(index)
+    folder.bytes += size
+    top.allFiles.push(index)
+    top.bytes += size
+  })
+  const ofTypes = types.flatMap((type) => byGroup.get(type.id) ?? [])
+  const others = [...byGroup.values()].filter((folder) => !ofTypes.includes(folder))
+  top.folders.push(...ofTypes, ...others)
   return top
 }
 

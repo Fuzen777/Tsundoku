@@ -43,6 +43,7 @@ pub mod mirrors;
 pub mod name_parts;
 pub mod notifications;
 pub mod packages;
+pub mod page_files;
 pub mod passwords;
 pub mod patreon;
 pub mod pause;

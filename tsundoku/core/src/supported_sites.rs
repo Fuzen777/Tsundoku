@@ -122,6 +122,23 @@ pub fn supported_sites(yt_dlp: Option<&Path>, gallery_dl: Option<&Path>) -> Supp
 }
 
 /// What a tool wrote listing its sites, or `None` if it couldn't run.
+/// The names the set-up tools list their sites by, in lowercase, to tell whether one of them reads a link's site.
+pub fn tool_site_names(yt_dlp: Option<&Path>, gallery_dl: Option<&Path>) -> BTreeSet<String> {
+    let yt_dlp_names = yt_dlp
+        .and_then(|program| list(program, &["--ignore-config", "--list-extractors"]))
+        .map(|lines| yt_dlp_sites(&lines))
+        .unwrap_or_default();
+    let gallery_dl_names = gallery_dl
+        .and_then(|program| list(program, &["--config-ignore", "--list-extractors"]))
+        .map(|lines| gallery_dl_sites(&lines))
+        .unwrap_or_default();
+    yt_dlp_names
+        .into_iter()
+        .chain(gallery_dl_names)
+        .map(|name| name.to_lowercase())
+        .collect()
+}
+
 fn list(program: &Path, args: &[&str]) -> Option<Vec<String>> {
     let command = ProgramCommand::new(program).args(args);
     let output = process::run_collecting(&command, LIST_TIMEOUT).ok()?;

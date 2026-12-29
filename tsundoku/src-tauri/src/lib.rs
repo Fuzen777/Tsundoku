@@ -17,6 +17,7 @@ mod libtorrent_release;
 mod navigation;
 mod notifications;
 mod packages;
+mod page_files;
 mod pause;
 mod pending;
 mod pixiv_messages;
@@ -609,6 +610,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     app.manage(presets);
     app.manage(rules);
     app.manage(file_type_manager);
+    app.manage(Arc::new(tsundoku_core::page_files::PageFinder::default()));
     app.manage(queue);
     app.manage(accounts::SiteSignInSessions::default());
     // Fanbox's API, read from the sign-in window's session.
@@ -1307,6 +1309,8 @@ pub fn run() {
             torrents::torrent_network_status,
             torrents::torrent_folder_status,
             torrents::torrent_handlers_status,
+            page_files::look_for_page_files,
+            page_files::add_page_files,
             torrents::open_default_apps,
             torrents::reapply_torrent_handlers,
             torrents::opened_at_start,

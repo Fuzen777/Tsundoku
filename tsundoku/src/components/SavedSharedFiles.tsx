@@ -20,6 +20,7 @@ interface SavedSharedFilesProps {
   view?: "list" | "gallery"
   size?: number
   fill?: boolean
+  groupByType?: boolean
   controls?: ReactNode
 }
 
@@ -33,6 +34,7 @@ export function SavedSharedFiles({
   view,
   size,
   fill = false,
+  groupByType,
   controls,
 }: SavedSharedFilesProps) {
   const { data: leftOut } = useLeftOutSharedFiles(video, downloadedBefore)
@@ -56,6 +58,7 @@ export function SavedSharedFiles({
         view={view}
         size={size}
         fill={fill}
+        groupByType={groupByType}
         controls={controls}
         onChange={change}
       />

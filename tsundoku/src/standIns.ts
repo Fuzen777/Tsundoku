@@ -1,3 +1,4 @@
+import type { PageFiles } from "./bindings/PageFiles"
 import type { ExplainTarget } from "./bindings/ExplainTarget"
 import type { RuleExplanation } from "./bindings/RuleExplanation"
 import type { FanboxSignIn } from "./bindings/FanboxSignIn"
@@ -2114,6 +2115,31 @@ export const standIns = {
     root: { kind: "notChosen" },
     downloadFolder: ["C:", "Users", "You", "Downloads", "Tsundoku"].join("\\"),
   } satisfies TorrentOptions,
+  /** A page no tool reads, with a file of each kind. */
+  pageFiles: {
+    url: "https://www.example.com/sketchbook/downloads",
+    title: "Spring Sketchbook, Downloads and Extras",
+    site: "example.com",
+    fromBrowser: false,
+    items: [
+      ["sketchbook-full.zip", "archives", "example.com"],
+      ["brushes.7z", "archives", "cdn.example.com"],
+      ["cover.jpg", "images", "example.com", 2400, 1600],
+      ["page-01.png", "images", "example.com", 1800, 2400],
+      ["page-02.png", "images", "example.com", 1800, 2400],
+      ["timelapse.mp4", "videos", "example.com"],
+      ["Making of the Sketchbook", "links", "YouTube"],
+      ["Extras Part 1", "links", "MEGA"],
+      ["Extras Part 2", "links", "MediaFire"],
+    ].map(([name, group, site, width, height], index) => ({
+      url: `https://www.example.com/${index}`,
+      name: String(name),
+      group: String(group),
+      site: String(site),
+      width: width === undefined ? null : Number(width),
+      height: height === undefined ? null : Number(height),
+    })),
+  } satisfies PageFiles,
   /** Who opens magnet links and .torrent files: Windows asks, and qBittorrent. */
   torrentHandlers: {
     registered: false,
@@ -3942,13 +3968,13 @@ export const standIns = {
     torrents: { group: "none", byStatus: false, sort: "added", descending: false, layout: "slots" },
   } satisfies ListArrangements,
   pickerLayouts: {
-    items: { view: "gallery", size: 2, hideDownloaded: false },
-    watched: { view: "gallery", size: 2, hideDownloaded: false },
-    postFiles: { view: "gallery", size: 1, hideDownloaded: false },
-    queueSources: { view: "gallery", size: 2, hideDownloaded: false },
-    pending: { view: "list", size: 2, hideDownloaded: false },
-    history: { view: "list", size: 2, hideDownloaded: false },
-    torrentFiles: { view: "gallery", size: 3, hideDownloaded: false },
+    items: { view: "gallery", size: 2, hideDownloaded: false, groupByType: false },
+    watched: { view: "gallery", size: 2, hideDownloaded: false, groupByType: false },
+    postFiles: { view: "gallery", size: 1, hideDownloaded: false, groupByType: false },
+    queueSources: { view: "gallery", size: 2, hideDownloaded: false, groupByType: false },
+    pending: { view: "list", size: 2, hideDownloaded: false, groupByType: false },
+    history: { view: "list", size: 2, hideDownloaded: false, groupByType: false },
+    torrentFiles: { view: "gallery", size: 3, hideDownloaded: false, groupByType: false },
   } satisfies PickerLayouts,
   foldedHeaders: {
     pending: ["/removedBefore"],

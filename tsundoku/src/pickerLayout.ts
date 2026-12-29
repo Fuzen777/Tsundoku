@@ -20,13 +20,13 @@ export const TILE_GAP = 8
 
 /** The layouts until the settings are read, as the core starts them. */
 export const DEFAULT_PICKER_LAYOUTS: PickerLayouts = {
-  items: { view: "gallery", size: 2, hideDownloaded: false },
-  watched: { view: "gallery", size: 2, hideDownloaded: false },
-  postFiles: { view: "gallery", size: 1, hideDownloaded: false },
-  queueSources: { view: "gallery", size: 2, hideDownloaded: false },
-  pending: { view: "list", size: 2, hideDownloaded: false },
-  history: { view: "list", size: 2, hideDownloaded: false },
-  torrentFiles: { view: "gallery", size: 3, hideDownloaded: false },
+  items: { view: "gallery", size: 2, hideDownloaded: false, groupByType: false },
+  watched: { view: "gallery", size: 2, hideDownloaded: false, groupByType: false },
+  postFiles: { view: "gallery", size: 1, hideDownloaded: false, groupByType: false },
+  queueSources: { view: "gallery", size: 2, hideDownloaded: false, groupByType: false },
+  pending: { view: "list", size: 2, hideDownloaded: false, groupByType: false },
+  history: { view: "list", size: 2, hideDownloaded: false, groupByType: false },
+  torrentFiles: { view: "gallery", size: 3, hideDownloaded: false, groupByType: false },
 }
 
 /** A size kept by an older or newer version, brought within this one's steps. */

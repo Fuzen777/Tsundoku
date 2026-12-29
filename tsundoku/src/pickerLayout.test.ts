@@ -15,7 +15,7 @@ import {
 } from "./pickerLayout"
 
 function layout(view: PickerView, size: number): PickerLayout {
-  return { view, size, hideDownloaded: false }
+  return { view, size, hideDownloaded: false, groupByType: false }
 }
 
 describe("sizeStep", () => {
@@ -101,7 +101,7 @@ describe("ownShape", () => {
 
 describe("DEFAULT_PICKER_LAYOUTS", () => {
   it("gives watched its own default layout independent of items", () => {
-    expect(DEFAULT_PICKER_LAYOUTS.watched).toEqual({ view: "gallery", size: 2, hideDownloaded: false })
+    expect(DEFAULT_PICKER_LAYOUTS.watched).toEqual({ view: "gallery", size: 2, hideDownloaded: false, groupByType: false })
     expect(DEFAULT_PICKER_LAYOUTS.watched).not.toBe(DEFAULT_PICKER_LAYOUTS.items)
   })
 })

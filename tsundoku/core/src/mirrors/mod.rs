@@ -456,6 +456,11 @@ fn host_rank_with(preferred: &[String], url: &str) -> (u8, usize) {
     }
 }
 
+/// Whether `url` is a file's page on several hosts (MultiUp, Mirrored.to), which `resolve_all` reads.
+pub(crate) fn is_mirror_page(url: &str) -> bool {
+    MirrorSite::of(url).is_some()
+}
+
 /// Whether Tsundoku can read/download a mirror directly (built-in file host or `TOOL_HOSTS`).
 pub fn is_supported_mirror(url: &str) -> bool {
     Host::of(url).is_some()

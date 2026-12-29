@@ -12,4 +12,8 @@ size: number,
 /**
  * What the history or the queue has is hidden: the listing picker's Hide Downloaded.
  */
-hideDownloaded: boolean, };
+hideDownloaded: boolean, 
+/**
+ * Files sit under their types instead of their folders: the torrent files picker\'s Group by Type.
+ */
+groupByType: boolean, };

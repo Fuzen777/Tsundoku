@@ -63,6 +63,8 @@ const browserDownloads = path.join(runFolder, 'browser-downloads')
 const pickedDownloads = path.join(runFolder, 'picked')
 const profile = path.join(runFolder, 'profile')
 const host = 'io.github.fuzen777.tsundoku.browsertest'
+/** A debug build ships Tsundoku Dev's extension (`DEV_EXTENSION_ID`). */
+const extensionId = 'tsundoku-dev@fuzen777'
 const registryKey = `HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${host}`
 const aumidRegistryKey = `HKCU\\Software\\Classes\\AppUserModelId\\${host}`
 const results = []
@@ -288,7 +290,8 @@ async function withCdp(devtools, fn, waitMs = 30_000) {
   let lastError = null
   while (Date.now() < until) {
     try {
-      const pages = await (await fetch(`http://127.0.0.1:${devtools}/json`)).json()
+      // The main window, not the notifications' own (`?window=…`), which shows once something is downloaded.
+      const pages = (await (await fetch(`http://127.0.0.1:${devtools}/json`)).json()).filter((entry) => !entry.url.includes('window='))
       const page =
         pages.find(
           (entry) =>
@@ -434,7 +437,10 @@ function startTestServer() {
       case '/page/take-by-rule.html':
         return sendHtml(res, 200, '<p>Take by rule.</p>')
       case '/page/send-me.html':
-        return sendHtml(res, 200, '<p>Send this page.</p>')
+        // Its second file is only there once the page's own script has run, which Tsundoku reading the page wouldn't see.
+        return sendHtml(res, 200, `<p>Send this page.</p>
+          <a href="/file/listed.zip">Listed</a><a href="/page/plain.html">Another page</a>
+          <script>document.body.insertAdjacentHTML('beforeend', '<a href="/file/late.7z">Late</a>')</script>`)
       case '/set-cookie': {
         const value = url.searchParams.get('value') ?? ''
         res.setHeader('Set-Cookie', `session=${value}; Path=/; HttpOnly`)
@@ -824,8 +830,8 @@ async function main() {
     while (Date.now() < uuidUntil) {
       const uuidRes = await remote
         .send('WebDriver:ExecuteScript', {
-          script: `return JSON.parse(Services.prefs.getStringPref('extensions.webextensions.uuids', '{}'))['tsundoku@fuzen777'] ?? null`,
-          args: [],
+          script: `return JSON.parse(Services.prefs.getStringPref('extensions.webextensions.uuids', '{}'))[arguments[0]] ?? null`,
+          args: [extensionId],
         })
         .catch(() => null)
       if (uuidRes?.value) {
@@ -923,7 +929,11 @@ async function main() {
     const toggledOn = await chooseTake('Take')
     await pause(500)
     const afterToggle = await status()
-    check('2. Settings: Take is saved', toggledOn && afterToggle.take === 'take')
+    check(
+      '2. Settings: Take is saved',
+      toggledOn && afterToggle.take === 'take',
+      JSON.stringify({ toggledOn, take: afterToggle.take, page: await cdpEvaluate(`document.querySelector('main')?.innerText.slice(0, 200)`) }),
+    )
 
     // 3. Plain Take
     await click(`${testServer.base}/file/take-plain.bin`)
@@ -1291,6 +1301,12 @@ async function main() {
         '24a. Popup Send This Page reached native sendLink handler',
         sendRes?.ok === true && sendRes?.outcome === 'pending' && Boolean(sentSeen),
         JSON.stringify({ sendRes, sentSeen }),
+      )
+      const listed = await invoke('look_for_page_files', { link: `${testServer.base}/page/send-me.html` }).catch((e) => String(e))
+      check(
+        '24a-2. The sent page brought its files, as the browser showed them',
+        listed?.fromBrowser === true && listed.items.map((item) => item.name).join() === 'listed.zip,late.7z',
+        JSON.stringify(listed),
       )
     } else {
       check('24a. Popup UUID lookup', false, 'extension UUID not found')

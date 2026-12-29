@@ -4884,10 +4884,6 @@ pub fn video_for_browser_image(
     store_id: Option<&str>,
     browser: Option<String>,
 ) -> (VideoInfo, DirectFile) {
-    let site = page_url
-        .and_then(crate::browser::host_of)
-        .or_else(|| crate::browser::host_of(&image.url))
-        .unwrap_or_else(|| "direct".to_owned());
     let ext = match image.format.trim().to_ascii_lowercase().as_str() {
         "jpeg" | "jpg" => Some("jpg"),
         "png" => Some("png"),
@@ -4934,9 +4930,46 @@ pub fn video_for_browser_image(
             safe
         }
     };
-    let video_id = direct_video_id(&image.url, &file_name);
+    video_for_page_file(
+        &image.url,
+        file_name,
+        PageFileSource {
+            page_url,
+            store_id,
+            browser,
+        },
+        Some(image.url.clone()),
+        image.height.filter(|h| *h > 0),
+    )
+}
+
+/// The page a file was found on, and the browser that showed it, if one did.
+pub(crate) struct PageFileSource<'a> {
+    pub page_url: Option<&'a str>,
+    pub store_id: Option<&'a str>,
+    pub browser: Option<String>,
+}
+
+/// A file found on a page as a download: its size is only known once it runs. `file_name` is a safe one.
+pub(crate) fn video_for_page_file(
+    address: &str,
+    file_name: String,
+    PageFileSource {
+        page_url,
+        store_id,
+        browser,
+    }: PageFileSource<'_>,
+    thumbnail_url: Option<String>,
+    best_height: Option<u32>,
+) -> (VideoInfo, DirectFile) {
+    let site = page_url
+        .and_then(crate::browser::host_of)
+        .or_else(|| crate::browser::host_of(address))
+        .unwrap_or_else(|| "direct".to_owned());
+    let from_browser = browser.is_some();
+    let video_id = direct_video_id(address, &file_name);
     let direct_file = DirectFile {
-        download_url: image.url.clone(),
+        download_url: address.to_owned(),
         file_name: file_name.clone(),
         expected_size: None,
         browser,
@@ -4946,14 +4979,14 @@ pub fn video_for_browser_image(
         site: site.clone(),
         site_name: site,
         video_id,
-        url: image.url.clone(),
+        url: address.to_owned(),
         title: file_name,
         uploader: None,
         account: None,
         duration_seconds: None,
         upload_date: None,
-        thumbnail_url: Some(image.url.clone()),
-        best_height: image.height.filter(|h| *h > 0),
+        thumbnail_url,
+        best_height,
         post: None,
         files: Some(crate::metadata::FileContents { count: 1, bytes: 0 }),
         post_files: Vec::new(),
@@ -4965,7 +4998,7 @@ pub fn video_for_browser_image(
         links: Vec::new(),
         trackers: Vec::new(),
         direct: Some(DirectDetails {
-            from_browser: true,
+            from_browser,
             page: page_url.map(str::to_owned),
             size_unknown: true,
             store_id: store_id.map(str::to_owned),

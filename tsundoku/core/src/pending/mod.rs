@@ -42,6 +42,7 @@ use crate::listing::saved::{PendingListingSummary, PendingListings, merge_refres
 use crate::listing::{self, Listing, ListingKind};
 use crate::metadata::{self, Fetched, PreviewError, VideoInfo};
 use crate::packages::{PackageError, PackageStore};
+use crate::page_files::{Looked, PageItem};
 use crate::passwords::{self, Password};
 use crate::presets::{Preset, PresetError, PresetManager};
 use crate::preview::VideoPreview;
@@ -957,52 +958,106 @@ impl PendingLinks {
             return Ok(SentImagesOutcome::default());
         }
 
-        let package_id = if let Some(raw_name) = batch
-            .package_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-        {
-            let overview = self.packages.overview()?;
-            if let Some(active) = overview
-                .active
-                .into_iter()
-                .find(|pkg| pkg.name.eq_ignore_ascii_case(raw_name))
-            {
-                let _ = self.packages.touch(active.id);
-                Some(active.id)
-            } else {
-                Some(
-                    self.packages
-                        .create_or_resurrect(raw_name, "", true, None)?
-                        .id,
-                )
-            }
-        } else {
-            None
-        };
-
-        let cookie_source = CookieSource::from_parts(
-            browser.as_deref().and_then(browsers::browser_named),
-            None,
-            batch.store_id.as_deref(),
-        );
+        let package_id = self.package_named(batch.package_name.as_deref())?;
         let page_url = batch
             .page_url
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let store_id = batch.store_id.as_deref();
-        let batch_id = (images.len() >= 2).then(|| NEXT_BATCH_ID.fetch_add(1, Ordering::Relaxed));
-        let added_at = seconds_since_epoch();
-
-        let mut outcome = SentImagesOutcome {
-            added: 0,
-            already_here: 0,
+        let files = images
+            .iter()
+            .map(|image| {
+                crate::downloads::video_for_browser_image(
+                    image,
+                    page_url,
+                    batch.store_id.as_deref(),
+                    browser.clone(),
+                )
+            })
+            .collect();
+        let (added, already_here) = self.insert_direct_files(files, package_id, &batch.headers)?;
+        Ok(SentImagesOutcome {
+            added,
+            already_here,
             package_id,
-        };
-        let mut changed = false;
+        })
+    }
 
+    /// Adds what was picked from a page (`page_files`): its files as `Ready`, as the browser's images are, and its links
+    /// to read. All go in the package named `package_name`. The links are web links; torrents go elsewhere.
+    pub fn add_page_files(
+        &self,
+        looked: &Looked,
+        files: &[&PageItem],
+        links: &[String],
+        package_name: &str,
+    ) -> Result<SentImagesOutcome, DownloadError> {
+        let package_id = self.package_named(Some(package_name))?;
+        let page_url = looked.files.url.as_str();
+        let files = files
+            .iter()
+            .map(|item| {
+                crate::downloads::video_for_page_file(
+                    &item.url,
+                    item.name.clone(),
+                    crate::downloads::PageFileSource {
+                        page_url: Some(page_url),
+                        store_id: looked.store_id.as_deref(),
+                        browser: looked.browser.clone(),
+                    },
+                    (item.group == crate::file_types::IMAGES).then(|| item.url.clone()),
+                    None,
+                )
+            })
+            .collect();
+        let headers = [SentHeader {
+            name: "Referer".to_owned(),
+            value: page_url.to_owned(),
+        }];
+        let (mut added, mut already_here) =
+            self.insert_direct_files(files, package_id, &headers)?;
+        if !links.is_empty() {
+            let outcome = self.add_with_package(links, package_id)?;
+            added += outcome.added;
+            already_here += outcome.already_pending;
+        }
+        Ok(SentImagesOutcome {
+            added,
+            already_here,
+            package_id,
+        })
+    }
+
+    /// The package of this name in use, else a new one in the download folder. `None` without a name.
+    fn package_named(&self, name: Option<&str>) -> Result<Option<i64>, DownloadError> {
+        let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+            return Ok(None);
+        };
+        let overview = self.packages.overview()?;
+        if let Some(active) = overview
+            .active
+            .into_iter()
+            .find(|package| package.name.eq_ignore_ascii_case(name))
+        {
+            let _ = self.packages.touch(active.id);
+            return Ok(Some(active.id));
+        }
+        let package = self.packages.create_or_resurrect(name, "", true, None)?;
+        Ok(Some(package.id))
+    }
+
+    /// Adds files found on a page as `Ready`, keeping the request `headers` in memory only. One that's here already
+    /// joins the package when it has none. How many were added, and how many were here.
+    fn insert_direct_files(
+        &self,
+        files: Vec<(VideoInfo, DirectFile)>,
+        package_id: Option<i64>,
+        headers: &[SentHeader],
+    ) -> Result<(u32, u32), DownloadError> {
+        let batch_id = (files.len() >= 2).then(|| NEXT_BATCH_ID.fetch_add(1, Ordering::Relaxed));
+        let added_at = seconds_since_epoch();
+        let (mut added, mut already_here) = (0, 0);
+        let mut changed = false;
         {
             let mut state = lock(&self.state);
             let Contents {
@@ -1010,79 +1065,69 @@ impl PendingLinks {
                 direct_headers,
                 ..
             } = &mut *state;
-
-            for image in &images {
-                let (video, direct_file) = crate::downloads::video_for_browser_image(
-                    image,
-                    page_url,
-                    store_id,
-                    browser.clone(),
-                );
+            for (video, direct) in files {
                 if let Some(entry) = entries.iter_mut().find(|entry| {
-                    entry.link == image.url
+                    entry.link == direct.download_url
                         || entry
                             .fetched
                             .as_ref()
                             .is_some_and(|known| same_video(&known.video, &video))
                 }) {
-                    let mut updated_entry = false;
-                    if entry.package_id.is_none()
-                        && let Some(pkg_id) = package_id
-                    {
-                        entry.package_id = Some(pkg_id);
-                        updated_entry = true;
+                    if !headers.is_empty() {
+                        direct_headers.insert(entry.id, headers.to_vec());
                     }
-                    if !batch.headers.is_empty() {
-                        direct_headers.insert(entry.id, batch.headers.clone());
-                    }
-                    if updated_entry {
+                    if entry.package_id.is_none() && package_id.is_some() {
+                        entry.package_id = package_id;
                         self.store.update(entry)?;
                         changed = true;
                     }
-                    outcome.already_here += 1;
-                } else {
-                    let mut entry = Entry {
-                        id: 0,
-                        link: image.url.clone(),
-                        state: PendingState::Ready,
-                        fetched: Some(Fetched {
-                            video,
-                            missing_js_runtime: false,
-                            mirrors: Vec::new(),
-                        }),
-                        error: None,
-                        preset_id: None,
-                        folder: None,
-                        rule_id: None,
-                        start_when_read: StartWhenRead::No,
-                        added_at,
-                        origin: LinkOrigin::Added,
-                        password: None,
-                        creator: None,
-                        custom_name: None,
-                        cookie_source: cookie_source.clone(),
-                        direct: Some(direct_file),
-                        package_id,
-                        clear_removed_on_read: false,
-                        mirrors: Vec::new(),
-                        batch_id,
-                        user_selected_mirror: false,
-                    };
-                    entry.id = self.store.insert(&entry)?;
-                    if !batch.headers.is_empty() {
-                        direct_headers.insert(entry.id, batch.headers.clone());
-                    }
-                    entries.push(entry);
-                    outcome.added += 1;
-                    changed = true;
+                    already_here += 1;
+                    continue;
                 }
+                let mut entry = Entry {
+                    id: 0,
+                    link: direct.download_url.clone(),
+                    state: PendingState::Ready,
+                    fetched: Some(Fetched {
+                        video,
+                        missing_js_runtime: false,
+                        mirrors: Vec::new(),
+                    }),
+                    error: None,
+                    preset_id: None,
+                    folder: None,
+                    rule_id: None,
+                    start_when_read: StartWhenRead::No,
+                    added_at,
+                    origin: LinkOrigin::Added,
+                    password: None,
+                    creator: None,
+                    custom_name: None,
+                    cookie_source: CookieSource::from_parts(
+                        direct.browser.as_deref().and_then(browsers::browser_named),
+                        None,
+                        direct.store_id.as_deref(),
+                    ),
+                    direct: Some(direct),
+                    package_id,
+                    clear_removed_on_read: false,
+                    mirrors: Vec::new(),
+                    batch_id,
+                    user_selected_mirror: false,
+                };
+                entry.id = self.store.insert(&entry)?;
+                if !headers.is_empty() {
+                    direct_headers.insert(entry.id, headers.to_vec());
+                }
+                entries.push(entry);
+                added += 1;
+                changed = true;
             }
         }
-
         if changed {
             self.notify();
         }
-        Ok(outcome)
+        Ok((added, already_here))
     }
 
     /// Adds a link pasted or dropped in the window that lists several items (its address says so, or the preview card
@@ -1920,12 +1965,22 @@ impl PendingLinks {
     /// or it's watched now. It leaves, not kept for Undo, since the picker has done what it was waiting for. A link
     /// that's gone or in another state is left alone.
     pub fn picked(&self, id: i64) -> Result<(), DownloadError> {
+        self.leave(id, PendingState::NeedsPicking)
+    }
+
+    /// A page nothing downloads from was looked at, and what was picked from it added (`add_page_files`): its own link
+    /// leaves, as a listing's does.
+    pub fn page_looked_at(&self, id: i64) -> Result<(), DownloadError> {
+        self.leave(id, PendingState::Failed)
+    }
+
+    fn leave(&self, id: i64, while_in: PendingState) -> Result<(), DownloadError> {
         {
             let mut state = lock(&self.state);
             let Some(index) = state
                 .entries
                 .iter()
-                .position(|entry| entry.id == id && entry.state == PendingState::NeedsPicking)
+                .position(|entry| entry.id == id && entry.state == while_in)
             else {
                 return Ok(());
             };

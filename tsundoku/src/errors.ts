@@ -530,6 +530,15 @@ export function describeFilePreviewError(error: unknown): ErrorDescription {
 /** What may fix a failed preview or download: updating the tool that couldn't read a site's page, reading browser
  * cookies when a signed-in account is needed, signing in to the site in a browser and trying again, setting up
  * gallery-dl for a post of images, or adding the password of an archive the download brought. */
+/** Whether a link's error means its page may still hold files worth looking for (`PageFilesPicker`): no tool reads it, or
+ * none found anything on it. */
+export function mayHoldPageFiles(error: unknown): boolean {
+  return (
+    isCoreError<PreviewError>(error) &&
+    (error.kind === "unsupportedSite" || error.kind === "noVideo" || error.kind === "shortLinkToUnsupportedSite")
+  )
+}
+
 export type FailureFix =
   | "updateYtDlp"
   | "updateGalleryDl"

@@ -32,6 +32,7 @@ import { IconButton } from "./IconButton"
 import { PickerViewControls } from "./PickerViewControls"
 import { SavedSharedFiles } from "./SavedSharedFiles"
 import { SharedFilesList } from "./SharedFilesList"
+import { ToggleButton } from "./SegmentedControl"
 import { StatusMessage } from "./StatusMessage"
 import { TorrentTile } from "./TorrentRowParts"
 import { Tooltip } from "./Tooltip"
@@ -77,6 +78,12 @@ export function TorrentFilesPicker({ torrent, startFullPage, startBlocked = fals
 
   const controls = (
     <>
+      <ToggleButton
+        label={strings.sharedFiles.groupByType}
+        hint={strings.sharedFiles.groupByTypeHint}
+        pressed={layout.groupByType}
+        onChange={(groupByType) => changeLayout((latest) => ({ ...latest, groupByType }))}
+      />
       <PickerViewControls
         layout={shownLayout(layout)}
         views={FILE_VIEWS}
@@ -104,13 +111,13 @@ export function TorrentFilesPicker({ torrent, startFullPage, startBlocked = fals
         <IconButton label={strings.preview.close} icon={X} onClick={onClose} />
       </div>
       {picking ? (
-        <PickedFiles torrent={torrent} view={view} size={layout.size} controls={controls} startBlocked={startBlocked} onClose={onClose} />
+        <PickedFiles torrent={torrent} view={view} size={layout.size} groupByType={layout.groupByType} controls={controls} startBlocked={startBlocked} onClose={onClose} />
       ) : detailsError ? (
         <StatusMessage tone="danger" {...describeDownloadError(detailsError)} />
       ) : (
         details &&
         details.files.length > 0 && (
-          <StartedFiles torrent={torrent} files={details.files} view={view} size={layout.size} controls={controls} />
+          <StartedFiles torrent={torrent} files={details.files} view={view} size={layout.size} groupByType={layout.groupByType} controls={controls} />
         )
       )}
     </>
@@ -135,6 +142,7 @@ interface FilesProps {
   torrent: Torrent
   view: "list" | "gallery"
   size: number
+  groupByType: boolean
   /** The view controls and View in Full Page, on the line over the files. */
   controls: ReactNode
 }
@@ -145,6 +153,7 @@ function PickedFiles({
   torrent,
   view,
   size,
+  groupByType,
   controls,
   startBlocked,
   onClose,
@@ -174,6 +183,7 @@ function PickedFiles({
         onError={(problem) => setError(describeDownloadError(problem))}
         view={view}
         size={size}
+        groupByType={groupByType}
         fill
         controls={controls}
       />
@@ -202,7 +212,7 @@ function PickedFiles({
 
 /** A started torrent's files, as its details read them every second while it runs: those picked ticked (they can't be
  * changed once it started), each with how far it's downloaded. A file's right-click copies its full path. */
-function StartedFiles({ torrent, files, view, size, controls }: FilesProps & { files: readonly TorrentFileProgress[] }) {
+function StartedFiles({ torrent, files, view, size, groupByType, controls }: FilesProps & { files: readonly TorrentFileProgress[] }) {
   const { previewFile } = useAppActions()
   const doubleClick = useDoubleClickAction()
   const listed = useListedFiles(files)
@@ -238,6 +248,7 @@ function StartedFiles({ torrent, files, view, size, controls }: FilesProps & { f
         readOnly
         view={view}
         size={size}
+        groupByType={groupByType}
         fill
         controls={controls}
         progressOf={(index) => (files[index] ? fileProgress(files[index]) : null)}

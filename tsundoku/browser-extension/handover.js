@@ -629,14 +629,29 @@ async function notifyConfirmation(preferredTabId, toast, options = {}) {
   })
 }
 
-/** Answers Tsundoku with a link sent from context menu or popup. */
-async function sendLink(address, page, storeId = null) {
+/** What a tab's page shows and links to, sent with the page for Tsundoku's Look for Files on This Page. `null` when the
+ * page can't say (a restricted or unloaded one), or not soon. */
+async function pageContents(tab) {
+  if (typeof tab?.id !== 'number' || tab.incognito) return null
+  const answer = browser.tabs.sendMessage(tab.id, { type: 'scanPageFiles' }, { frameId: 0 }).catch(() => null)
+  const late = new Promise((resolve) => setTimeout(resolve, 1500, null))
+  const contents = await Promise.race([answer, late])
+  return Array.isArray(contents?.found) ? { title: contents.title ?? '', found: contents.found } : null
+}
+
+/** Sends a tab's own page, with what it shows. */
+async function sendTabPage(tab) {
+  return sendLink(tab.url, tab.url, tab.cookieStoreId ?? null, await pageContents(tab))
+}
+
+/** Answers Tsundoku with a link sent from context menu or popup, and a page's contents when it's the page itself. */
+async function sendLink(address, page, storeId = null, contents = null) {
   if (!/^(https?|magnet):/i.test(address)) {
     return { ok: false, error: "This page can't be sent to Tsundoku." }
   }
   const reply = await ask(
     'sendLink',
-    { url: address, page: page ?? null, storeId: storeId ?? null },
+    { url: address, page: page ?? null, storeId: storeId ?? null, ...(contents ? { contents } : {}) },
     10_000,
   )
   const outcome = reply?.outcome ?? null
@@ -748,7 +763,9 @@ browser.contextMenus?.onClicked.addListener((info, tab) => {
   if (!target || !/^(https?|magnet):/i.test(target)) return
   const name = /^magnet:/i.test(target) ? magnetDisplayName(target) : lastPart(target)
   const toastTarget = /^magnet:|\.torrent(?:$|[?#])/i.test(target) ? 'torrents' : 'pending'
-  void sendLink(target, info.pageUrl || tab?.url || null, tab?.cookieStoreId ?? null).then((reply) => {
+  const sendsPage = info.menuItemId === 'tsundoku-send-page' && target === tab?.url
+  const sent = sendsPage ? sendTabPage(tab) : sendLink(target, info.pageUrl || tab?.url || null, tab?.cookieStoreId ?? null)
+  void sent.then((reply) => {
     void pushSentUrlRestyle(tab?.id ?? -1, target, reply)
     return notifyConfirmation(tab?.id ?? -1, sendLinkToast({ name, target: toastTarget, ...reply }))
   })
@@ -2084,7 +2101,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       if (!tab || tab.incognito || !/^https?:/i.test(tab.url ?? '')) {
         return { ok: false, error: "This page can't be sent to Tsundoku." }
       }
-      const reply = await sendLink(tab.url, tab.url, tab.cookieStoreId ?? null)
+      const reply = await sendTabPage(tab)
       void pushSentUrlRestyle(tab.id ?? -1, tab.url, reply)
       return reply
     })()

@@ -4,6 +4,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window"
 import { ask, open, save } from "@tauri-apps/plugin-dialog"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { formatSlowIpcMessage, SLOW_IPC_THRESHOLD_MS } from "./debugLog"
+import type { AddedFromPage } from "./bindings/AddedFromPage"
+import type { PageFiles } from "./bindings/PageFiles"
+import type { PagePicks } from "./bindings/PagePicks"
 import type { FileAssociationsStatus } from "@fuzen/ui/core"
 import type { FileType } from "./bindings/FileType"
 import { DEFAULT_FILE_TYPES } from "./fileTypes"
@@ -2805,6 +2808,18 @@ export function getTorrentFolderStatus(): Promise<TorrentFolderStatus> {
 export function getTorrentHandlersStatus(): Promise<FileAssociationsStatus> {
   if (!isTauri()) return Promise.resolve(standIns.torrentHandlers)
   return invoke<FileAssociationsStatus>("torrent_handlers_status")
+}
+
+/** The files and supported links on a page no tool reads. Rejects with a PreviewError. */
+export function lookForPageFiles(link: string): Promise<PageFiles> {
+  if (!isTauri()) return Promise.resolve(standIns.pageFiles)
+  return invoke<PageFiles>("look_for_page_files", { link })
+}
+
+/** Adds what was picked from the page last looked at for its link. Rejects with a DownloadError. */
+export function addPageFiles(picks: PagePicks): Promise<AddedFromPage> {
+  if (!isTauri()) return Promise.resolve({ added: picks.urls.length, torrents: 0, alreadyHere: 0 })
+  return invoke<AddedFromPage>("add_page_files", { picks })
 }
 
 /** Take Back and Use This Copy: registers this copy again for what's ticked. Rejects with Windows' reason. */

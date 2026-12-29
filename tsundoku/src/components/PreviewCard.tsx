@@ -11,6 +11,7 @@ import {
   describeDownloadError,
   describePreviewError,
   fixFor,
+  mayHoldPageFiles,
   needsPassword,
   type ErrorDescription,
 } from "../errors"
@@ -46,6 +47,7 @@ import { Card } from "./Card"
 import { CookieSourceSelect } from "./CookieSourceSelect"
 import { DestinationLine, PickedRuleWarning } from "./DestinationLine"
 import { FailureFixes, InstallTool } from "./FailureFixes"
+import { PageFilesPicker } from "./PageFilesPicker"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { ListingPicker } from "./ListingPicker"
@@ -107,12 +109,21 @@ export function PreviewCard({
   onUpdateVideo,
 }: PreviewCardProps) {
   const { data: cookieSources = [] } = useBrowserCookieSources()
+  const [lookingForFiles, setLookingForFiles] = useState(false)
   if (state.stage === "ready" && state.preview.kind === "foldedMirror") return null
   const picking = state.stage === "ready" && state.preview.kind === "listing"
   return (
     // A picker's items scroll in their own column, so the card stays within 60% of the window; with notices above it
     // too (an update's What's New), it gives up room before the view does, its items first, then scrolling whole.
     <Card className={classes("relative flex flex-col gap-3 p-4", picking ? "max-h-[60vh] min-h-0 overflow-y-auto" : "max-h-[65vh] min-h-0 overflow-y-auto")}>
+      {lookingForFiles && state.stage === "failed" && (
+        <PageFilesPicker
+          link={state.link}
+          pendingId={pendingId}
+          onClose={() => setLookingForFiles(false)}
+          onAdded={onClose}
+        />
+      )}
       {state.stage === "loading" && <LoadingPreview state={state} onClose={onClose} />}
       {state.stage === "failed" &&
         (needsPassword(state.error) ? (
@@ -133,11 +144,12 @@ export function PreviewCard({
           <div className="flex items-start gap-3">
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               <StatusMessage tone="danger" {...describePreviewError(state.error)}>
-                {fixFor(state.error) && (
+                {(fixFor(state.error) || mayHoldPageFiles(state.error)) && (
                   <FailureFixes
                     error={state.error}
                     link={state.link}
                     onRetry={() => onRetry(state.link, null, state.cookieSource)}
+                    onLookForFiles={() => setLookingForFiles(true)}
                   />
                 )}
               </StatusMessage>

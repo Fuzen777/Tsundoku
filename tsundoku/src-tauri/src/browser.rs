@@ -371,6 +371,15 @@ impl TakeSink for QueueTakeSink {
         crate::background::send_from_extension(&self.app, url, cookie_source)
     }
 
+    fn keep_browser_page(&self, page: tsundoku_core::page_files::SentPage) {
+        if let Some(finder) = self
+            .app
+            .try_state::<Arc<tsundoku_core::page_files::PageFinder>>()
+        {
+            finder.keep(page);
+        }
+    }
+
     fn send_browser_stream(
         &self,
         stream: BrowserStream,

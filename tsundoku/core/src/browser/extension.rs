@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// The extension's files, as the browser reads them.
-const FILES: [(&str, &str); 22] = [
+const FILES: [(&str, &str); 23] = [
     (
         "manifest.json",
         include_str!("../../../browser-extension/manifest.json"),
@@ -55,6 +55,10 @@ const FILES: [(&str, &str); 22] = [
     (
         "page.js",
         include_str!("../../../browser-extension/page.js"),
+    ),
+    (
+        "pageScan.js",
+        include_str!("../../../browser-extension/pageScan.js"),
     ),
     (
         "popup.html",
@@ -225,7 +229,7 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         names.sort_unstable();
-        assert_eq!(version(), "0.5.16");
+        assert_eq!(version(), "0.5.17");
         assert_eq!(
             names,
             [
@@ -241,6 +245,7 @@ mod tests {
                 "options.html",
                 "options.js",
                 "page.js",
+                "pageScan.js",
                 "popup.html",
                 "popup.js",
                 "restyle.js",
@@ -260,6 +265,7 @@ mod tests {
             "images.js",
             "mediaProbe.js",
             "page.js",
+            "pageScan.js",
             "popup.js",
             "options.js",
             "restyle.js",

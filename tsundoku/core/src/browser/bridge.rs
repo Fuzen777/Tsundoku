@@ -37,6 +37,7 @@ use crate::atomic_file::write_atomically;
 use crate::debug_log::{self, Area};
 use crate::downloads::{AdoptedDirect, BrowserCookies, TakenDirect};
 use crate::history::PastDownload;
+use crate::page_files::{MOST_ITEMS, SentPage};
 use crate::pending::files::MAX_FILE_BYTES;
 use crate::rules::{TakeBrowserAction, TakeBrowserRule};
 use crate::settings::{Accent, AppearanceSettings, DEFAULT_CUSTOM_ACCENT, Theme};
@@ -351,6 +352,8 @@ pub trait TakeSink: Send + Sync {
         url: &str,
         cookie_source: Option<&crate::browsers::CookieSource>,
     ) -> SentLinkOutcome;
+    /// Keeps what a page being sent shows, for Look for Files on This Page.
+    fn keep_browser_page(&self, _page: SentPage) {}
     fn send_browser_stream(
         &self,
         _stream: BrowserStream,
@@ -1139,9 +1142,19 @@ impl Bridge {
                 let url = text("url").unwrap_or_default();
                 let store_id = text("storeId");
                 let browser_name = browser.clone();
+                let contents = message
+                    .get("contents")
+                    .and_then(|value| serde_json::from_value::<SentPage>(value.clone()).ok());
                 let bridge = Arc::clone(self);
                 let connection = Arc::clone(connection);
                 thread::spawn(move || {
+                    if let Some(mut page) = contents {
+                        page.url.clone_from(&url);
+                        page.store_id.clone_from(&store_id);
+                        page.browser.clone_from(&browser_name);
+                        page.found.truncate(MOST_ITEMS);
+                        bridge.sink.keep_browser_page(page);
+                    }
                     let outcome =
                         bridge.handle_send_link(&url, browser_name.as_deref(), store_id.as_deref());
                     reply(&connection, id, json!({ "outcome": outcome }));
@@ -2400,6 +2413,7 @@ mod tests {
         download_controls: Mutex<Vec<ExtensionDownloadControl>>,
         extension_toasts: Mutex<Vec<ExtensionToast>>,
         send_outcome: Mutex<Option<SentLinkOutcome>>,
+        pages: Mutex<Vec<SentPage>>,
         url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
         connected: AtomicUsize,
     }
@@ -2477,6 +2491,10 @@ mod tests {
         ) -> Option<TakeBrowserRule> {
             self.magnet_rule.lock().unwrap().clone()
         }
+        fn keep_browser_page(&self, page: SentPage) {
+            self.pages.lock().unwrap().push(page);
+        }
+
         fn send_browser_link(
             &self,
             url: &str,
@@ -3044,10 +3062,22 @@ mod tests {
                 "id": "s1",
                 "type": "sendLink",
                 "url": "https://x.com/i/history/likes",
-                "storeId": "firefox-container-6"
+                "storeId": "firefox-container-6",
+                "contents": {
+                    "title": "Likes",
+                    "found": [
+                        { "url": "https://x.com/a.jpg", "element": "image", "text": "", "width": 900, "height": null }
+                    ]
+                }
             }),
         );
         assert_eq!(answer(&helper)["outcome"], "pending");
+        let pages = sink.pages.lock().unwrap().clone();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].url, "https://x.com/i/history/likes");
+        assert_eq!(pages[0].title, "Likes");
+        assert_eq!(pages[0].found[0].width, Some(900));
+        assert_eq!(pages[0].store_id.as_deref(), Some("firefox-container-6"));
         assert_eq!(
             sink.sent_links.lock().unwrap().as_slice(),
             [(

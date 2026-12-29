@@ -21,7 +21,7 @@ import {
 import type { DownloadError } from "../bindings/DownloadError"
 import type { MirrorEntry } from "../bindings/MirrorEntry"
 import type { ToolId } from "../bindings/ToolId"
-import { describeToolError, fixFor, isCancelled, isCoreError, type ErrorDescription } from "../errors"
+import { describeToolError, fixFor, isCancelled, isCoreError, mayHoldPageFiles, type ErrorDescription } from "../errors"
 import { alternateMirrors, availableAlternateCount, nextUntriedMirror } from "../mirrors"
 import { useAppActions } from "../navigation"
 import { useActiveSiteSignIn, useDownloadOptions, useStoreToolStatus, useStoreYtDlpChannel, useToolsOverview } from "../queries"
@@ -40,7 +40,8 @@ import { StatusMessage } from "./StatusMessage"
  * Tsundoku's own sign-in; Set Up Image
  * Downloads for a post of images while gallery-dl isn't set up; a field for the password of an archive a download
  * brought, which `onArchivePassword` takes (the queue's row: it retries, which only unpacks); and mirror fallback
- * controls (`Try Another Mirror` / `Switch Mirror`) when alternate mirrors are known. Nothing for other failures.
+ * controls (`Try Another Mirror` / `Switch Mirror`) when alternate mirrors are known; and Look for Files on This Page for
+ * a page no tool reads, where `onLookForFiles` is given (a link the person added). Nothing for other failures.
  */
 export function FailureFixes({
   error,
@@ -54,6 +55,7 @@ export function FailureFixes({
   activeHostName,
   onTryAnotherMirror,
   onSwitchMirror,
+  onLookForFiles,
 }: {
   error: unknown
   link?: string
@@ -66,6 +68,7 @@ export function FailureFixes({
   activeHostName?: string
   onTryAnotherMirror?: () => void
   onSwitchMirror?: (mirrorUrl: string) => void
+  onLookForFiles?: () => void
 }) {
   const fix = fixFor(error)
   const { navigate } = useAppActions()
@@ -112,6 +115,13 @@ export function FailureFixes({
     }
     if (fix === "setUpImages") {
       return <InstallTool tool="galleryDl" label={strings.queue.fixes.setUpImages} onDone={onRetry} />
+    }
+    if (fix === null && onLookForFiles && mayHoldPageFiles(error)) {
+      return (
+        <Button size="sm" variant="secondary" onClick={onLookForFiles}>
+          {strings.pageFiles.look}
+        </Button>
+      )
     }
     if (fix === "archivePassword" && onArchivePassword) return <EnterArchivePassword onEnter={onArchivePassword} />
     if (fix === "openSourcePage" && isCoreError<DownloadError>(error) && error.kind === "directLinkExpired") {

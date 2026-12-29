@@ -169,7 +169,36 @@ export const strings = {
     hideFiles: "Hide Files",
   },
   /** A shared folder's files, picked in a list (SharedFilesList.tsx) on the preview card and in Pending. */
+  /** Look for Files on This Page (`PageFilesPicker.tsx`). */
+  pageFiles: {
+    look: "Look for Files on This Page",
+    title: "Files on This Page",
+    looking: "Looking at the page…",
+    summary: (site: string, count: number) =>
+      `${site} · ${count === 1 ? "1 found on this page" : `${count.toLocaleString()} found on this page`}`,
+    supportedLinks: "Supported Links",
+    dimensions: (width: number, height: number) => `${width} × ${height}`,
+    noneTitle: "Nothing Found",
+    none: "This page has no files or supported links.",
+    noneSignedOut:
+      "Tsundoku read this page signed out, without what it loads later. Try Send This Page from the browser extension.",
+    package: "Package",
+    packageHint: "What you pick is kept together under this name.",
+    cancel: "Cancel",
+    tryAgain: "Try Again",
+    add: (count: number) => (count === 0 ? "Add to Pending" : `Add ${count.toLocaleString()} to Pending`),
+    added: (pending: number, torrents: number, here: number) =>
+      [
+        pending > 0 && `${pending.toLocaleString()} added to Pending`,
+        torrents > 0 && `${torrents.toLocaleString()} added to Torrents`,
+        here > 0 && `${here.toLocaleString()} already there`,
+      ]
+        .filter(Boolean)
+        .join(", ") + ".",
+  },
   sharedFiles: {
+    groupByType: "Group by Type",
+    groupByTypeHint: "Shows files under their types instead of their folders",
     count: (picked: number, total: number, size: string) => `${picked} of ${total} Files · ${size}`,
     previewCount: (total: number, size: string) => `${total} ${total === 1 ? "File" : "Files"} · ${size}`,
     previewCountUnsized: (total: number) => `${total} ${total === 1 ? "File" : "Files"}`,

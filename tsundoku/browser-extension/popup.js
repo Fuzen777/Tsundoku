@@ -240,10 +240,10 @@ const standalonePreviewState = {
   restylePausedSites: [],
   appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
   themeOverride: themeOverrideFromSearch(globalThis.location?.search ?? '') ?? normalizeThemeOverride(null),
-  app: { version: '0.3.1', extension: '0.5.16', take: true },
+  app: { version: '0.3.1', extension: '0.5.17', take: true },
   appError: null,
   downloadsSnapshot: PREVIEW_DOWNLOADS_SNAPSHOT,
-  version: '0.5.16',
+  version: '0.5.17',
   records: [
     { at: Date.now() - 120000, kind: 'taken', name: 'Sample_Archive.zip' },
     { at: Date.now() - 60000, kind: 'sent', name: 'Mountain Timelapse (1080p)', outcome: 'pending' },

@@ -2375,6 +2375,7 @@ impl Default for PickerLayouts {
                 view: PickerView::Gallery,
                 size: 1,
                 hide_downloaded: false,
+                group_by_type: false,
             },
             queue_sources: PickerLayout::default(),
             pending: PickerLayout::rows(),
@@ -2383,6 +2384,7 @@ impl Default for PickerLayouts {
                 view: PickerView::Gallery,
                 size: 3,
                 hide_downloaded: false,
+                group_by_type: false,
             },
         }
     }
@@ -2523,6 +2525,8 @@ pub struct PickerLayout {
     pub size: u8,
     /// What the history or the queue has is hidden: the listing picker's Hide Downloaded.
     pub hide_downloaded: bool,
+    /// Files sit under their types instead of their folders: the torrent files picker\'s Group by Type.
+    pub group_by_type: bool,
 }
 
 impl Default for PickerLayout {
@@ -2531,6 +2535,7 @@ impl Default for PickerLayout {
             view: PickerView::Gallery,
             size: 2,
             hide_downloaded: false,
+            group_by_type: false,
         }
     }
 }
@@ -3177,36 +3182,43 @@ mod tests {
                     view: PickerView::Gallery,
                     size: 2,
                     hide_downloaded: false,
+                    group_by_type: false,
                 },
                 watched: PickerLayout {
                     view: PickerView::Gallery,
                     size: 2,
                     hide_downloaded: false,
+                    group_by_type: false,
                 },
                 post_files: PickerLayout {
                     view: PickerView::Gallery,
                     size: 1,
                     hide_downloaded: false,
+                    group_by_type: false,
                 },
                 queue_sources: PickerLayout {
                     view: PickerView::Gallery,
                     size: 2,
                     hide_downloaded: false,
+                    group_by_type: false,
                 },
                 pending: PickerLayout {
                     view: PickerView::List,
                     size: 2,
                     hide_downloaded: false,
+                    group_by_type: false,
                 },
                 history: PickerLayout {
                     view: PickerView::List,
                     size: 2,
                     hide_downloaded: false,
+                    group_by_type: false,
                 },
                 torrent_files: PickerLayout {
                     view: PickerView::Gallery,
                     size: 3,
                     hide_downloaded: false,
+                    group_by_type: false,
                 },
             }
         );
@@ -3223,6 +3235,7 @@ mod tests {
                 view: PickerView::Masonry,
                 size: 4,
                 hide_downloaded: true,
+                group_by_type: false,
             }
         );
         assert_eq!(pickers.post_files.view, PickerView::List);
@@ -3268,36 +3281,43 @@ mod tests {
                 view: PickerView::List,
                 size: 0,
                 hide_downloaded: false,
+                group_by_type: false,
             },
             watched: PickerLayout {
                 view: PickerView::Masonry,
                 size: 3,
                 hide_downloaded: true,
+                group_by_type: false,
             },
             post_files: PickerLayout {
                 view: PickerView::Masonry,
                 size: 5,
                 hide_downloaded: false,
+                group_by_type: false,
             },
             queue_sources: PickerLayout {
                 view: PickerView::List,
                 size: 3,
                 hide_downloaded: false,
+                group_by_type: false,
             },
             pending: PickerLayout {
                 view: PickerView::Gallery,
                 size: 1,
                 hide_downloaded: false,
+                group_by_type: false,
             },
             history: PickerLayout {
                 view: PickerView::Masonry,
                 size: 4,
                 hide_downloaded: false,
+                group_by_type: false,
             },
             torrent_files: PickerLayout {
                 view: PickerView::List,
                 size: 1,
                 hide_downloaded: false,
+                group_by_type: false,
             },
         };
         store_in(&folder)
