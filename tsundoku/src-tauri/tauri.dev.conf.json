@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Tsundoku Dev",
+  "mainBinaryName": "Tsundoku Dev",
+  "identifier": "io.github.fuzen777.tsundoku.dev",
+  "bundle": {
+    "icon": [
+      "icons/dev/32x32.png",
+      "icons/dev/128x128.png",
+      "icons/dev/128x128@2x.png",
+      "icons/dev/icon.ico"
+    ]
+  }
+}

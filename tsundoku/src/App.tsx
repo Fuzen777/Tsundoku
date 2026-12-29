@@ -873,6 +873,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
               }
               right={
                 <>
+                  {folded && appInfo?.isDev && <span className="fui-dev-pill mr-1">Dev</span>}
                   <TitleBarUpdateButton snapshot={updater.snapshot} onClick={handleTitleBarUpdateClick} />
                   {keepHistory && (
                     <NotificationBell

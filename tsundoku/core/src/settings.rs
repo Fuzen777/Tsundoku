@@ -1551,12 +1551,16 @@ fn resolve_download_folder(folder: Option<&str>, portable_folder: Option<&Path>)
 }
 
 /// Where downloads go when no folder is chosen: a Tsundoku folder in Downloads, or in the user's folder if Windows
-/// has no Downloads folder.
+/// has no Downloads folder. Tsundoku Dev has a folder of its own there.
 pub fn default_download_folder() -> PathBuf {
     dirs::download_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_default()
-        .join("Tsundoku")
+        .join(if crate::data_folder::IS_DEV_BUILD {
+            "Tsundoku Dev"
+        } else {
+            "Tsundoku"
+        })
 }
 
 /// How fast each site that limits how fast it's read (`PacedSite`) is read: one download at a time each to start
@@ -3399,7 +3403,7 @@ mod tests {
     #[test]
     fn downloads_go_to_a_tsundoku_folder_unless_one_is_chosen() {
         let mut downloads = DownloadSettings::default();
-        assert!(default_download_folder().ends_with("Tsundoku"));
+        assert!(default_download_folder().ends_with("Tsundoku Dev"));
         assert_eq!(downloads.resolved_folder(), default_download_folder());
 
         downloads.folder = Some(r"D:\Tsundoku".to_owned());

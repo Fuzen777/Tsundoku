@@ -985,6 +985,7 @@ export const standIns = {
   } satisfies LibtorrentNotice,
   appInfo: {
     version: "browser",
+    isDev: false,
     supportsMicaBackdrop: true,
     supportsTranslucentBackdrop: true,
     dataFolder: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku`,

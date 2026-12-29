@@ -21,6 +21,7 @@ import {
   useTorrentHandlersStatus,
   useTorrentNetworkStatus,
 } from "../../queries"
+import { useIdentity } from "../../identity"
 import { strings } from "../../strings"
 import {
   hoursField,
@@ -792,6 +793,7 @@ function FolderGroup({ options, save }: { options: TorrentOptions | undefined; s
  */
 function OpenWithGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
   const { data: status } = useTorrentHandlersStatus()
+  const { isDev } = useIdentity()
   const [openFailed, setOpenFailed] = useState<string | null>(null)
   const handlers = options?.handlers ?? { magnet: false, torrentFiles: false }
   const switches = [
@@ -818,7 +820,7 @@ function OpenWithGroup({ options, save }: { options: TorrentOptions | undefined;
               <Checkbox
                 label={label}
                 checked={handlers[key]}
-                disabled={!options}
+                disabled={!options || isDev}
                 onChange={(on) => void save({ handlers: { ...handlers, [key]: on } })}
               />
               <p className="pl-6 text-xs text-fg-muted">{hint}</p>
@@ -831,7 +833,7 @@ function OpenWithGroup({ options, save }: { options: TorrentOptions | undefined;
           </div>
         )
       })}
-      <p className="text-xs text-fg-muted">{text.openWithHint}</p>
+      <p className="text-xs text-fg-muted">{isDev ? text.openWithDevHint : text.openWithHint}</p>
       {status && offersDefaultApps(status, handlers) && (
         <div>
           <Button size="sm" onClick={() => void chooseInWindows()}>

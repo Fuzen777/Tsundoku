@@ -24,6 +24,7 @@ use tauri_plugin_global_shortcut::{
 };
 use tauri_plugin_notification::NotificationExt;
 use tsundoku_core::data_folder;
+use tsundoku_core::data_folder::IS_DEV_BUILD;
 use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::downloads::{
     DownloadError, DownloadQueue, NoticeKind, QueueItem, RunEvent, WholeQueueAction, notices,
@@ -53,13 +54,27 @@ use crate::torrents::OpenedAtStart;
 const TORRENTS_OPENED_EVENT: &str = "torrents-opened";
 
 const OVERLAY_URL: &str = "index.html?window=fuzen-toasts";
-const APP_ICON_SVG: &str = include_str!("../icons/source.svg");
+pub const APP_NAME: &str = if IS_DEV_BUILD {
+    "Tsundoku Dev"
+} else {
+    "Tsundoku"
+};
+const APP_ICON_SVG: &str = if IS_DEV_BUILD {
+    include_str!("../icons/dev/icon-dev.svg")
+} else {
+    include_str!("../icons/source.svg")
+};
 
 /// Shared app identity shown inside the `@fuzen/ui` desktop notification overlay.
 pub fn app_identity() -> AppIdentity {
     AppIdentity {
-        id: "tsundoku".to_owned(),
-        name: "Tsundoku".to_owned(),
+        id: if IS_DEV_BUILD {
+            "tsundoku-dev"
+        } else {
+            "tsundoku"
+        }
+        .to_owned(),
+        name: APP_NAME.to_owned(),
         short_name: None,
         icon_svg: Some(APP_ICON_SVG.to_owned()),
     }
@@ -164,11 +179,11 @@ pub fn send_test_notification(app: AppHandle, pending: State<'_, Arc<PendingLink
 /// The argument Windows starts Tsundoku with at sign-in (Start with Windows), so it starts in the tray.
 pub const IN_TRAY_ARG: &str = "--in-tray";
 
-/// The name Windows lists under its startup apps. Development builds and portable copies keep their own, so turning
+/// The name Windows lists under its startup apps. Tsundoku Dev, which never starts with Windows, and portable copies keep their own, so turning
 /// Start with Windows on or off in one leaves the installed app's alone.
 pub fn startup_name() -> &'static str {
-    if cfg!(debug_assertions) {
-        "Tsundoku (Development)"
+    if IS_DEV_BUILD {
+        "Tsundoku (Dev)"
     } else if data_folder::portable_folder().is_some() {
         "Tsundoku (Portable)"
     } else {
@@ -190,10 +205,18 @@ const QUIT_ID: &str = "quit";
 mod text {
     use tsundoku_core::listing::ListingKind;
 
-    pub const TOOLTIP: &str = "Tsundoku";
-    pub const OPEN: &str = "Open Tsundoku";
+    pub const TOOLTIP: &str = super::APP_NAME;
+    pub const OPEN: &str = if super::IS_DEV_BUILD {
+        "Open Tsundoku Dev"
+    } else {
+        "Open Tsundoku"
+    };
     pub const WATCH_CLIPBOARD: &str = "Watch Clipboard";
-    pub const QUIT: &str = "Quit Tsundoku";
+    pub const QUIT: &str = if super::IS_DEV_BUILD {
+        "Quit Tsundoku Dev"
+    } else {
+        "Quit Tsundoku"
+    };
 
     pub fn start_all(count: usize) -> String {
         match count {
@@ -668,6 +691,11 @@ pub fn save_background_options(
     options: BackgroundSettings,
 ) -> Result<BackgroundSettings, DownloadError> {
     let previous = settings.get().background;
+    if IS_DEV_BUILD && options.start_with_windows {
+        return Err(DownloadError::Unexpected {
+            detail: "Tsundoku Dev never starts with Windows".to_owned(),
+        });
+    }
     if options.start_with_windows != previous.start_with_windows {
         let startup = app.autolaunch();
         let changed = if options.start_with_windows {

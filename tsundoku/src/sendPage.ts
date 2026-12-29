@@ -6,6 +6,15 @@
 export const SEND_PAGE_BOOKMARK =
   "javascript:void(location.href='tsundoku://add?url='+encodeURIComponent(location.href))"
 
+/** What a browser needs to send to Tsundoku Dev instead: its own link type, a name of its own, and no updates from GitHub,
+ * which would bring the daily one back. */
+export function forDev(code: string) {
+  return code
+    .replaceAll("tsundoku://", "tsundoku-dev://")
+    .replace("Tsundoku Send Buttons", "Tsundoku Dev Send Buttons")
+    .replace(/^\/\/ @(updateURL|downloadURL).*\r?\n/gm, "")
+}
+
 /**
  * The userscript that puts a Send to Tsundoku button on Instagram and X posts and YouTube videos, which opens the
  * same `tsundoku://add?url=…` link as the bookmark. Settings copies it for Tampermonkey or Violentmonkey; the file

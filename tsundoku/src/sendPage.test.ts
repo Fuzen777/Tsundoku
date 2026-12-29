@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest"
-import { SEND_PAGE_BOOKMARK } from "./sendPage"
+import { forDev, SEND_BUTTONS_USERSCRIPT, SEND_PAGE_BOOKMARK } from "./sendPage"
 
 describe("the browser bookmark", () => {
+  it("sends to Tsundoku Dev through its own link type", () => {
+    expect(forDev(SEND_PAGE_BOOKMARK)).toContain("'tsundoku-dev://add?url='")
+    const script = forDev(SEND_BUTTONS_USERSCRIPT)
+    expect(script).toContain("Tsundoku Dev Send Buttons")
+    expect(script).not.toMatch(/"tsundoku:\/\/|@updateURL|@downloadURL/)
+  })
+
   it("sends the page it's on as tsundoku://add?url=…", () => {
     const location = { href: "https://www.youtube.com/watch?v=jNQXAC9IVRw&t=1" }
     const code = SEND_PAGE_BOOKMARK.slice("javascript:".length)

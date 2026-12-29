@@ -14,7 +14,6 @@ import {
 import { WhatsNewAboutCard } from "@fuzen/ui/react"
 import { useChapters, type Chapter } from "../chapters"
 import { middleClickClearProps } from "../middleClickClear"
-import appIconSvg from "../../src-tauri/icons/source.svg?raw"
 import { Card } from "../components/Card"
 import { Page } from "../components/Page"
 import { Section } from "../components/Section"
@@ -39,6 +38,7 @@ import {
   type SettingsSearchEntry,
   type TorrentAdvancedGroup,
 } from "../settingsCatalog"
+import { useIdentity } from "../identity"
 import { strings } from "../strings"
 import { AddingSection } from "./settings/AddingSection"
 import { AppearanceSection } from "./settings/AppearanceSection"
@@ -474,6 +474,7 @@ function AboutSection() {
   const { data: appInfo } = useAppInfo()
   const { data: whatsNew } = useWhatsNew()
   const saveWhatsNew = useSaveWhatsNewOptions()
+  const identity = useIdentity()
   const {
     controller: updater,
     openOffer,
@@ -489,15 +490,15 @@ function AboutSection() {
         {appInfo && (
           <div id="settings-whats-new-auto-open" className="scroll-mt-4">
             <WhatsNewAboutCard
-              appName={strings.appName}
-              appIcon={appIconSvg}
+              appName={identity.name}
+              appIcon={identity.icon}
               version={appInfo.version}
               hasUnseen={hasUnseen}
               autoOpen={whatsNew?.autoOpen ?? true}
               onOpenWhatsNew={showWhatsNew}
               onToggleAutoOpen={(autoOpen) => void saveWhatsNew.save({ autoOpen })}
               updater={
-                updater?.snapshot
+                updater?.snapshot && !identity.isDev
                   ? {
                       snapshot: updater.snapshot,
                       idleActivityDetail: "active downloads or torrents",

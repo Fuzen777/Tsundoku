@@ -659,7 +659,7 @@ fn takes_only_links_written_out_from_a_copy_of_several_words() {
 #[test]
 fn finds_the_page_a_browser_sends() {
     let video = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
-    let sent = "tsundoku://add?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DjNQXAC9IVRw";
+    let sent = "tsundoku-dev://add?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DjNQXAC9IVRw";
     assert_eq!(links_in_sent_link(sent), [video]);
     assert_eq!(
         links_in_sent_link(&sent.replace("add?", "add/?")),
@@ -675,10 +675,10 @@ fn finds_the_page_a_browser_sends() {
         "each link once"
     );
     for other in [
-        "tsundoku://open?url=https%3A%2F%2Fwww.youtube.com%2F",
+        "tsundoku-dev://open?url=https%3A%2F%2Fwww.youtube.com%2F",
         "https://add?url=https%3A%2F%2Fwww.youtube.com%2F",
-        "tsundoku://add?link=https%3A%2F%2Fwww.youtube.com%2F",
-        "tsundoku://add?url=about%3Ablank",
+        "tsundoku-dev://add?link=https%3A%2F%2Fwww.youtube.com%2F",
+        "tsundoku-dev://add?url=about%3Ablank",
         "--in-tray",
     ] {
         assert!(links_in_sent_link(other).is_empty(), "{other}");

@@ -22,6 +22,7 @@ function counted(count: number, one: string, many: string): string {
 
 export const strings = {
   appName: "Tsundoku",
+  devAppName: "Tsundoku Dev",
   appNameJapanese: "積ん読",
   version: (version: string) => `Version ${version}`,
   versionPortable: (version: string) => `Version ${version} · Portable`,
@@ -3326,6 +3327,7 @@ export const strings = {
     keepInTrayHint:
       "Closing the window leaves Tsundoku in the notification area, still downloading and watching the clipboard. Click its icon to open it, or right-click for Watch Clipboard, Start All Pending and Quit.",
     startWithWindows: "Start with Windows",
+    startWithWindowsDevHint: "Tsundoku Dev never starts with Windows.",
     startWithWindowsHint:
       "Opens Tsundoku when you sign in to Windows. With Keep Running in the Tray on, it starts there, without its window.",
     appearance: "Appearance",
@@ -3675,6 +3677,7 @@ export const strings = {
       "A magnet link clicked in your browser or another app is added to Torrents as a pasted one. It's taken from the app that opens them now, such as qBittorrent.",
     openTorrentFiles: "Open .torrent Files with Tsundoku",
     openTorrentFilesHint: "A .torrent file opened in File Explorer or your browser is added to Torrents as a dropped one.",
+    openWithDevHint: "Tsundoku Dev never opens these from Windows. They stay with Tsundoku.",
     openWithHint:
       "Windows keeps the app you chose for them: while another one opens them, choose Tsundoku in Windows' Default Apps settings.",
     chooseInWindows: "Choose in Windows Settings…",

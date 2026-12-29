@@ -11,7 +11,11 @@ use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::notifications as core_notifications;
 
 #[cfg(windows)]
-const NOTIFICATION_ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
+const NOTIFICATION_ICON_PNG: &[u8] = if tsundoku_core::data_folder::IS_DEV_BUILD {
+    include_bytes!("../icons/dev/128x128.png")
+} else {
+    include_bytes!("../icons/128x128.png")
+};
 
 /// Sets the running process's explicit `AppUserModelId` on Windows before any UI or notification is built, skipping
 /// Cargo dev/release target builds so they never assume the installed app's notification identity.
@@ -28,10 +32,10 @@ pub fn register(identifier: &str, icon_file: &Path) {
     #[cfg(windows)]
     match aumid::register_windows_aumid(
         identifier,
-        core_notifications::DISPLAY_NAME,
+        crate::background::APP_NAME,
         icon_file,
         NOTIFICATION_ICON_PNG,
-        core_notifications::DISPLAY_NAME,
+        crate::background::APP_NAME,
     ) {
         Ok(true) if debug_log::writing() => {
             debug_log::write(

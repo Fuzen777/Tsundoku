@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::click_n_load::{
-    ClickNLoadListener, ClickNLoadStatus, PORT, Receiver, ReceiverState, Senders, StartError,
+    ClickNLoadListener, ClickNLoadStatus, DEV_PORT, PORT, Receiver, ReceiverState, Senders,
+    StartError,
 };
 use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::pending::PendingLinks;
@@ -92,7 +93,8 @@ pub fn apply(app: &AppHandle, on: bool) {
 }
 
 /// The port listened on: `PORT`, or in a development build `TSUNDOKU_CNL_TEST_PORT`, so a test copy can run beside a
-/// JDownloader that has the port, and a test page never sends it anything. A release build never reads it.
+/// JDownloader that has the port, and a test page never sends it anything. A release build never reads it. Tsundoku Dev
+/// has a port of its own.
 fn port() -> u16 {
     if cfg!(debug_assertions)
         && let Some(port) = std::env::var("TSUNDOKU_CNL_TEST_PORT")
@@ -100,6 +102,8 @@ fn port() -> u16 {
             .and_then(|port| port.trim().parse().ok())
     {
         port
+    } else if tsundoku_core::data_folder::IS_DEV_BUILD {
+        DEV_PORT
     } else {
         PORT
     }

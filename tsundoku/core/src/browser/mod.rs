@@ -36,7 +36,10 @@ pub use self::offer::{
 };
 #[cfg(windows)]
 pub use self::pipe::pipe_name;
-pub use self::registration::{EXTENSION_ID, HelperRegistration, host_name, inspect, register};
+pub use self::registration::{
+    DEV_EXTENSION_ID, EXTENSION_ID, HelperRegistration, extension_id, host_name, inspect,
+    is_dev_host, register,
+};
 pub use self::seen::{
     BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList, SeenRuleContext, SeenVerdict,
 };

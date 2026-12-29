@@ -15,7 +15,7 @@ const BUILT_BY_RELEASE_WORKFLOW: bool = option_env!("GITHUB_ACTIONS").is_some();
 
 /// Whether this copy looks for libtorrent's releases: a dev build, or a portable copy built on a PC.
 fn looks_for_releases() -> bool {
-    cfg!(debug_assertions)
+    data_folder::IS_DEV_BUILD
         || (data_folder::portable_folder().is_some() && !BUILT_BY_RELEASE_WORKFLOW)
 }
 

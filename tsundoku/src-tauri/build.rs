@@ -14,8 +14,14 @@ fn build_bandwidth_service() {
     }
     let target = env::var("TARGET").expect("Cargo sets TARGET");
     let folder = out.join("bandwidth");
-    let status = Command::new(env::var_os("CARGO").expect("Cargo sets CARGO"))
-        .args(["build", "--release", "--locked", "--target", &target])
+    let mut build = Command::new(env::var_os("CARGO").expect("Cargo sets CARGO"));
+    build.args(["build", "--release", "--locked", "--target", &target]);
+    // Publish-Portable.ps1 builds against the local Fuzen-Kit, which the lock file then names: this build has to as well.
+    println!("cargo::rerun-if-env-changed=FUZEN_KIT_PATCH");
+    if let Some(patch) = env::var_os("FUZEN_KIT_PATCH").filter(|patch| !patch.is_empty()) {
+        build.arg("--config").arg(patch);
+    }
+    let status = build
         .arg("--manifest-path")
         .arg(Path::new("../bandwidth/Cargo.toml"))
         .arg("--target-dir")
@@ -41,6 +47,8 @@ fn main() {
     // embedded Windows resource icon and runtime window icon fresh after icon regeneration.
     for icon in [
         "icons/icon.ico",
+        "icons/dev/icon.ico",
+        "icons/dev/32x32.png",
         "icons/icon.png",
         "icons/32x32.png",
         "icons/128x128.png",

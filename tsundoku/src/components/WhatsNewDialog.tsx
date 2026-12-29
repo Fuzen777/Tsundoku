@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { fromChangelogSections, type ChangelogRelease } from "@fuzen/ui/core"
 import { WhatsNewModal } from "@fuzen/ui/react"
-import appIconSvg from "../../src-tauri/icons/source.svg?raw"
 import { openWebPage } from "../api"
+import { useIdentity } from "../identity"
 import { prefersReducedMotion } from "../motion"
 import { useAppInfo, useDismissWhatsNew, useReleaseNotes, useWhatsNew } from "../queries"
 import { strings } from "../strings"
@@ -32,6 +32,7 @@ export function WhatsNewDialog({
   onCloseHistory,
   onOpenHistory,
 }: WhatsNewDialogProps) {
+  const identity = useIdentity()
   const { data: whatsNew } = useWhatsNew()
   const { data: releaseSections = [] } = useReleaseNotes()
   const { data: appInfo } = useAppInfo()
@@ -92,8 +93,8 @@ export function WhatsNewDialog({
       <WhatsNewModal
         open
         mode="offer"
-        appName={strings.appName}
-        appIcon={appIconSvg}
+        appName={identity.name}
+        appIcon={identity.icon}
         repoUrl={REPO_URL}
         currentVersion={currentVersion}
         releases={updater.offerReleases}
@@ -122,8 +123,8 @@ export function WhatsNewDialog({
       <WhatsNewModal
         open
         mode="history"
-        appName={strings.appName}
-        appIcon={appIconSvg}
+        appName={identity.name}
+        appIcon={identity.icon}
         repoUrl={REPO_URL}
         currentVersion={currentVersion}
         releases={historyReleases}
@@ -144,8 +145,8 @@ export function WhatsNewDialog({
       <WhatsNewModal
         open
         mode="post-update"
-        appName={strings.appName}
-        appIcon={appIconSvg}
+        appName={identity.name}
+        appIcon={identity.icon}
         repoUrl={REPO_URL}
         currentVersion={currentVersion}
         previousVersion={whatsNew?.previousVersion ?? null}

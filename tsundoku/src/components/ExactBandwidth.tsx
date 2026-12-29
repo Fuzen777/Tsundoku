@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { Gauge } from "lucide-react"
 import { dismissExactBandwidthOffer, queryKeys, setExactBandwidth } from "../api"
 import type { ExactBandwidthOutcome } from "../bindings/ExactBandwidthOutcome"
+import { useIdentity } from "../identity"
 import { useExactBandwidthStatus } from "../queries"
 import { strings } from "../strings"
 import { Button } from "./Button"
@@ -52,7 +53,8 @@ function Problem({ on, outcome }: { on: boolean; outcome: ExactBandwidthOutcome 
 /** Offers Exact Bandwidth while it's off, until it's turned on or dismissed; Settings has it from then on. */
 export function ExactBandwidthBanner() {
   const { status, asking, problem, set, dismiss } = useExactBandwidth()
-  if (!status || status.enabled || status.offerDismissed) return null
+  const { isDev } = useIdentity()
+  if (!status || status.enabled || status.offerDismissed || isDev) return null
   return (
     <Card className="flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -79,7 +81,9 @@ export function ExactBandwidthBanner() {
  * Settings isn't crowded needlessly). */
 export function ExactBandwidthSetting() {
   const { status, asking, problem, set } = useExactBandwidth()
-  if (!status || !(status.enabled || status.offerDismissed)) return null
+  const { isDev } = useIdentity()
+  // One service serves the PC, and it belongs to the daily app.
+  if (!status || !(status.enabled || status.offerDismissed) || isDev) return null
   return (
     <div id="settings-exact-bandwidth" className="flex scroll-mt-4 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-3">

@@ -105,6 +105,16 @@ const FILES: [(&str, &str); 22] = [
 const HOST_LINE: &str = "export const HOST = 'io.github.fuzen777.tsundoku'";
 /// The packed files' names start with this, then the version.
 const FILE_PREFIX: &str = "Tsundoku Extension ";
+const DEV_FILE_PREFIX: &str = "Tsundoku Dev Extension ";
+
+/// The manifest of Tsundoku Dev's extension: another ID and name, so it stands beside the daily one in the browser.
+fn dev_manifest(text: &str) -> io::Result<String> {
+    let mut manifest: Value = serde_json::from_str(text)?;
+    manifest["name"] = "Tsundoku Dev".into();
+    manifest["action"]["default_title"] = "Tsundoku Dev".into();
+    manifest["browser_specific_settings"]["gecko"]["id"] = super::DEV_EXTENSION_ID.into();
+    serde_json::to_string_pretty(&manifest).map_err(io::Error::other)
+}
 
 /// The extension's version, from its manifest.
 pub fn version() -> String {
@@ -126,6 +136,10 @@ pub fn pack(host: &str) -> io::Result<Vec<u8>> {
     for (name, text) in FILES {
         let text = if name == "handover.js" {
             text.replace(HOST_LINE, &format!("export const HOST = '{host}'"))
+        } else if name == "manifest.json" && super::is_dev_host(host) {
+            dev_manifest(text)?
+        } else if name == "icon.svg" && super::is_dev_host(host) {
+            include_str!("../../../src-tauri/icons/dev/icon-dev.svg").to_owned()
         } else {
             text.to_owned()
         };
@@ -140,14 +154,19 @@ pub fn pack(host: &str) -> io::Result<Vec<u8>> {
 pub fn write(folder: &Path, host: &str) -> io::Result<PathBuf> {
     let packed = pack(host)?;
     fs::create_dir_all(folder)?;
-    let name = format!("{FILE_PREFIX}{}.xpi", version());
+    let prefix = if super::is_dev_host(host) {
+        DEV_FILE_PREFIX
+    } else {
+        FILE_PREFIX
+    };
+    let name = format!("{prefix}{}.xpi", version());
     let file = folder.join(&name);
     if fs::read(&file).ok().as_deref() != Some(packed.as_slice()) {
         crate::atomic_file::write_atomically(&file, &packed)?;
     }
     for entry in fs::read_dir(folder)?.flatten() {
         let other = entry.file_name().to_string_lossy().into_owned();
-        if other != name && other.starts_with(FILE_PREFIX) && other.ends_with(".xpi") {
+        if other != name && other.starts_with(prefix) && other.ends_with(".xpi") {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -169,6 +188,20 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         text
+    }
+
+    #[test]
+    fn dev_packs_an_extension_of_its_own() {
+        let host = "io.github.fuzen777.tsundoku.dev";
+        let packed = pack(host).unwrap();
+        let manifest: Value = serde_json::from_str(&read_back(&packed, "manifest.json")).unwrap();
+        assert_eq!(manifest["name"], "Tsundoku Dev");
+        assert_eq!(
+            manifest["browser_specific_settings"]["gecko"]["id"],
+            super::super::extension_id(host)
+        );
+        assert_ne!(super::super::extension_id(host), super::super::EXTENSION_ID);
+        assert!(read_back(&packed, "handover.js").contains(&format!("HOST = '{host}'")));
     }
 
     #[test]

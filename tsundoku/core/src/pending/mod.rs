@@ -205,7 +205,12 @@ fn links_among(text: &str, counts: impl Fn(&str) -> bool) -> Vec<String> {
 
 /// The scheme of the links that send a page to Tsundoku: the browser bookmark in Settings → Adding Links opens
 /// `tsundoku://add?url=…` with the page it's on, and Windows starts Tsundoku with it, or hands it to the running one.
-pub const SEND_SCHEME: &str = "tsundoku";
+/// Tsundoku Dev has its own.
+pub const SEND_SCHEME: &str = if crate::data_folder::IS_DEV_BUILD {
+    "tsundoku-dev"
+} else {
+    "tsundoku"
+};
 
 /// The links a `tsundoku://add?url=…` link sends, each `url` once (`links_in`). Any other link sends none.
 pub fn links_in_sent_link(link: &str) -> Vec<String> {

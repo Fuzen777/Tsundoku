@@ -176,6 +176,10 @@ pub async fn set_exact_bandwidth(
     settings: State<'_, Arc<SettingsStore>>,
     data_folder: State<'_, DataFolder>,
 ) -> Result<ExactBandwidthOutcome, String> {
+    if tsundoku_core::data_folder::IS_DEV_BUILD {
+        // One service serves the PC, and it belongs to the daily app.
+        return Err("Tsundoku Dev uses the daily app's bandwidth service.".to_owned());
+    }
     let folder = data_folder.path.join("bandwidth-service");
     let action = if on { "install" } else { "uninstall" };
     let outcome = tauri::async_runtime::spawn_blocking(move || set_up(&folder, action))

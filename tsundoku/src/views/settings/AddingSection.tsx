@@ -8,7 +8,8 @@ import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { SETTINGS_PLACES } from "../../navigation"
 import { useClickNLoadStatus, useSaveAddingOptions } from "../../queries"
-import { SEND_BUTTONS_USERSCRIPT, SEND_PAGE_BOOKMARK } from "../../sendPage"
+import { useIdentity } from "../../identity"
+import { forDev, SEND_BUTTONS_USERSCRIPT, SEND_PAGE_BOOKMARK } from "../../sendPage"
 import { strings } from "../../strings"
 
 const text = strings.settings
@@ -21,6 +22,7 @@ const SHORTCUTS = Object.keys(text.shortcutKeys) as ClipboardShortcut[]
  * userscript, and Click'n'Load buttons.
  */
 export function AddingSection() {
+  const { isDev } = useIdentity()
   const { options, save, error } = useSaveAddingOptions()
   const watching = options?.watchClipboard ?? false
   const shortcut = options?.clipboardShortcut ?? null
@@ -62,7 +64,7 @@ export function AddingSection() {
           hint={text.browserBookmarkHint}
           copyLabel={text.copyBookmark}
           copiedMessage={text.bookmarkCopied}
-          value={SEND_PAGE_BOOKMARK}
+          value={isDev ? forDev(SEND_PAGE_BOOKMARK) : SEND_PAGE_BOOKMARK}
         />
         <CopyBlock
           id={SETTINGS_PLACES.sendButtons}
@@ -71,7 +73,7 @@ export function AddingSection() {
           howTo={text.userscriptHowTo}
           copyLabel={text.copyUserscript}
           copiedMessage={text.userscriptCopied}
-          value={SEND_BUTTONS_USERSCRIPT}
+          value={isDev ? forDev(SEND_BUTTONS_USERSCRIPT) : SEND_BUTTONS_USERSCRIPT}
         />
         <ClickNLoadSwitch
           on={options?.clickNLoad ?? false}

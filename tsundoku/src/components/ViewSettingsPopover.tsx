@@ -20,6 +20,7 @@ import {
   type QuickSettingControlId,
   type QuickSettingsViewId,
 } from "../settingsCatalog"
+import { useIdentity } from "../identity"
 import { strings } from "../strings"
 import { hasActiveWatchedSchedule, switchWatchedScheduleMode } from "../watchedSchedule"
 import { NEW_ITEMS_STARTS } from "../watchedSources"
@@ -365,6 +366,7 @@ function TorrentQuickControl({
   view: QuickSettingsViewId
   control: "seedingMode" | "unfinishedOn" | "fromFolderOn" | "openMagnets" | "openTorrentFiles"
 }) {
+  const { isDev } = useIdentity()
   const torrents = useSaveTorrentOptions()
   const options = torrents.options
   const selectId = `quick-settings-${view}-seeding-mode`
@@ -413,7 +415,7 @@ function TorrentQuickControl({
         <Checkbox
           label={strings.settings.openMagnets}
           checked={options?.handlers.magnet ?? false}
-          disabled={!options}
+          disabled={!options || isDev}
           onChange={(magnet) => options && void torrents.save({ handlers: { ...options.handlers, magnet } })}
         />
       )}
@@ -421,7 +423,7 @@ function TorrentQuickControl({
         <Checkbox
           label={strings.settings.openTorrentFiles}
           checked={options?.handlers.torrentFiles ?? false}
-          disabled={!options}
+          disabled={!options || isDev}
           onChange={(torrentFiles) =>
             options && void torrents.save({ handlers: { ...options.handlers, torrentFiles } })
           }

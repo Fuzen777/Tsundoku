@@ -44,7 +44,7 @@ use tauri_plugin_fuzen_notifications::FuzenNotificationsExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use tsundoku_core::app_info::AppInfo;
 use tsundoku_core::creator_pictures::{self, CreatorPictures, FfmpegPictureMaker};
-use tsundoku_core::data_folder::{self, BuildKind, DataPaths};
+use tsundoku_core::data_folder::{self, BuildKind, DataPaths, IS_DEV_BUILD};
 use tsundoku_core::database::Database;
 use tsundoku_core::debug_log::{self, Area, DebugLog};
 use tsundoku_core::downloads::{DownloadQueue, QueueServices, QueueState, ToolRunner};
@@ -64,7 +64,9 @@ use tsundoku_core::settings::SettingsStore;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::thumbnails::{FfmpegMaker, Thumbnails};
 use tsundoku_core::tools::ToolManager;
-use tsundoku_core::torrents::handlers::{self, Handler, WindowsAssociations};
+use tsundoku_core::torrents::handlers::{
+    self, Associations, Handler, ReadOnlyAssociations, WindowsAssociations,
+};
 use tsundoku_core::torrents::{
     FOLDER_LOOK_EVERY, FOLLOW_EVERY, MISSING_LOOK_EVERY, SystemRecycleBin, TorrentServices,
     TorrentState, Torrents, moving::UNFINISHED_FOLDER,
@@ -155,8 +157,10 @@ fn move_data_location(
     meta: State<'_, DataLocationMeta>,
     to_local: bool,
 ) -> Result<(), String> {
-    if cfg!(debug_assertions) {
-        return Err("Moving the data folder is disabled in development builds.".to_string());
+    if IS_DEV_BUILD {
+        return Err(
+            "Every copy of Tsundoku Dev shares one data folder, so it can't be moved.".to_string(),
+        );
     }
     let currently_local = meta.data_location == fuzen_launch::DataLocationKind::Local;
     if to_local == currently_local {
@@ -213,11 +217,11 @@ fn app_info(
     data_folder: State<'_, DataFolder>,
     location_meta: State<'_, DataLocationMeta>,
 ) -> AppInfo {
-    let (install_status, can_use_local_data, read_only_reason) = if cfg!(debug_assertions) {
+    let (install_status, can_use_local_data, read_only_reason) = if IS_DEV_BUILD {
         (
             location_meta.install_status,
             location_meta.can_use_local_data,
-            None,
+            Some("Every copy of Tsundoku Dev shares this folder.".to_owned()),
         )
     } else if let Some(app_root) = std::env::current_exe()
         .ok()
@@ -238,6 +242,7 @@ fn app_info(
     };
     AppInfo {
         version: app.package_info().version.to_string(),
+        is_dev: IS_DEV_BUILD,
         supports_mica_backdrop: backdrop.supports_mica(),
         supports_translucent_backdrop: backdrop.supports_translucent(),
         data_folder: data_folder.path.display().to_string(),
@@ -309,16 +314,15 @@ fn show_main_window_if_still_hidden(window: WebviewWindow) {
 }
 
 /// Opens what lives in the data folder (the settings with the presets and rules, the tools they set up, the history,
-/// the download queue and the pending links) and gives each to Tauri's state for the commands. Development builds
-/// keep their own data folder (AGENTS.md → Data and Testing).
+/// the download queue and the pending links) and gives each to Tauri's state for the commands. Tsundoku Dev
+/// keeps its own data folder (AGENTS.md → Data and Testing).
 fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
-    let build = if cfg!(debug_assertions) {
+    let build = if IS_DEV_BUILD {
         BuildKind::Development
     } else {
         BuildKind::Release
     };
-    let root = data_folder::resolve(build, app.path().app_local_data_dir()?)
-        .ok_or("Windows has no local app data folder")?;
+    let root = data_folder::resolve(build, app.path().app_local_data_dir()?);
     let paths = DataPaths::new(root.clone());
     fs::create_dir_all(paths.root())?;
     notifications::register(&app.config().identifier, &paths.notification_icon_file());
@@ -520,7 +524,11 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         folder_look_every: Some(FOLDER_LOOK_EVERY),
         missing_look_every: Some(MISSING_LOOK_EVERY),
         recycle_bin: Arc::new(SystemRecycleBin),
-        associations: Arc::new(WindowsAssociations),
+        associations: if IS_DEV_BUILD {
+            Arc::new(ReadOnlyAssociations) as Arc<dyn Associations>
+        } else {
+            Arc::new(WindowsAssociations)
+        },
         exe: std::env::current_exe()?,
     })?;
     let torrents_elapsed = torrents_started.elapsed();
@@ -670,10 +678,18 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut context = tauri::generate_context!();
+    tauri_plugin_fuzen_dev::apply_channel(&mut context, IS_DEV_BUILD);
+    if IS_DEV_BUILD {
+        // Dev's own link type, whichever configuration it was built with.
+        context.config_mut().plugins.0.insert(
+            "deep-link".to_owned(),
+            serde_json::json!({ "desktop": { "schemes": [tsundoku_core::pending::SEND_SCHEME] } }),
+        );
+    }
     // The uninstaller's last word: what this exe registered for magnet links, .torrent files and notifications goes,
     // and nothing starts.
     if std::env::args().nth(1).as_deref() == Some(handlers::REMOVE_HANDLERS_ARG) {
-        if let Ok(exe) = std::env::current_exe() {
+        if !IS_DEV_BUILD && let Ok(exe) = std::env::current_exe() {
             for handler in Handler::ALL {
                 let _ = handlers::unregister(&WindowsAssociations, handler, &exe);
             }
@@ -714,9 +730,12 @@ pub fn run() {
     // A failed start says why before the app closes, rather than closing without a word.
     start_failure::watch();
 
-    let (updates_dir, initial_update_mode, location_meta) = if cfg!(debug_assertions) {
-        let dev_dir = data_folder::resolve(BuildKind::Development, PathBuf::new())
-            .unwrap_or_else(|| PathBuf::from("data"));
+    let (updates_dir, initial_update_mode, location_meta) = if IS_DEV_BUILD {
+        let own_dir = fuzen_launch::local_app_data_dir().map_or_else(
+            |_| PathBuf::from("data"),
+            |dir| dir.join(&context.config().identifier),
+        );
+        let dev_dir = data_folder::resolve(BuildKind::Development, own_dir);
         let other = data_folder::real_app_data_dir().unwrap_or_else(|| dev_dir.clone());
         let mode = read_initial_update_mode(&dev_dir);
         (
@@ -724,9 +743,9 @@ pub fn run() {
             mode,
             DataLocationMeta {
                 other_data_folder: other,
-                data_location: fuzen_launch::DataLocationKind::Local,
+                data_location: fuzen_launch::DataLocationKind::AppData,
                 install_status: fuzen_launch::InstallStatus::Portable,
-                can_use_local_data: true,
+                can_use_local_data: false,
             },
         )
     } else {
@@ -821,7 +840,7 @@ pub fn run() {
     let exit_slot = Arc::clone(&app_handle_slot);
     let setup_slot = Arc::clone(&app_handle_slot);
 
-    let builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .manage(location_meta)
         // First, as the plugin requires: a second launch focuses the running window instead of opening another copy,
         // so two copies never share the data folder. A launch for a page a browser sent hands it to the deep link
@@ -918,7 +937,11 @@ pub fn run() {
         )
         .register_asynchronous_uri_scheme_protocol("preview", file_preview::serve_preview)
         .register_asynchronous_uri_scheme_protocol("clippreview", file_preview::serve_clip_preview);
+    if IS_DEV_BUILD {
+        builder = builder.plugin(tauri_plugin_fuzen_dev::init());
+    }
     let updater_plugin = tauri_plugin_fuzen_updater::Builder::new()
+        .dev_build(IS_DEV_BUILD)
         .updates_dir(updates_dir)
         .initial_mode(initial_update_mode)
         .is_busy(move || {

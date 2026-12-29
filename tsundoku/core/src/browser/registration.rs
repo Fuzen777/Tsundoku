@@ -15,8 +15,24 @@ use crate::torrents::handlers::Associations;
 
 /// The extension's ID, the only one the browser lets start the helper.
 pub const EXTENSION_ID: &str = "tsundoku@fuzen777";
+/// Tsundoku Dev's, so both extensions can be in one browser.
+pub const DEV_EXTENSION_ID: &str = "tsundoku-dev@fuzen777";
 /// Where Firefox-based browsers look for helpers, under `HKEY_CURRENT_USER`.
 const HOSTS_KEY: &str = r"Software\Mozilla\NativeMessagingHosts";
+
+/// Whether a helper's name is Tsundoku Dev's.
+pub fn is_dev_host(host: &str) -> bool {
+    host.ends_with(".dev")
+}
+
+/// The ID of the extension that may start the helper named `host`.
+pub fn extension_id(host: &str) -> &'static str {
+    if is_dev_host(host) {
+        DEV_EXTENSION_ID
+    } else {
+        EXTENSION_ID
+    }
+}
 
 /// The helper's name for an app identifier: Firefox takes lowercase letters, digits, underscores and dots, a dot never
 /// first, last or doubled. "io.github.fuzen777.tsundoku" stays as it is.
@@ -115,7 +131,7 @@ pub fn inspect(
         || !manifest
             .allowed_extensions
             .iter()
-            .any(|allowed| allowed == EXTENSION_ID)
+            .any(|allowed| allowed == extension_id(&host))
     {
         return HelperRegistration::Missing;
     }
@@ -151,7 +167,7 @@ pub fn register(
         description: "Tsundoku: passes the browser's downloads on to the running app",
         path: &exe,
         kind: "stdio",
-        allowed_extensions: [EXTENSION_ID],
+        allowed_extensions: [extension_id(&host)],
     })
     .map_err(io::Error::other)?;
     if fs::read(&manifest).ok().as_deref() != Some(written.as_slice()) {

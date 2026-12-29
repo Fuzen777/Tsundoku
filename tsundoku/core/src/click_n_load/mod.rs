@@ -23,6 +23,8 @@ use crate::sites;
 
 /// The port Click'n'Load pages send to.
 pub const PORT: u16 = 9666;
+/// Tsundoku Dev's, so it never takes the daily app's. Sites only know the usual one: a page to try Dev with names this.
+pub const DEV_PORT: u16 = 9667;
 
 /// What `/jdcheck.js` answers: the page looks for `jdownloader` to know a receiver runs.
 const JDCHECK: &str = "jdownloader=true;\r\nvar version='42707';\r\n";

@@ -121,6 +121,52 @@ pub trait Associations: Send + Sync {
     fn changed(&self);
 }
 
+/// Windows' associations as Tsundoku Dev sees them: it can say who opens what, and never changes it.
+#[cfg(windows)]
+pub struct ReadOnlyAssociations;
+
+#[cfg(windows)]
+impl ReadOnlyAssociations {
+    fn refuse() -> io::Result<()> {
+        Err(io::Error::other(
+            "Tsundoku Dev never opens magnet links or torrent files from Windows",
+        ))
+    }
+}
+
+#[cfg(windows)]
+impl Associations for ReadOnlyAssociations {
+    fn get(&self, key: &str, name: &str) -> Option<String> {
+        WindowsAssociations.get(key, name)
+    }
+
+    fn key_exists(&self, key: &str) -> bool {
+        WindowsAssociations.key_exists(key)
+    }
+
+    fn is_empty(&self, key: &str) -> bool {
+        WindowsAssociations.is_empty(key)
+    }
+
+    fn set(&self, _key: &str, _name: &str, _data: &str) -> io::Result<()> {
+        Self::refuse()
+    }
+
+    fn remove_value(&self, _key: &str, _name: &str) -> io::Result<()> {
+        Self::refuse()
+    }
+
+    fn remove_key(&self, _key: &str) -> io::Result<()> {
+        Self::refuse()
+    }
+
+    fn opener(&self, handler: Handler) -> Option<Opener> {
+        WindowsAssociations.opener(handler)
+    }
+
+    fn changed(&self) {}
+}
+
 /// What Windows opens a scheme or an extension with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opener {
