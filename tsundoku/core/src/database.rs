@@ -1439,6 +1439,52 @@ mod tests {
     }
 
     #[test]
+    fn works_out_since_when_watched_sources_are_quiet() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let quiet_migration = MIGRATIONS
+            .iter()
+            .position(|migration| migration.contains("ADD COLUMN last_found_at"))
+            .unwrap();
+        {
+            let mut connection = Connection::open(&path).unwrap();
+            for (index, migration) in MIGRATIONS.iter().take(quiet_migration).enumerate() {
+                run_migration(&mut connection, index, migration).unwrap();
+            }
+            connection
+                .execute_batch(
+                    r#"INSERT INTO watched_sources (id, url, kind, name, site_name, added_at, last_checked_at, last_error)
+                    VALUES (1, 'https://a.example', 'channel', 'Works', 'a', 10, 90, NULL),
+                        (2, 'https://b.example', 'channel', 'Fails', 'b', 20, 90, '{"kind":"unsupportedSite"}'),
+                        (3, 'https://c.example', 'channel', 'Never checked', 'c', 30, NULL, NULL);
+                    INSERT INTO watched_items (source, site, item_id, video, state, first_seen_at, position)
+                    VALUES (1, 'a', 'old', '{}', 'seen', 10, 1), (1, 'a', 'found', '{}', 'queued', 50, 0),
+                        (2, 'b', 'old', '{}', 'seen', 20, 0);"#,
+                )
+                .unwrap();
+        }
+        let database = Database::open(&path).unwrap();
+        let connection = database.lock();
+        let quiet: Vec<(Option<i64>, Option<i64>, Option<i64>)> = connection
+            .prepare(
+                "SELECT last_found_at, last_worked_at, woken_at FROM watched_sources ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            quiet,
+            [
+                (Some(50), Some(90), None),
+                (Some(20), None, None),
+                (None, None, None)
+            ]
+        );
+    }
+
+    #[test]
     fn refuses_a_database_from_a_newer_version() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("tsundoku.db");
