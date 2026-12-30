@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react"
+import { WizardStepper } from "@fuzen/ui/react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { FolderDown, HardDrive, Wrench, type LucideIcon } from "lucide-react"
+import { ClipboardPaste, FolderDown, HardDrive, Settings, Wrench, type LucideIcon } from "lucide-react"
 import { TitleBar } from "@fuzen/ui/tauri/react"
 import { cancelToolOperation, chooseToolCopy, installTool, pickFolder, queryKeys, saveFirstRunChoices } from "../api"
 import type { DownloadFolderChoice } from "../bindings/DownloadFolderChoice"
@@ -23,50 +24,93 @@ import { strings } from "../strings"
 import { describeDownloadError, describeToolError, isCancelled, type ErrorDescription } from "../errors"
 import { optionalTools, setupToolOrder } from "../toolInfo"
 import { useToolStage } from "../toolProgress"
+import { ExtrasScreen } from "./SetupExtras"
+import { SetupScreen } from "./SetupScreen"
 
 /** For a tool found on this PC: use that copy, or download Tsundoku's own anyway. */
 type Choice = "existing" | "download"
 
 type Outcome = { state: "ready"; status: ToolStatus } | { state: "failed"; error: unknown }
 
+/** The setup's steps, in order. */
+const STEPS = ["folders", "tools", "extras", "ready"] as const
+
+type Step = (typeof STEPS)[number]
+
 /**
- * The first-run setup, until yt-dlp and ffmpeg are set up. On a new install it first asks where the tools, their caches
- * and downloads go (`ChoicesScreen`), then sets up the tools (`ToolsScreen`).
+ * The first-run setup, until yt-dlp and ffmpeg are set up, in four steps with their progress. On a new install it first
+ * asks where the tools, their caches and downloads go (`ChoicesScreen`), then sets up the tools (`ToolsScreen`), offers
+ * the extras (`ExtrasScreen`) and ends (`ReadyScreen`). A restart after the tools opens the app: the extras are in
+ * Settings too.
  */
 export function SetupView() {
   const queryClient = useQueryClient()
   const { data: options } = useFirstRunOptions()
-  if (!options) return <SetupPage title={strings.setup.choicesTitle} body={strings.setup.choicesBody} />
-  if (options.needed) return <ChoicesScreen options={options} />
-  const showChoices = () => queryClient.setQueryData<FirstRunOptions>(queryKeys.firstRunOptions, { ...options, needed: true })
-  return <ToolsScreen onBack={showChoices} />
-}
+  const finishSetup = useFinishSetup()
+  /** The step past the tools, which nothing saved says. */
+  const [later, setLater] = useState<"extras" | "ready" | null>(null)
+  const step: Step = later ?? (options && !options.needed ? "tools" : "folders")
+  const page = useRef<HTMLElement>(null)
+  // Each step starts at its top.
+  useLayoutEffect(() => {
+    page.current?.scrollTo(0, 0)
+  }, [step])
 
-interface SetupPageProps {
-  title: string
-  body: string
-  children?: ReactNode
-  /** The buttons at the bottom right. */
-  footer?: ReactNode
-}
+  const showChoices = () =>
+    options && queryClient.setQueryData<FirstRunOptions>(queryKeys.firstRunOptions, { ...options, needed: true })
 
-/** A screen of the first-run setup: the title bar (the app name, whose row moves the window, and the window's buttons),
- * then a centered column with the title, a sentence, the cards and the buttons. */
-function SetupPage({ title, body, children, footer }: SetupPageProps) {
   return (
     <div className="flex h-full flex-col">
       <TitleBar left={<AppTitle />} />
-      <main className="min-h-0 flex-1 overflow-auto border-t border-line bg-surface">
-        <div className="mx-auto flex max-w-2xl flex-col gap-4 px-6 py-8">
-          <header>
-            <h1 className="text-xl font-semibold">{title}</h1>
-            <p className="mt-1 text-fg-secondary">{body}</p>
-          </header>
-          {children}
-          {footer && <footer className="flex justify-end gap-2">{footer}</footer>}
+      <main ref={page} className="min-h-0 flex-1 overflow-auto border-t border-line bg-surface">
+        <div className="mx-auto max-w-2xl px-6 py-8">
+          <WizardStepper
+            aria-label={strings.setup.stepsLabel}
+            pace="onboarding"
+            steps={STEPS.map((id) => ({ id, label: strings.setup.steps[id] }))}
+            activeIndex={STEPS.indexOf(step)}
+          >
+            {step === "extras" ? (
+              <ExtrasScreen onNext={() => setLater("ready")} />
+            ) : step === "ready" ? (
+              <ReadyScreen onBack={() => setLater("extras")} onFinish={finishSetup} />
+            ) : !options ? (
+              <SetupScreen title={strings.setup.choicesTitle} body={strings.setup.choicesBody} />
+            ) : step === "folders" ? (
+              <ChoicesScreen options={options} />
+            ) : (
+              <ToolsScreen onBack={showChoices} onNext={() => setLater("extras")} />
+            )}
+          </WizardStepper>
         </div>
       </main>
     </div>
+  )
+}
+
+/** The last step: Tsundoku is ready, and where to change what was picked. */
+function ReadyScreen({ onBack, onFinish }: { onBack: () => void; onFinish: () => void }) {
+  const text = strings.setup.ready
+  return (
+    <SetupScreen
+      title={text.title}
+      body={text.body}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onBack}>
+            {strings.setup.back}
+          </Button>
+          <Button variant="primary" onClick={onFinish}>
+            {text.start}
+          </Button>
+        </>
+      }
+    >
+      <Card className="flex flex-col gap-4 p-4">
+        <IconHeading icon={ClipboardPaste} title={text.addTitle} description={text.addBody} />
+        <IconHeading icon={Settings} title={text.settingsTitle} description={text.settingsBody} />
+      </Card>
+    </SetupScreen>
   )
 }
 
@@ -118,7 +162,7 @@ function ChoicesScreen({ options }: { options: FirstRunOptions }) {
   }
 
   return (
-    <SetupPage
+    <SetupScreen
       title={text.choicesTitle}
       body={text.choicesBody}
       footer={
@@ -200,7 +244,7 @@ function ChoicesScreen({ options }: { options: FirstRunOptions }) {
       </ChoiceCard>
       <LongPathsFirstRunCard />
       {error && <StatusMessage tone="danger" {...error} />}
-    </SetupPage>
+    </SetupScreen>
   )
 }
 
@@ -229,10 +273,9 @@ function ChoiceCard({ icon, title, description, children }: ChoiceCardProps) {
  * The tools: each one found on this PC can be used as it is or downloaded fresh; missing ones are downloaded. Deno can
  * be left out if its download fails. Back returns to the choices until a tool is set up.
  */
-function ToolsScreen({ onBack }: { onBack: () => void }) {
+function ToolsScreen({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const detected = useDetectedTools()
   const downloads = useToolDownloads()
-  const finishSetup = useFinishSetup()
   const [choices, setChoices] = useState<Partial<Record<ToolId, Choice>>>({})
   const [outcomes, setOutcomes] = useState<Partial<Record<ToolId, Outcome>>>({})
   const [working, setWorking] = useState(false)
@@ -276,7 +319,7 @@ function ToolsScreen({ onBack }: { onBack: () => void }) {
     setWorking(false)
     const latest = new Map(settled)
     const outcomeOf = (id: ToolId) => (latest.has(id) ? latest.get(id) : outcomes[id])
-    if (setupToolOrder.every((id) => outcomeOf(id)?.state === "ready")) finishSetup()
+    if (setupToolOrder.every((id) => outcomeOf(id)?.state === "ready")) onNext()
   }
 
   function cancel() {
@@ -284,7 +327,7 @@ function ToolsScreen({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <SetupPage
+    <SetupScreen
       title={strings.setup.title}
       body={strings.setup.body}
       footer={
@@ -299,7 +342,7 @@ function ToolsScreen({ onBack }: { onBack: () => void }) {
                 </Button>
               )}
               {onlyOptionalFailed && (
-                <Button variant="ghost" onClick={finishSetup}>
+                <Button variant="ghost" onClick={onNext}>
                   {remaining.length === 1
                     ? strings.setup.continueWithout(strings.tools.names[remaining[0]])
                     : strings.setup.continueWithoutThem}
@@ -329,7 +372,7 @@ function ToolsScreen({ onBack }: { onBack: () => void }) {
           />
         ))
       )}
-    </SetupPage>
+    </SetupScreen>
   )
 }
 
@@ -350,7 +393,7 @@ function SetupToolCard({ id, found, size, choice, onChoose, outcome, working }: 
     <Card className="relative flex flex-col gap-3 p-4">
       <ToolHeading id={id} />
       {outcome?.state === "ready" ? (
-        <StatusMessage tone="success" message={strings.setup.ready(outcome.status.version)} />
+        <StatusMessage tone="success" message={strings.setup.toolReady(outcome.status.version)} />
       ) : stage ? (
         <ToolStageProgress stage={stage} />
       ) : found ? (

@@ -1,7 +1,6 @@
-import { FileAssociationsPicker } from "@fuzen/ui/react"
 import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
-import { openDefaultApps, reapplyTorrentHandlers, pickFolder } from "../../api"
+import { pickFolder } from "../../api"
 import type { AfterUnpacking } from "../../bindings/AfterUnpacking"
 import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
@@ -15,20 +14,17 @@ import { Section } from "../../components/Section"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { SpeedLimitField } from "../../components/SpeedLimitInput"
 import { StatusMessage } from "../../components/StatusMessage"
+import { TorrentAssociations } from "../../components/TorrentAssociations"
 import { useFieldDraft } from "../../fieldDraft"
 import {
   useSaveTorrentOptions,
   useTorrentFolderStatus,
-  useTorrentHandlersStatus,
   useTorrentNetworkStatus,
 } from "../../queries"
-import { useIdentity } from "../../identity"
 import { strings } from "../../strings"
 import {
   hoursField,
   networkLines,
-  handlersOf,
-  tickedHandlers,
   parseHoursField,
   parsePeersField,
   parsePortField,
@@ -191,7 +187,9 @@ export function TorrentsFoldersSection() {
         <RootGroup options={options} save={save} />
         <UnfinishedGroup options={options} save={save} />
         <FolderGroup options={options} save={save} />
-        <OpenWithGroup options={options} save={save} />
+        <Group title={text.openWith}>
+          <TorrentAssociations options={options} save={save} />
+        </Group>
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
     </Section>
@@ -783,45 +781,6 @@ function FolderGroup({ options, save }: { options: TorrentOptions | undefined; s
         />
         <p className="pl-6 text-xs text-fg-muted">{text.fromFolderRecycleHint}</p>
       </div>
-    </Group>
-  )
-}
-
-/**
- * Open with Tsundoku: the shared picker for magnet links and .torrent files, with who Windows opens them with now, read
- * every 2 seconds, and the steps for what only Windows' Default Apps settings can change.
- */
-function OpenWithGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
-  const { data: status, refetch } = useTorrentHandlersStatus()
-  const { isDev } = useIdentity()
-  const [failure, setFailure] = useState<{ message: string; detail: string } | null>(null)
-
-  const attempt = (action: () => Promise<void>, message: string) => {
-    setFailure(null)
-    action()
-      .then(() => refetch())
-      .catch((caught: unknown) => setFailure({ message, detail: String(caught) }))
-  }
-
-  return (
-    <Group title={text.openWith}>
-      <p className="text-xs text-fg-muted">{isDev ? text.openWithDevHint : text.openWithHint}</p>
-      {!isDev && options && status && (
-        <FileAssociationsPicker
-          appName="Tsundoku"
-          className="open-with-picker"
-          selectedIds={tickedHandlers(options.handlers)}
-          status={status}
-          onChangeSelected={(ids) => {
-            setFailure(null)
-            void save({ handlers: handlersOf(ids) }).then(() => refetch())
-          }}
-          onRefreshStatus={() => void refetch()}
-          onReapply={() => attempt(reapplyTorrentHandlers, text.reapplyFailed)}
-          onOpenDefaultApps={() => attempt(openDefaultApps, text.defaultAppsFailed)}
-        />
-      )}
-      {failure && <StatusMessage tone="danger" {...failure} />}
     </Group>
   )
 }

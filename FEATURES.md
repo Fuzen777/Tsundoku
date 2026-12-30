@@ -428,6 +428,7 @@ Tsundoku downloads with four free tools: yt-dlp, ffmpeg (with ffprobe), Deno, wh
 
 ### First-Run Setup
 
+- **Four steps, with their progress**: Folders, Tools, Extras and Ready.
 - **Where things go, asked first**: before the tools, a first screen asks where the tools go (Tsundoku's data folder, already picked, or a folder you choose; a portable copy also offers In AppData, an installed Tsundoku's tools folder, picked when its tools are already there so they're used instead of downloaded again), where they keep their caches (Tsundoku's data folder or the tools' usual folders in your user folder) and where downloads go (a portable copy's folder beside it, a Tsundoku folder in Downloads, or a folder you choose). The last two start unpicked, and Continue waits for them, so nothing lands anywhere unasked. Back on the tools screen returns to it until a tool is set up. An install set up before 0.1.20 isn't asked: it keeps the data folder's tools, the tools' usual cache folders and its download folder.
 - **Found copies**: the first start looks for each tool on this PC (on PATH, such as winget's or scoop's, or Tsundoku's own from an earlier setup) and shows its version.
 - **Use This Copy or Download Fresh**: for each tool found, use that copy or download Tsundoku's own; tools not found are downloaded. Each download shows its size and its progress.
@@ -435,6 +436,8 @@ Tsundoku downloads with four free tools: yt-dlp, ffmpeg (with ffprobe), Deno, wh
 - **Antivirus check**: after installing, Tsundoku runs the tool to make sure it's there and works, and says so clearly when Windows Security or an antivirus took it.
 - **gallery-dl too**: image posts are as much what Tsundoku is for as videos, so the setup sets up gallery-dl with the others (a copy found, such as an installed Tsundoku's in AppData, is used as it is).
 - **Deno and gallery-dl are optional**: the app opens once yt-dlp and ffmpeg are ready. If only Deno's or gallery-dl's download fails, Continue Without Deno (or gallery-dl, or Them) leaves them for Settings → Tools. An install set up before 0.1.25 isn't asked again; Settings → Tools sets gallery-dl up.
+- **Extras, all optional**: Watch Clipboard, the browser extension's file, the Torrent Folder, and opening magnet links and .torrent files with Tsundoku. All start off, Skip leaves them for Settings, and closing Tsundoku at this step opens the app next time.
+- **Ready**: how to add a first link, then Start Using Tsundoku.
 
 ### Settings → Tools
 

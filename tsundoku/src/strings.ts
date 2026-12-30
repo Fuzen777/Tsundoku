@@ -3116,6 +3116,9 @@ export const strings = {
     },
   },
   setup: {
+    /** The progress' name for screen readers, and its steps. */
+    stepsLabel: "Setup Steps",
+    steps: { folders: "Folders", tools: "Tools", extras: "Extras", ready: "Ready" },
     choicesTitle: "Where Things Go",
     choicesBody:
       "Before setting up its tools, Tsundoku asks where they and your downloads go, so nothing appears anywhere you didn't choose.",
@@ -3157,13 +3160,34 @@ export const strings = {
       size === null
         ? "Not found on this PC, so Tsundoku will download it."
         : `Not found on this PC, so Tsundoku will download it (${size}).`,
-    ready: (version: string | null) => (version === null ? "Ready." : `Ready: version ${version}.`),
+    toolReady: (version: string | null) => (version === null ? "Ready." : `Ready: version ${version}.`),
     continue: "Continue",
     downloadAndContinue: "Download and Continue",
     tryAgain: "Try Again",
     cancel: "Cancel",
     continueWithout: (name: string) => `Continue Without ${name}`,
     continueWithoutThem: "Continue Without Them",
+    extras: {
+      title: "Extras",
+      body: "All optional, and off unless you turn them on. You can change them later in Settings.",
+      skip: "Skip",
+      addingLinks: "Adding Links",
+      addingLinksHint: "Other ways to send links and downloads to Tsundoku.",
+      watchClipboardHint: "Links you copy in any app go to Pending.",
+      extensionHint: "Shows the file to install in Zen. The steps are in Settings.",
+      torrents: "Torrents",
+      torrentsHint: "Tsundoku downloads torrents too.",
+      torrentFolderHint: "Not chosen yet. Tsundoku asks before your first torrent.",
+    },
+    ready: {
+      title: "Tsundoku Is Ready",
+      body: "Everything is set up.",
+      addTitle: "Add Your First Link",
+      addBody: "Copy a link, then use Paste Link at the top left.",
+      settingsTitle: "Change Your Mind Anytime",
+      settingsBody: "The folders, the tools and the extras are all in Settings.",
+      start: "Start Using Tsundoku",
+    },
   },
   settings: {
     tabsLabel: "Settings Categories",
