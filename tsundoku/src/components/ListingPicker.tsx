@@ -165,7 +165,7 @@ interface ListingPickerProps {
   onAdded: () => void
   /** Every listed item was skipped from the picker, removing the link from Pending. */
   onSkipped: () => void
-  /** It's watched now: the card closes, and the Watched view opens. */
+  /** It's watched now: the card closes, and the app chooses the next tab. */
   onWatched: () => void
   onChangeCookieSource?: (next: CookieSource | null) => void
   /** Tells App when this picker covers the whole window so toasts stay visible above the portal. */

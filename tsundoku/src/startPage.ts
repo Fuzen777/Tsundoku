@@ -59,6 +59,24 @@ export function smartStartView(work: StartWork): StartView {
   return "queue"
 }
 
+/** Where to navigate after clicking Follow in the Pending Picker: stay on Pending while it still has actionable
+ * links (excluding `followedPendingId`, which is leaving Pending), else jump to the next actionable tab in
+ * Downloads → Torrents → Feeds order, else stay on Pending. */
+export function followSmartTarget(
+  work: StartWork,
+  followedPendingId: number | null,
+): "pending" | "queue" | "torrents" | "watched" {
+  const remainingPending =
+    followedPendingId === null
+      ? work.pending
+      : work.pending.filter((link) => link.id !== followedPendingId)
+  if (hasActionablePending(remainingPending)) return "pending"
+  if (hasActionableDownloads(work.queue)) return "queue"
+  if (hasActionableTorrents(work.torrents)) return "torrents"
+  if (newCount(work.watched, work.disabledSites) > 0) return "watched"
+  return "pending"
+}
+
 /** Records `view` as the most recently visited tab in the current session, deduplicated most-recent-first. */
 export function recordVisitedView(recent: readonly ViewId[], view: ViewId): ViewId[] {
   return [view, ...recent.filter((seen) => seen !== view)]

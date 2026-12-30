@@ -37,6 +37,7 @@ import type { PendingLink } from "./bindings/PendingLink"
 import type { PreviewSource } from "./bindings/PreviewSource"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { Torrent } from "./bindings/Torrent"
+import type { WatchedSource } from "./bindings/WatchedSource"
 import { ChaptersContext, type ChapterTarget, type ShownChapters } from "./chapters"
 import { AddBar, type AddBarHandle } from "./components/AddBar"
 import { BatchPatternDialog } from "./components/BatchPatternDialog"
@@ -74,7 +75,7 @@ import {
   type ViewId,
 } from "./navigation"
 import { pendingBadgeCount } from "./pendingLinks"
-import { allNewClearedTarget, asStartView, recordVisitedView } from "./startPage"
+import { allNewClearedTarget, asStartView, followSmartTarget, recordVisitedView } from "./startPage"
 import { useArrivalSwitch } from "./arrivalSwitch"
 import {
   changeListArrangements,
@@ -954,8 +955,33 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
                     setLink("")
                   }}
                   onWatched={() => {
+                    const followedId = pickingFor.current
                     donePicking()
                     preview.close()
+                    setLink("")
+                    const latestPending = queryClient.getQueryData<PendingLink[]>(queryKeys.pending) ?? pending
+                    const latestQueue = queryClient.getQueryData<QueueItem[]>(queryKeys.queue) ?? queue
+                    const latestTorrents = queryClient.getQueryData<Torrent[]>(queryKeys.torrents) ?? torrents
+                    const latestWatched = queryClient.getQueryData<WatchedSource[]>(queryKeys.watched) ?? watched
+                    const target = followSmartTarget(
+                      {
+                        pending: latestPending,
+                        queue: latestQueue,
+                        torrents: latestTorrents,
+                        watched: latestWatched,
+                        disabledSites: watchedOptions?.disabledSites ?? [],
+                      },
+                      followedId,
+                    )
+                    if (target !== viewNow.current) {
+                      setView(target)
+                    }
+                    if (target !== "watched") {
+                      offerToast({
+                        message: strings.watched.added,
+                        action: { label: strings.watched.open, run: () => setView("watched") },
+                      })
+                    }
                   }}
                   onFullPageChange={setFullPagePicker}
                 />

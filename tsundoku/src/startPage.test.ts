@@ -7,6 +7,7 @@ import type { WatchedSource } from "./bindings/WatchedSource"
 import {
   allNewClearedTarget,
   asStartView,
+  followSmartTarget,
   hasActionableDownloads,
   hasActionablePending,
   hasActionableTorrents,
@@ -197,5 +198,65 @@ describe("Feeds All New Items return target", () => {
         torrents: [{ state: "downloading" }, { state: "seeding" }, { state: "finished" }],
       }),
     ).toBe("pending")
+  })
+})
+
+describe("Pending Picker Follow smart target", () => {
+  it("stays on Pending when another actionable link remains, even if other tabs are actionable", () => {
+    const work: StartWork = {
+      pending: [pendingLink({ id: 10 }), pendingLink({ id: 11 })],
+      queue: [{ state: "failed" }],
+      torrents: [{ state: "ready" }],
+      watched: [withNew],
+      disabledSites: [],
+    }
+    expect(followSmartTarget(work, 10)).toBe("pending")
+  })
+
+  it("excludes the followed link and ignores non-actionable Pending links", () => {
+    const work: StartWork = {
+      pending: [
+        pendingLink({ id: 10 }),
+        pendingLink({ id: 11, state: "failed" }),
+        pendingLink({ id: 12, removedBefore: true }),
+        pendingLink({ id: 13, caught: true, state: "reading" }),
+      ],
+      queue: [{ state: "stopped" }],
+      torrents: [{ state: "ready" }],
+      watched: [withNew],
+      disabledSites: [],
+    }
+    expect(followSmartTarget(work, 10)).toBe("queue")
+  })
+
+  it("navigates to Downloads, then Torrents, then Feeds, then falls back to Pending", () => {
+    const cleared: StartWork = {
+      pending: [pendingLink({ id: 10 })],
+      queue: [{ state: "running" }, { state: "waiting" }, { state: "done" }],
+      torrents: [{ state: "downloading" }, { state: "seeding" }, { state: "finished" }],
+      watched: [],
+      disabledSites: [],
+    }
+    expect(followSmartTarget({ ...cleared, queue: [{ state: "failed" }], torrents: [{ state: "ready" }], watched: [withNew] }, 10)).toBe("queue")
+    expect(followSmartTarget({ ...cleared, queue: [{ state: "stopped" }], torrents: [{ state: "filesMissing" }] }, 10)).toBe("queue")
+    expect(followSmartTarget({ ...cleared, torrents: [{ state: "ready" }], watched: [withNew] }, 10)).toBe("torrents")
+    expect(followSmartTarget({ ...cleared, torrents: [{ state: "stopped" }] }, 10)).toBe("torrents")
+    expect(followSmartTarget({ ...cleared, torrents: [{ state: "needsAttention" }] }, 10)).toBe("torrents")
+    expect(followSmartTarget({ ...cleared, torrents: [{ state: "filesMissing" }] }, 10)).toBe("torrents")
+    expect(followSmartTarget({ ...cleared, watched: [withNew] }, 10)).toBe("watched")
+    expect(followSmartTarget({ ...cleared, watched: [withNew], disabledSites: ["youtube.com"] }, 10)).toBe("pending")
+    expect(followSmartTarget(cleared, 10)).toBe("pending")
+  })
+
+  it("handles a null followedPendingId without excluding any Pending link", () => {
+    const work: StartWork = {
+      pending: [pendingLink({ id: 10 })],
+      queue: [{ state: "failed" }],
+      torrents: [{ state: "ready" }],
+      watched: [withNew],
+      disabledSites: [],
+    }
+    expect(followSmartTarget(work, null)).toBe("pending")
+    expect(followSmartTarget({ ...work, pending: [] }, null)).toBe("queue")
   })
 })

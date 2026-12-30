@@ -9,7 +9,6 @@ import type { Listing } from "../bindings/Listing"
 import { normalizeCookieSource } from "../cookieSources"
 import { describeWatchedError, type ErrorDescription } from "../errors"
 import { isKnown, isLocked, nounOf, takesPreset } from "../listingPicker"
-import { useAppActions } from "../navigation"
 import { useBrowserCookieSources, usePresets, useRulePresets } from "../queries"
 import { strings } from "../strings"
 import { orderedSampleVideos } from "../watchedSources"
@@ -43,7 +42,7 @@ interface WatchFormProps {
   cookieSource?: CookieSource | null
   resolvedCookies?: CookieAttribution | null
   onCancel: () => void
-  /** It's watched now: the card closes, and the Watched view opens. */
+  /** It's watched now: the card closes, and the app chooses the next tab. */
   onWatched: () => void
   /** Watched while keeping the picker open: returns the newly created source details and queued item keys. */
   onWatchedKeepPicking: (result: WatchedResult) => void
@@ -63,7 +62,6 @@ export function WatchForm({
   onWatched,
   onWatchedKeepPicking,
 }: WatchFormProps) {
-  const { navigate } = useAppActions()
   const { data: presets } = usePresets()
   const { data: cookieSources = [] } = useBrowserCookieSources()
   const rulePresets = useRulePresets(selected.map((item) => item.video))
@@ -157,7 +155,6 @@ export function WatchForm({
         })
       } else {
         onWatched()
-        navigate("watched")
       }
     } catch (caught) {
       setError(describeWatchedError(caught))
