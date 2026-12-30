@@ -226,7 +226,7 @@ fn unpack_one(
         }
         told = written;
         on_progress(DownloadProgress {
-            fraction: (total > 0).then(|| written as f64 / total as f64),
+            fraction: (total > 0).then_some(written as f64 / total as f64),
             downloaded_bytes: Some(written),
             total_bytes: Some(total),
             ..DownloadProgress::at(DownloadStage::Unpacking)
