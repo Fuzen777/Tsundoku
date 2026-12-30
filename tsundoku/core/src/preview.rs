@@ -519,66 +519,53 @@ impl PreviewService {
         }
         let site = listing::shown_site(link);
         let settings = queue.settings_snapshot();
-        let explicit_source = more.effective_cookie_source();
-        let rule_source = rule_cookie_source(&settings, link, None);
-        let cookies = CookieContext {
-            choice: settings.downloads.cookies_browser,
-            site_sources: &settings.downloads.site_cookie_sources,
-            rule_source: rule_source.as_ref(),
-            explicit_source: explicit_source.as_ref(),
-        };
         let answer = match queue.site_wait(link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
-            None => {
-                let set = LinkTools::new(tools, cookies, link);
-                listing::read_more(
-                    &set.videos(true, None),
-                    &set.images(),
-                    more,
-                    read,
-                    &cancel,
-                    listing::MoreSink {
-                        on_batch: &mut |mut batch| {
-                            listing::mark_items(
-                                &mut batch.items,
-                                |site, id| history.last_download(site, id),
-                                |site, id| queue.contains(site, id),
-                            )
-                            .map_err(preview_failed)?;
-                            let more_to_come = batch.more.is_some();
-                            let new = batch
-                                .items
-                                .iter()
-                                .filter(|item| item.last_download.is_none() && !item.in_queue)
-                                .count();
-                            if let (Some(store), Some(id)) = (&self.pending_listings, pending_id) {
-                                // Not kept if it fails: the picker has the batch all the same.
-                                let _ = store.add_batch(id, &batch, now_seconds());
-                            }
-                            on_event(MoreEvent::Items {
-                                batch: Box::new(batch),
-                            });
-                            match queue.site_wait(link) {
-                                Some(_) if more_to_come => {
-                                    Err(PreviewError::too_many_requests(String::new()))
-                                }
-                                _ => Ok(u32::try_from(new).unwrap_or(u32::MAX)),
-                            }
+            None => read_more_with_tools(
+                tools,
+                &settings,
+                None,
+                more,
+                read,
+                &cancel,
+                &mut |mut batch| {
+                    listing::mark_items(
+                        &mut batch.items,
+                        |site, id| history.last_download(site, id),
+                        |site, id| queue.contains(site, id),
+                    )
+                    .map_err(preview_failed)?;
+                    let more_to_come = batch.more.is_some();
+                    let new = batch
+                        .items
+                        .iter()
+                        .filter(|item| item.last_download.is_none() && !item.in_queue)
+                        .count();
+                    if let (Some(store), Some(id)) = (&self.pending_listings, pending_id) {
+                        // Not kept if it fails: the picker has the batch all the same.
+                        let _ = store.add_batch(id, &batch, now_seconds());
+                    }
+                    on_event(MoreEvent::Items {
+                        batch: Box::new(batch),
+                    });
+                    match queue.site_wait(link) {
+                        Some(_) if more_to_come => {
+                            Err(PreviewError::too_many_requests(String::new()))
+                        }
+                        _ => Ok(u32::try_from(new).unwrap_or(u32::MAX)),
+                    }
+                },
+                &|until| {
+                    on_event(match until {
+                        Some(until) => MoreEvent::Paused {
+                            site: site.clone(),
+                            until,
                         },
-                        on_pause: &|until| {
-                            on_event(match until {
-                                Some(until) => MoreEvent::Paused {
-                                    site: site.clone(),
-                                    until,
-                                },
-                                None => MoreEvent::Resumed,
-                            });
-                        },
-                        on_progress: &|progress| on_event(MoreEvent::Progress { progress }),
-                    },
-                )
-                .map_err(|error| with_sign_in_state(error, cookies, link))
-            }
+                        None => MoreEvent::Resumed,
+                    });
+                },
+                &|progress| on_event(MoreEvent::Progress { progress }),
+            ),
         };
         {
             let mut current = lock(&self.more);
@@ -777,6 +764,44 @@ fn with_site_wait(error: PreviewError, queue: &DownloadQueue, link: &str) -> Pre
     }
 }
 
+/// Reads additional pages of a listing (`Load More` / `Load New` / `Load All`) using `tools` and `settings`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_more_with_tools(
+    tools: &ToolManager,
+    settings: &Settings,
+    rule_id: Option<&str>,
+    more: &ListingMore,
+    read: MoreRead,
+    cancel: &CancelToken,
+    on_batch: &mut dyn FnMut(MoreItems) -> Result<u32, PreviewError>,
+    on_pause: &(dyn Fn(Option<i64>) + Sync),
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+) -> Result<(), PreviewError> {
+    let link = more.link.as_str();
+    let explicit_source = more.effective_cookie_source();
+    let rule_source = rule_cookie_source(settings, link, rule_id);
+    let cookies = CookieContext {
+        choice: settings.downloads.cookies_browser,
+        site_sources: &settings.downloads.site_cookie_sources,
+        rule_source: rule_source.as_ref(),
+        explicit_source: explicit_source.as_ref(),
+    };
+    let set = LinkTools::new(tools, cookies, link);
+    listing::read_more(
+        &set.videos(true, None),
+        &set.images(),
+        more,
+        read,
+        cancel,
+        listing::MoreSink {
+            on_batch,
+            on_pause,
+            on_progress,
+        },
+    )
+    .map_err(|error| with_sign_in_state(error, cookies, link))
+}
+
 /// Reads links for the pending links as the preview card does, with the tools set up and the cookies Settings picks.
 pub struct ToolReader {
     pub tools: Arc<ToolManager>,
@@ -877,6 +902,30 @@ impl LinkReader for ToolReader {
             Found::Listing(listing) => Ok(listing),
             Found::One(_) => Err(listing::not_listable(link)),
         }
+    }
+
+    fn read_more(
+        &self,
+        more: &ListingMore,
+        read: MoreRead,
+        rule_id: Option<&str>,
+        cancel: &CancelToken,
+        on_batch: &mut dyn FnMut(MoreItems) -> Result<u32, PreviewError>,
+        on_pause: &(dyn Fn(Option<i64>) + Sync),
+        on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ) -> Result<(), PreviewError> {
+        let settings = self.settings.get();
+        read_more_with_tools(
+            &self.tools,
+            &settings,
+            rule_id,
+            more,
+            read,
+            cancel,
+            on_batch,
+            on_pause,
+            on_progress,
+        )
     }
 }
 

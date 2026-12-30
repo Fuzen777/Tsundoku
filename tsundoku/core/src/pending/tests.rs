@@ -35,6 +35,18 @@ struct FakeReader {
     /// Answers for background profile pre-fetches (`read_listing`).
     listings: Mutex<HashMap<String, Result<Listing, PreviewError>>>,
     listing_reads: Mutex<Vec<String>>,
+    /// Batches returned by `read_more`, keyed by `more.link`.
+    more_batches: Mutex<HashMap<String, Vec<crate::listing::MoreItems>>>,
+    /// Optional error returned after `more_batches` are emitted.
+    more_errors: Mutex<HashMap<String, PreviewError>>,
+    /// Held `more.link` URLs wait until released or cancelled.
+    held_more: Mutex<HashSet<String>>,
+    /// Links currently running inside `read_more`, to verify serialization and parallelism.
+    active_more: Mutex<HashSet<String>>,
+    /// Observed max concurrent `read_more` calls across all links.
+    max_concurrent_more: AtomicUsize,
+    /// Every `more.link` that entered `read_more`, in order.
+    more_reads: Mutex<Vec<String>>,
 }
 
 impl FakeReader {
@@ -48,6 +60,40 @@ impl FakeReader {
 
     fn listing_reads(&self) -> Vec<String> {
         lock(&self.listing_reads).clone()
+    }
+
+    fn answer_more(
+        &self,
+        link: &str,
+        batches: Vec<crate::listing::MoreItems>,
+        error: Option<PreviewError>,
+    ) {
+        lock(&self.more_batches).insert(link.to_owned(), batches);
+        if let Some(error) = error {
+            lock(&self.more_errors).insert(link.to_owned(), error);
+        } else {
+            lock(&self.more_errors).remove(link);
+        }
+    }
+
+    fn hold_more(&self, link: &str) {
+        lock(&self.held_more).insert(link.to_owned());
+    }
+
+    fn release_more(&self, link: &str) {
+        lock(&self.held_more).remove(link);
+    }
+
+    fn more_reads(&self) -> Vec<String> {
+        lock(&self.more_reads).clone()
+    }
+
+    fn active_more_count(&self) -> usize {
+        lock(&self.active_more).len()
+    }
+
+    fn max_concurrent_more(&self) -> usize {
+        self.max_concurrent_more.load(Ordering::SeqCst)
     }
 
     fn hold(&self, link: &str) {
@@ -149,6 +195,49 @@ impl LinkReader for FakeReader {
             .cloned()
             .unwrap_or_else(|| Ok(sample_listing(link)))
     }
+
+    fn read_more(
+        &self,
+        more: &crate::listing::ListingMore,
+        _read: crate::listing::MoreRead,
+        _rule_id: Option<&str>,
+        cancel: &CancelToken,
+        on_batch: &mut dyn FnMut(crate::listing::MoreItems) -> Result<u32, PreviewError>,
+        _on_pause: &(dyn Fn(Option<i64>) + Sync),
+        on_progress: &(dyn Fn(crate::listing::ListingProgress) + Sync),
+    ) -> Result<(), PreviewError> {
+        let link = more.link.clone();
+        lock(&self.more_reads).push(link.clone());
+        let current = {
+            let mut active = lock(&self.active_more);
+            active.insert(link.clone());
+            active.len()
+        };
+        self.max_concurrent_more
+            .fetch_max(current, Ordering::SeqCst);
+        let result = (|| {
+            on_progress(crate::listing::ListingProgress::Connecting);
+            while lock(&self.held_more).contains(&link) {
+                if cancel.is_cancelled() {
+                    return Err(PreviewError::Cancelled);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            let batches = lock(&self.more_batches).remove(&link).unwrap_or_default();
+            for batch in batches {
+                if cancel.is_cancelled() {
+                    return Err(PreviewError::Cancelled);
+                }
+                on_batch(batch)?;
+            }
+            if let Some(error) = lock(&self.more_errors).remove(&link) {
+                return Err(error);
+            }
+            Ok(())
+        })();
+        lock(&self.active_more).remove(&link);
+        result
+    }
 }
 
 /// Every download fails at once, so the queue keeps what was added.
@@ -183,6 +272,8 @@ struct CountingListener {
     to_pick: Mutex<Vec<(String, Option<ListingKind>)>>,
     /// The options as each change saved them.
     options: Mutex<Vec<AddingSettings>>,
+    /// Live background Load More events received in order.
+    load_more_events: Mutex<Vec<PendingLoadMoreEvent>>,
 }
 
 impl PendingListener for CountingListener {
@@ -201,6 +292,10 @@ impl PendingListener for CountingListener {
 
     fn options_changed(&self, options: &AddingSettings) {
         lock(&self.options).push(*options);
+    }
+
+    fn load_more_event(&self, event: &PendingLoadMoreEvent) {
+        lock(&self.load_more_events).push(event.clone());
     }
 }
 
@@ -4667,4 +4762,286 @@ fn filters_pixiv_banned_tags_for_non_manual_origins_only() {
     );
     assert_eq!(test.link(pixiv_manual).unwrap().state, PendingState::Ready);
     assert_eq!(test.link(pixiv_sent).unwrap().state, PendingState::Ready);
+}
+
+fn test_more(url: &str, cursor: &str) -> crate::listing::ListingMore {
+    crate::listing::ListingMore {
+        link: url.to_owned(),
+        title: "Creator".to_owned(),
+        read: 1,
+        cursor: Some(cursor.to_owned()),
+        channel_id: None,
+        media: None,
+        cookie_source: None,
+        cookie_container: None,
+    }
+}
+
+fn test_saved_listing(url: &str, initial_id: &str) -> Listing {
+    Listing {
+        kind: ListingKind::Account,
+        url: url.to_owned(),
+        title: "Creator".to_owned(),
+        uploader: Some("Creator".to_owned()),
+        site_name: "pixiv.net".to_owned(),
+        thumbnail_url: None,
+        items: vec![ListedItem {
+            video: video_at(&format!("{url}/artworks/{initial_id}")),
+            approximate_date: None,
+            last_download: None,
+            in_queue: false,
+        }],
+        more: Some(test_more(url, "page-2")),
+        newest_only: true,
+        total: None,
+        media_total: None,
+        pace: None,
+        also_read: Vec::new(),
+        resolved_cookies: None,
+    }
+}
+
+#[test]
+fn background_load_more_persists_batches_and_streams_events() {
+    let test = Test::new();
+    let url = "https://www.pixiv.net/users/101";
+    let id = test.links.add_to_pick(url).unwrap();
+    test.links
+        .listings
+        .save(id, &test_saved_listing(url, "1"), 100)
+        .unwrap();
+
+    let next_more = test_more(url, "page-3");
+    let batch = crate::listing::MoreItems {
+        items: vec![
+            ListedItem {
+                video: video_at(&format!("{url}/artworks/2")),
+                approximate_date: None,
+                last_download: None,
+                in_queue: false,
+            },
+            ListedItem {
+                video: video_at(&format!("{url}/artworks/3")),
+                approximate_date: None,
+                last_download: None,
+                in_queue: false,
+            },
+        ],
+        more: Some(next_more),
+        total: Some(10),
+    };
+    test.reader.answer_more(url, vec![batch], None);
+
+    test.links
+        .load_more(id, test_more(url, "page-2"), crate::listing::MoreRead::Next)
+        .unwrap();
+
+    wait_until("background load more finishes", || {
+        lock(&test.listener.load_more_events)
+            .iter()
+            .any(|event| matches!(event, PendingLoadMoreEvent::Finished { id: event_id, .. } if *event_id == id))
+    });
+
+    let (saved, _) = test.links.listings.load(id).unwrap().unwrap();
+    assert_eq!(saved.items.len(), 3);
+    assert_eq!(saved.total, Some(10));
+    assert_eq!(
+        saved.more.as_ref().and_then(|more| more.cursor.as_deref()),
+        Some("page-3")
+    );
+    let link = test.link(url).unwrap();
+    assert_eq!(link.load_more_state, None);
+    assert_eq!(link.load_more_error, None);
+    assert_eq!(link.saved_listing.as_ref().unwrap().item_count, 3);
+    let events = lock(&test.listener.load_more_events);
+    assert!(events.iter().any(|event| matches!(event, PendingLoadMoreEvent::Items { id: event_id, batch } if *event_id == id && batch.items.len() == 2)));
+    assert!(events.iter().any(|event| matches!(event, PendingLoadMoreEvent::Finished { id: event_id, error: None, item_count: 3 } if *event_id == id)));
+}
+
+#[test]
+fn background_load_more_serializes_same_site_and_runs_different_sites_in_parallel() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| {
+            settings.downloads.at_once = 3;
+        })
+        .unwrap();
+
+    let yt_a = "https://www.youtube.com/@alpha/videos";
+    let yt_b = "https://www.youtube.com/@beta/videos";
+    let px_a = "https://www.pixiv.net/users/202";
+    let id_yt_a = test.links.add_to_pick(yt_a).unwrap();
+    let id_yt_b = test.links.add_to_pick(yt_b).unwrap();
+    let id_px_a = test.links.add_to_pick(px_a).unwrap();
+
+    test.reader.hold_more(yt_a);
+    test.reader.hold_more(px_a);
+
+    test.links
+        .load_more(
+            id_yt_a,
+            test_more(yt_a, "p2"),
+            crate::listing::MoreRead::All,
+        )
+        .unwrap();
+    test.links
+        .load_more(
+            id_yt_b,
+            test_more(yt_b, "p2"),
+            crate::listing::MoreRead::All,
+        )
+        .unwrap();
+    test.links
+        .load_more(
+            id_px_a,
+            test_more(px_a, "p2"),
+            crate::listing::MoreRead::All,
+        )
+        .unwrap();
+
+    wait_until("yt_a and px_a run concurrently while yt_b queues", || {
+        test.reader.active_more_count() == 2
+    });
+    assert_eq!(test.reader.max_concurrent_more(), 2);
+    assert_eq!(
+        test.links.load_more_status(id_yt_a).unwrap().state,
+        LoadMoreState::Loading
+    );
+    assert_eq!(
+        test.links.load_more_status(id_px_a).unwrap().state,
+        LoadMoreState::Loading
+    );
+    assert_eq!(
+        test.links.load_more_status(id_yt_b).unwrap().state,
+        LoadMoreState::Queued
+    );
+    assert!(!test.reader.more_reads().contains(&yt_b.to_owned()));
+
+    test.reader.release_more(yt_a);
+    test.reader.release_more(px_a);
+
+    wait_until("yt_b starts and finishes after yt_a releases", || {
+        test.links.load_more_status(id_yt_a).is_none()
+            && test.links.load_more_status(id_yt_b).is_none()
+            && test.links.load_more_status(id_px_a).is_none()
+            && test.reader.more_reads().contains(&yt_b.to_owned())
+    });
+}
+
+#[test]
+fn background_load_more_cancels_cleanly_on_stop_remove_picked_and_cookie_change() {
+    let test = Test::new();
+    let stop_url = "https://www.youtube.com/@stop/videos";
+    let remove_url = "https://www.pixiv.net/users/301";
+    let pick_url = "https://www.instagram.com/pick_user/";
+    let cookie_url = "https://www.tumblr.com/cookie_blog";
+
+    let stop_id = test.links.add_to_pick(stop_url).unwrap();
+    let remove_id = test.links.add_to_pick(remove_url).unwrap();
+    let pick_id = test.links.add_to_pick(pick_url).unwrap();
+    let cookie_id = test.links.add_to_pick(cookie_url).unwrap();
+
+    for url in [stop_url, remove_url, pick_url, cookie_url] {
+        test.reader.hold_more(url);
+    }
+    test.settings
+        .update(|settings| {
+            settings.downloads.at_once = 4;
+        })
+        .unwrap();
+
+    test.links
+        .load_more(
+            stop_id,
+            test_more(stop_url, "p2"),
+            crate::listing::MoreRead::All,
+        )
+        .unwrap();
+    test.links
+        .load_more(
+            remove_id,
+            test_more(remove_url, "p2"),
+            crate::listing::MoreRead::All,
+        )
+        .unwrap();
+    test.links
+        .load_more(
+            pick_id,
+            test_more(pick_url, "p2"),
+            crate::listing::MoreRead::All,
+        )
+        .unwrap();
+    test.links
+        .load_more(
+            cookie_id,
+            test_more(cookie_url, "p2"),
+            crate::listing::MoreRead::All,
+        )
+        .unwrap();
+
+    wait_until("all four load more jobs are active", || {
+        test.reader.active_more_count() == 4
+    });
+
+    test.links.cancel_load_more(&[stop_id]);
+    test.links.remove(&[remove_id]).unwrap();
+    test.links.picked(pick_id).unwrap();
+    test.links
+        .set_cookie_source(
+            cookie_id,
+            Some(crate::browsers::CookieSource {
+                browser: Some(crate::settings::CookiesBrowser::Zen),
+                profile: Some("default".to_owned()),
+                container: Some("Personal".to_owned()),
+            }),
+        )
+        .unwrap();
+
+    wait_until("all cancelled jobs stop", || {
+        test.reader.active_more_count() == 0
+            && test.links.load_more_status(stop_id).is_none()
+            && test.links.load_more_status(remove_id).is_none()
+            && test.links.load_more_status(pick_id).is_none()
+            && test.links.load_more_status(cookie_id).is_none()
+    });
+}
+
+#[test]
+fn background_load_more_records_errors_and_clears_on_retry() {
+    let test = Test::new();
+    let url = "https://www.pixiv.net/users/401";
+    let id = test.links.add_to_pick(url).unwrap();
+    test.reader.answer_more(
+        url,
+        Vec::new(),
+        Some(PreviewError::Failed {
+            detail: "network broke".to_owned(),
+        }),
+    );
+
+    test.links
+        .load_more(id, test_more(url, "p2"), crate::listing::MoreRead::Next)
+        .unwrap();
+
+    wait_until("error is recorded on pending link", || {
+        test.link(url)
+            .is_some_and(|link| link.load_more_state.is_none() && link.load_more_error.is_some())
+    });
+
+    assert_eq!(
+        test.link(url).unwrap().load_more_error,
+        Some(PreviewError::Failed {
+            detail: "network broke".to_owned(),
+        })
+    );
+
+    test.reader.answer_more(url, Vec::new(), None);
+    test.links
+        .load_more(id, test_more(url, "p2"), crate::listing::MoreRead::Next)
+        .unwrap();
+
+    wait_until("retry clears error", || {
+        test.link(url)
+            .is_some_and(|link| link.load_more_state.is_none() && link.load_more_error.is_none())
+    });
 }

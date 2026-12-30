@@ -202,6 +202,7 @@ pub async fn refresh_pending_listing(
         let watched = app.state::<Arc<WatchedSources>>();
         let pending = app.state::<Arc<PendingLinks>>();
         pending.cancel_prefetch(&[id]);
+        pending.cancel_load_more(&[id]);
         let source = cookie_source
             .and_then(CookieSource::normalized)
             .or_else(|| pending.cookie_source_of(id));

@@ -485,6 +485,42 @@ impl PreviewThumbnails {
         self.wake.notify_all();
     }
 
+    /// Appends item thumbnails loaded by background Load More / Load New / Load All for `pending_id` without dropping
+    /// already queued thumbnails, deduplicating and capping total queued thumbnails per listing at
+    /// `PREFETCH_THUMBNAIL_CAP`. Without a running worker (tests), nothing happens.
+    pub fn append_listing_soon(&self, pending_id: i64, urls: &[String]) {
+        if urls.is_empty() {
+            return;
+        }
+        let mut scheduler = lock(&self.scheduler);
+        if !scheduler.started || scheduler.stopped {
+            return;
+        }
+        let mut existing: HashSet<String> = scheduler
+            .low
+            .iter()
+            .filter(|(id, _)| *id == pending_id)
+            .map(|(_, url)| url.clone())
+            .collect();
+        if existing.len() >= PREFETCH_THUMBNAIL_CAP {
+            return;
+        }
+        let mut added = false;
+        for url in urls {
+            if existing.len() >= PREFETCH_THUMBNAIL_CAP {
+                break;
+            }
+            if url.is_empty() || validate_url(url).is_err() || !existing.insert(url.clone()) {
+                continue;
+            }
+            scheduler.low.push_back((pending_id, url.clone()));
+            added = true;
+        }
+        if added {
+            self.wake.notify_all();
+        }
+    }
+
     /// Drops any queued low-priority listing thumbnails for `pending_id`.
     pub fn cancel_listing(&self, pending_id: i64) {
         let mut scheduler = lock(&self.scheduler);
@@ -1802,6 +1838,49 @@ mod tests {
         assert!(folder.join(format!("{}.png", key_for(keep_b))).is_file());
         assert!(!folder.join(format!("{}.png", key_for(old_a))).exists());
         assert!(!folder.join(format!("{}.png", key_for(new_a))).exists());
+        previews.stop();
+    }
+
+    #[test]
+    fn append_listing_soon_keeps_existing_dedupes_and_caps() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("preview-thumbnails");
+        let database = Arc::new(Database::open_in_memory().unwrap());
+        let maker = FakeMaker::new(b"\x89PNG\r\n\x1a\nfake-png".to_vec());
+        let paused = Arc::new(AtomicBool::new(true));
+        let paused_flag = Arc::clone(&paused);
+        let previews = PreviewThumbnails::new(
+            Arc::clone(&database),
+            folder,
+            maker as Arc<dyn PreviewImageMaker>,
+        )
+        .with_pause_check(Arc::new(move || paused_flag.load(Ordering::SeqCst)));
+
+        previews.start_immediately();
+        let first = "https://cdn.example.com/item-0.png".to_owned();
+        let second = "https://cdn.example.com/item-1.png".to_owned();
+        previews.cache_listing_soon(31, std::slice::from_ref(&first));
+
+        let mut extra = vec![first.clone(), second.clone()];
+        for index in 2..(PREFETCH_THUMBNAIL_CAP + 10) {
+            extra.push(format!("https://cdn.example.com/item-{index}.png"));
+        }
+        previews.append_listing_soon(31, &extra);
+
+        let queued: Vec<String> = {
+            let scheduler = lock(&previews.scheduler);
+            scheduler
+                .low
+                .iter()
+                .filter(|(id, _)| *id == 31)
+                .map(|(_, url)| url.clone())
+                .collect()
+        };
+        assert_eq!(queued.len(), PREFETCH_THUMBNAIL_CAP);
+        assert_eq!(queued[0], first);
+        assert_eq!(queued[1], second);
+        let unique: HashSet<&String> = queued.iter().collect();
+        assert_eq!(unique.len(), PREFETCH_THUMBNAIL_CAP);
         previews.stop();
     }
 }

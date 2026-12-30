@@ -85,13 +85,14 @@ describe("pendingBatches", () => {
         link(1, "needsPicking", { savedListing: null }),
         link(2, "needsPicking", { savedListing: saved }),
         link(3, "needsPicking", { savedListing: null, prefetchState: "fetching" }),
+        link(5, "needsPicking", { savedListing: saved, loadMoreState: "loading" }),
         link(4, "ready", { preview: read(false, true) }),
       ]),
     ).toEqual([
       { kind: "prefetch", ids: [1], inline: false },
       { kind: "refetch", ids: [2], inline: false },
-      { kind: "copyLinks", ids: [1, 2, 3, 4], inline: false },
-      { kind: "remove", ids: [1, 2, 3, 4], inline: true },
+      { kind: "copyLinks", ids: [1, 2, 3, 5, 4], inline: false },
+      { kind: "remove", ids: [1, 2, 3, 5, 4], inline: true },
     ])
   })
 

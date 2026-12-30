@@ -84,6 +84,7 @@ import type { StartView } from "./bindings/StartView"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingMore } from "./bindings/ListingMore"
 import type { ListingProgress } from "./bindings/ListingProgress"
+import type { LoadMoreState } from "./bindings/LoadMoreState"
 import type { LongPathsNotice } from "./bindings/LongPathsNotice"
 import type { LongPathsStatus } from "./bindings/LongPathsStatus"
 import type { NotificationTarget } from "./bindings/NotificationTarget"
@@ -96,6 +97,8 @@ import type { Package } from "./bindings/Package"
 import type { PackageEditSummary } from "./bindings/PackageEditSummary"
 import type { PackagesOverview } from "./bindings/PackagesOverview"
 import type { PendingLink } from "./bindings/PendingLink"
+import type { PendingLoadMoreEvent } from "./bindings/PendingLoadMoreEvent"
+import type { PendingLoadMoreStatus } from "./bindings/PendingLoadMoreStatus"
 import type { PreparedPreview } from "./bindings/PreparedPreview"
 import type { PreviewDescriptor } from "./bindings/PreviewDescriptor"
 import type { PreviewSource } from "./bindings/PreviewSource"
@@ -269,6 +272,8 @@ const DOWNLOAD_PROGRESS_EVENT = "download-progress"
 const LONG_PATHS_NEEDED_EVENT = "long-paths-needed"
 /** Sent by the core with every pending link when they change. */
 const PENDING_CHANGED_EVENT = "pending-changed"
+/** Sent by the core with live events while a Pending link runs background Load More / Load New / Load All. */
+const PENDING_LOAD_MORE_EVENT = "pending-load-more"
 /** Sent with PackagesOverview whenever active or recent packages change. */
 const PACKAGES_CHANGED_EVENT = "packages-changed"
 /** Sent by the core with every torrent when they change. */
@@ -729,6 +734,24 @@ export function countListing(more: ListingMore, pendingId: number | null = null)
 export async function cancelLoadingMore(): Promise<void> {
   if (!isTauri()) return standIns.cancelLoadingMore()
   await invoke("cancel_loading_more")
+}
+
+/** Queues background Load More / Load New / Load All for a `NeedsPicking` Pending profile. */
+export function loadMorePendingListing(id: number, more: ListingMore, read: MoreRead): Promise<LoadMoreState> {
+  if (!isTauri()) return Promise.resolve("loading")
+  return invoke<LoadMoreState>("load_more_pending_listing", { id, more, read })
+}
+
+/** Cancels queued or active background Load More / Load New / Load All jobs for `ids`, keeping saved items. */
+export async function cancelPendingLoadMore(ids: number[]): Promise<void> {
+  if (!isTauri()) return
+  await invoke("cancel_pending_load_more", { ids })
+}
+
+/** Returns the live status of a queued or active background Load More job for picker re-attachment. */
+export function pendingLoadMoreStatus(id: number): Promise<PendingLoadMoreStatus | null> {
+  if (!isTauri()) return Promise.resolve(null)
+  return invoke<PendingLoadMoreStatus | null>("pending_load_more_status", { id })
 }
 
 /** Whether a link is a channel, playlist or account, from its address alone, or null. */
@@ -2481,6 +2504,11 @@ export function onTorrentProgress(handler: (progress: TorrentProgress[]) => void
 export function onPendingChanged(handler: (links: PendingLink[]) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(subscribeStandInPending(handler))
   return listen<PendingLink[]>(PENDING_CHANGED_EVENT, (event) => handler(event.payload))
+}
+
+export function onPendingLoadMore(handler: (event: PendingLoadMoreEvent) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<PendingLoadMoreEvent>(PENDING_LOAD_MORE_EVENT, (event) => handler(event.payload))
 }
 
 export function onDownloadProgress(handler: (event: DownloadProgressEvent) => void): Promise<UnlistenFn> {

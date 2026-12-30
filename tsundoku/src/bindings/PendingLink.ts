@@ -2,6 +2,7 @@
 import type { CookieSource } from "./CookieSource";
 import type { Creator } from "./Creator";
 import type { ListingKind } from "./ListingKind";
+import type { LoadMoreState } from "./LoadMoreState";
 import type { MirrorEntry } from "./MirrorEntry";
 import type { PendingListingSummary } from "./PendingListingSummary";
 import type { PendingState } from "./PendingState";
@@ -88,6 +89,14 @@ prefetchState?: PrefetchState,
  * Latest background profile pre-fetch failure, cleared once pre-fetch succeeds or is opened manually.
  */
 prefetchError?: PreviewError, 
+/**
+ * Live background Load More / Load New / Load All status for `NeedsPicking` entries, if queued or in flight.
+ */
+loadMoreState?: LoadMoreState, 
+/**
+ * Latest background Load More / Load New / Load All failure, cleared on retry, refresh, or success.
+ */
+loadMoreError?: PreviewError, 
 /**
  * Named package this link belongs to, if any (`packages`).
  */

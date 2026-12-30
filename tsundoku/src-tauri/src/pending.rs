@@ -9,11 +9,14 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browsers::CookieSource;
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::found_links::{self, FoundLinks};
-use tsundoku_core::listing::ListingKind;
+use tsundoku_core::listing::{ListingKind, ListingMore, MoreRead};
 use tsundoku_core::metadata::VideoInfo;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::pending::files::{self, LinkFileError, LinkFileKind};
-use tsundoku_core::pending::{AddedLinks, PendingLink, PendingLinks, PendingListener};
+use tsundoku_core::pending::{
+    AddedLinks, LoadMoreState, PendingLink, PendingLinks, PendingListener, PendingLoadMoreEvent,
+    PendingLoadMoreStatus,
+};
 use tsundoku_core::preview::PreviewService;
 use tsundoku_core::settings::AddingSettings;
 
@@ -25,6 +28,8 @@ const PENDING_CHANGED_EVENT: &str = "pending-changed";
 const ADDING_OPTIONS_CHANGED_EVENT: &str = "adding-options-changed";
 /// Sent when an incoming link folds into an existing Pending or Queue item as an alternate mirror.
 const MIRROR_FOLDED_EVENT: &str = "mirror-folded";
+/// Sent with live events while a Pending link runs background Load More / Load New / Load All.
+const PENDING_LOAD_MORE_EVENT: &str = "pending-load-more";
 
 type Pending<'a> = State<'a, Arc<PendingLinks>>;
 
@@ -57,6 +62,10 @@ impl PendingListener for EventListener {
 
     fn mirror_folded(&self, folded: &tsundoku_core::mirrors::FoldedMirror) {
         let _ = self.app.emit(MIRROR_FOLDED_EVENT, folded);
+    }
+
+    fn load_more_event(&self, event: &PendingLoadMoreEvent) {
+        let _ = self.app.emit(PENDING_LOAD_MORE_EVENT, event);
     }
 }
 
@@ -354,6 +363,29 @@ pub fn prefetch_pending_links(pending: Pending<'_>, ids: Vec<i64>, force_refresh
 #[tauri::command]
 pub fn cancel_pending_prefetch(pending: Pending<'_>, ids: Vec<i64>) {
     pending.cancel_prefetch(&ids);
+}
+
+/// Queues background Load More / Load New / Load All for a `NeedsPicking` Pending profile.
+#[tauri::command]
+pub fn load_more_pending_listing(
+    pending: Pending<'_>,
+    id: i64,
+    more: ListingMore,
+    read: MoreRead,
+) -> Result<LoadMoreState, DownloadError> {
+    pending.load_more(id, more, read)
+}
+
+/// Cancels queued or active background Load More / Load New / Load All jobs for `ids`, keeping saved items.
+#[tauri::command]
+pub fn cancel_pending_load_more(pending: Pending<'_>, ids: Vec<i64>) {
+    pending.cancel_load_more(&ids);
+}
+
+/// Returns the live status of a queued or active background Load More job for picker re-attachment.
+#[tauri::command]
+pub fn pending_load_more_status(pending: Pending<'_>, id: i64) -> Option<PendingLoadMoreStatus> {
+    pending.load_more_status(id)
 }
 
 /// Starts links: those read join the queue, the others once they're read.

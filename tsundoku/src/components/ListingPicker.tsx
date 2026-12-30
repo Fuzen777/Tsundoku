@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   ExternalLink,
   Film,
   Images,
@@ -21,10 +22,14 @@ import {
 import {
   addManyToQueue,
   cancelLoadingMore,
+  cancelPendingLoadMore,
   confirmWithUser,
   countListing,
   loadMoreOfListing,
+  loadMorePendingListing,
+  openPendingListing,
   openWebPage,
+  pendingLoadMoreStatus,
   refreshPendingListing,
   savePendingListingTicks,
   setPendingCookieSource,
@@ -108,6 +113,7 @@ import {
   useWatchedSources,
 } from "../queries"
 import { matchedPixivBannedTags } from "../pixivBannedTags"
+import { subscribePendingLoadMore } from "../pendingLoadMore"
 import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
 import { useOfferToast } from "../undo"
@@ -271,6 +277,7 @@ export function ListingPicker({
     listing.total === null && listing.more?.channelId ? "counting" : null,
   )
   const [loading, setLoading] = useState<Loading | null>(null)
+  const [loadQueued, setLoadQueued] = useState(false)
   const [loadProgress, setLoadProgress] = useState<ListingProgress | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshProgress, setRefreshProgress] = useState<ListingProgress | null>(null)
@@ -320,8 +327,12 @@ export function ListingPicker({
       ? matchedWatched.presetId
       : null
   const presetId = chosenId ?? watchedPresetId ?? presets?.defaultId ?? null
-  // Batches that arrive after the card closed are dropped; closing it stops the load.
+  // Batches that arrive after the card closed are dropped; closing a non-Pending preview stops its load, while a
+  // Pending listing's background Load More keeps running until finished or explicitly stopped.
   const open = useRef(true)
+  const pendingIdRef = useRef(pendingId)
+  const itemsCountRef = useRef(items.length)
+  const sawLoadEventRef = useRef(false)
   // Once Load New ends, the items listed before it, so the list can scroll to the first new one after them.
   const listedBeforeNew = useRef<ReadonlySet<string> | null>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -329,12 +340,101 @@ export function ListingPicker({
   const savingTicks = useRef(false)
   const queuedTicks = useRef<SavedTicks | null>(null)
   useEffect(() => {
+    pendingIdRef.current = pendingId
+  }, [pendingId])
+  useEffect(() => {
+    itemsCountRef.current = items.length
+  }, [items.length])
+  useEffect(() => {
     open.current = true
     return () => {
       open.current = false
-      void cancelLoadingMore()
+      if (pendingIdRef.current === null) void cancelLoadingMore()
     }
   }, [])
+
+  // Subscribe to background Load More events and re-attach to any job still queued or running for this Pending link.
+  useEffect(() => {
+    if (pendingId === null) return
+    let active = true
+    let sawEvent = false
+    let sawFinished = false
+    const applySaved = (saved: Awaited<ReturnType<typeof openPendingListing>>) => {
+      if (!active || !open.current || !saved) return
+      setShownListing(saved.listing)
+      setMore(saved.listing.more)
+      setTotal(saved.listing.total)
+      setSkipped(saved.skipped)
+      const refreshedSkipped = new Set(saved.skipped.map(keyOf))
+      const refreshedBanned = new Set(
+        saved.listing.items
+          .filter((item) => matchedPixivBannedTags(item.video, bannedPatternsRef.current).length > 0)
+          .map(itemKey),
+      )
+      setPicker((current) =>
+        withKeptTicks(pickerItems(saved.listing.items, refreshedSkipped, refreshedBanned), keptTicks(current)),
+      )
+    }
+    const unsubscribe = subscribePendingLoadMore(pendingId, (event) => {
+      if (!active || !open.current) return
+      sawEvent = true
+      sawLoadEventRef.current = true
+      if (event.kind === "items") {
+        setLoadQueued(false)
+        const batchBanned = new Set(
+          event.batch.items
+            .filter((item) => matchedPixivBannedTags(item.video, bannedPatternsRef.current).length > 0)
+            .map(itemKey),
+        )
+        setPicker((current) =>
+          withMoreItems(current, event.batch.items, shownListing.kind, skippedNow.current, batchBanned),
+        )
+        setMore(event.batch.more)
+        if (event.batch.total !== null) setTotal(event.batch.total)
+      } else if (event.kind === "progress") {
+        setLoadQueued(false)
+        setLoadProgress(event.progress)
+      } else if (event.kind === "paused") {
+        setLoadQueued(false)
+        setPause({ site: event.site, until: event.until })
+      } else if (event.kind === "resumed") {
+        setPause(null)
+      } else if (event.kind === "finished") {
+        sawFinished = true
+        setLoading(null)
+        setLoadQueued(false)
+        setLoadProgress(null)
+        setPause(null)
+        setStopping(false)
+        if (event.error) {
+          setLoadError(describePreviewError(event.error))
+        }
+        if (event.itemCount > itemsCountRef.current) {
+          void openPendingListing(pendingId).then(applySaved).catch(() => {})
+        }
+      }
+    })
+    void pendingLoadMoreStatus(pendingId).then((status) => {
+      if (!active || !open.current || !status || sawFinished) return
+      setLoading((current) => current ?? status.read.kind)
+      if (!sawEvent) {
+        setLoadQueued(status.state === "queued")
+        setLoadProgress(status.progress)
+        setPause(
+          status.pauseSite && status.pauseUntil !== null
+            ? { site: status.pauseSite, until: status.pauseUntil }
+            : null,
+        )
+      }
+      if (status.itemCount > itemsCountRef.current) {
+        void openPendingListing(pendingId).then(applySaved).catch(() => {})
+      }
+    })
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [pendingId, shownListing.kind])
 
   // While the link waits in Pending, what's ticked is kept for it in memory (for session Undo) and in SQLite across
   // restarts, along with the listing as loaded so far.
@@ -453,9 +553,30 @@ export function ListingPicker({
   async function load(read: MoreRead) {
     if (!more || loading || refreshing) return
     setLoading(read.kind)
+    setLoadQueued(false)
     setLoadProgress(null)
     setLoadError(null)
+    setStopping(false)
     listedBeforeNew.current = read.kind === "new" ? new Set(items.map(itemKey)) : null
+    if (pendingId !== null) {
+      sawLoadEventRef.current = false
+      try {
+        const state = await loadMorePendingListing(pendingId, more, read)
+        if (open.current && !sawLoadEventRef.current && state === "queued") {
+          setLoadQueued(true)
+        }
+      } catch (caught) {
+        if (open.current) {
+          if (!isCancelled(caught)) setLoadError(describePreviewError(caught))
+          setLoading(null)
+          setLoadQueued(false)
+          setLoadProgress(null)
+          setPause(null)
+          setStopping(false)
+        }
+      }
+      return
+    }
     try {
       await loadMoreOfListing(
         more,
@@ -474,7 +595,7 @@ export function ListingPicker({
         (waits) => {
           if (open.current) setPause(waits)
         },
-        pendingId,
+        null,
         (progress) => {
           if (open.current) setLoadProgress(progress)
         },
@@ -484,6 +605,7 @@ export function ListingPicker({
     } finally {
       if (open.current) {
         setLoading(null)
+        setLoadQueued(false)
         setLoadProgress(null)
         setPause(null)
         setStopping(false)
@@ -545,7 +667,8 @@ export function ListingPicker({
 
   function stop() {
     setStopping(true)
-    void cancelLoadingMore()
+    if (pendingId !== null) void cancelPendingLoadMore([pendingId])
+    else void cancelLoadingMore()
   }
 
   function handleWatchedKeepPicking(result: WatchedResult) {
@@ -706,6 +829,7 @@ export function ListingPicker({
   const loadRow = (more !== null || loading !== null || loadError !== null) && (
     <LoadRow
       loading={loading}
+      queued={loadQueued}
       loadProgress={loadProgress}
       kind={shownListing.kind}
       pause={loading === null ? null : pause}
@@ -1174,6 +1298,7 @@ function RefreshProgressBanner({ progress, kind }: { progress: ListingProgress |
 
 interface LoadRowProps {
   loading: Loading | null
+  queued: boolean
   loadProgress: ListingProgress | null
   kind: Listing["kind"]
   /** The site makes the load wait (X's limit on how far an account is listed at a time): it goes on by itself. */
@@ -1213,6 +1338,7 @@ interface LoadRowProps {
  */
 function LoadRow({
   loading,
+  queued,
   loadProgress,
   kind,
   pause,
@@ -1262,13 +1388,23 @@ function LoadRow({
             className={classes(
               "relative flex flex-col items-center gap-1",
               !pause &&
+                !queued &&
                 "w-full max-w-lg overflow-hidden rounded-lg border border-line bg-card px-4 pt-2.5 pb-[calc(0.625rem+var(--progress-bar-height,4px))]",
             )}
           >
             <div className="flex items-center gap-3">
-              {!pause && <Loader2 size={14} className="shrink-0 animate-spin text-accent" aria-hidden />}
+              {!pause &&
+                (queued ? (
+                  <Clock size={14} className="shrink-0 text-fg-secondary" aria-hidden />
+                ) : (
+                  <Loader2 size={14} className="shrink-0 animate-spin text-accent" aria-hidden />
+                ))}
               {pause ? (
                 <PausedStatus key={pause.until} pause={pause} />
+              ) : queued ? (
+                <p className="text-fg-secondary" role="status">
+                  {text.queuedToLoadMore}
+                </p>
               ) : (
                 <p className="text-fg-secondary tabular-nums" role="status">
                   {loading === "next" ? display.text : text.loadingAll(count, total, noun, fresh, media)}
@@ -1278,10 +1414,10 @@ function LoadRow({
                 {text.stopLoading}
               </Button>
             </div>
-            {!pause && loading !== "next" && loadProgress !== null && (
+            {!pause && !queued && loading !== "next" && loadProgress !== null && (
               <p className="text-xs text-fg-muted tabular-nums">{display.text}</p>
             )}
-            {!pause && <ProgressBar value={barFraction} label={display.text} />}
+            {!pause && !queued && <ProgressBar value={barFraction} label={display.text} />}
           </div>
           {note ? (
             <p className="max-w-xl text-center text-xs text-fg-secondary">{note}</p>

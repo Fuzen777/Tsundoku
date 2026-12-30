@@ -315,8 +315,8 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
             return
           }
           pickingFor.current = id
-          setPickingId(id)
-          void attachPendingListing(id)
+          await attachPendingListing(id)
+          if (pickingFor.current === id) setPickingId(id)
           return
         }
         if (current) {

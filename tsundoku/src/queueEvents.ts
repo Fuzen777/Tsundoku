@@ -8,6 +8,7 @@ import {
   onExactBandwidthSpeeds,
   onPackagesChanged,
   onPendingChanged,
+  onPendingLoadMore,
   onQueueChanged,
   onTorrentProgress,
   onTorrentsChanged,
@@ -28,6 +29,7 @@ import type { WatchedShow } from "./bindings/WatchedShow"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import { forgetPickersBut } from "./keptPickers"
 import { createLiveStore } from "./liveStore"
+import { dispatchPendingLoadMoreEvent } from "./pendingLoadMore"
 import { changeListArrangements } from "./queries"
 import { presentWatched, setHoldEnabled } from "./heldChecks"
 import { syncCheckWave } from "./watchedCheckWave"
@@ -129,6 +131,7 @@ export function trackQueue(queryClient: QueryClient): void {
     // A link that left Pending takes what its picker had ticked with it.
     forgetPickersBut(links.map((link) => link.id))
   })
+  void onPendingLoadMore(dispatchPendingLoadMoreEvent)
   void onPackagesChanged((overview) => {
     queryClient.setQueryData(queryKeys.packages, overview)
   })

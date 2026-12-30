@@ -101,8 +101,13 @@ export function pendingBatches(links: readonly PendingLink[]): PendingBatch[] {
   const fitting: Record<PendingBatchKind, PendingLink[]> = {
     start: links.filter(startsWithAll),
     downloadAgain: links.filter((link) => !!link.preview?.lastDownload && startsFromTile(link)),
-    prefetch: links.filter((link) => link.state === "needsPicking" && !link.prefetchState && !link.savedListing),
-    refetch: links.filter((link) => link.state === "needsPicking" && !link.prefetchState && Boolean(link.savedListing)),
+    prefetch: links.filter(
+      (link) => link.state === "needsPicking" && !link.prefetchState && !link.loadMoreState && !link.savedListing,
+    ),
+    refetch: links.filter(
+      (link) =>
+        link.state === "needsPicking" && !link.prefetchState && !link.loadMoreState && Boolean(link.savedListing),
+    ),
     tryAgain: links.filter((link) => link.state === "failed"),
     copyLinks: [...links],
     remove: [...links],

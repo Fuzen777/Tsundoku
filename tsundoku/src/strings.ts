@@ -1421,6 +1421,10 @@ export const strings = {
     prefetchQueued: "Queued to pre-fetch.",
     prefetching: "Pre-fetching…",
     prefetchFailed: (message: string) => `Pre-fetch failed: ${message}`,
+    loadMoreQueued: "Queued to load more.",
+    loadingMore: "Loading more…",
+    loadMoreFailed: (message: string) => `Loading more failed: ${message}`,
+    cancelLoadingMore: "Cancel Loading",
     inQueue: "Already in Downloads.",
     overwriteTitle: "Download Again?",
     overwriteMessage: (count: number) =>
@@ -1604,6 +1608,8 @@ export const strings = {
     },
     /** Fallback while Load More streams pages incrementally before the first page status arrives. */
     loadingMore: (noun: readonly [string, string]) => `Loading more ${noun[1]}…`,
+    /** Shown in the picker when a background Load More job is queued behind another listing on the same site. */
+    queuedToLoadMore: "Queued to load more…",
     /** While Load New or Load All reads: "Listing… 150 of 8,634 posts · 12 new". On an X account (`media`), whose count
      * is of photos and videos: "Listing… 150 posts · 212 of 372 photos & videos · 12 new", without "of 372" once the
      * posts listed hold as many or more. */

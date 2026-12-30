@@ -61,8 +61,10 @@ export function summarizePendingBatch(
   const videos = selected.filter(acceptsBatchPreset)
   const profiles = selected.filter((link) => link.state === "needsPicking")
   const activePrefetches = profiles.filter((link) => Boolean(link.prefetchState))
-  const unfetchedProfiles = profiles.filter((link) => !link.prefetchState && !link.savedListing)
-  const fetchedProfiles = profiles.filter((link) => !link.prefetchState && Boolean(link.savedListing))
+  const unfetchedProfiles = profiles.filter((link) => !link.prefetchState && !link.loadMoreState && !link.savedListing)
+  const fetchedProfiles = profiles.filter(
+    (link) => !link.prefetchState && !link.loadMoreState && Boolean(link.savedListing),
+  )
   const knownRuleIds = rules ? new Set(rules.map((rule) => rule.id)) : null
   const knownPresetIds = presets ? new Set(presets.presets.map((preset) => preset.id)) : null
 

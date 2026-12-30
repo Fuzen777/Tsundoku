@@ -69,6 +69,70 @@ pub enum PrefetchState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
+pub enum LoadMoreState {
+    /// Queued for background Load More / Load New / Load All.
+    Queued,
+    /// Currently loading additional listing pages in the background.
+    Loading,
+}
+
+/// Live events streamed while a Pending link runs background Load More / Load New / Load All.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum PendingLoadMoreEvent {
+    Items {
+        #[ts(type = "number")]
+        id: i64,
+        batch: Box<crate::listing::MoreItems>,
+    },
+    Progress {
+        #[ts(type = "number")]
+        id: i64,
+        progress: crate::listing::ListingProgress,
+    },
+    Paused {
+        #[ts(type = "number")]
+        id: i64,
+        site: String,
+        #[ts(type = "number")]
+        until: i64,
+    },
+    Resumed {
+        #[ts(type = "number")]
+        id: i64,
+    },
+    Finished {
+        #[ts(type = "number")]
+        id: i64,
+        error: Option<PreviewError>,
+        item_count: u32,
+    },
+}
+
+/// Snapshot of a queued or active background Load More / Load New / Load All job for picker re-attachment.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PendingLoadMoreStatus {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub state: LoadMoreState,
+    pub read: crate::listing::MoreRead,
+    pub progress: Option<crate::listing::ListingProgress>,
+    pub pause_site: Option<String>,
+    #[ts(type = "number | null")]
+    pub pause_until: Option<i64>,
+    pub item_count: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum PendingState {
     /// Waiting its turn to be read.
     Waiting,
@@ -145,6 +209,14 @@ pub struct PendingLink {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prefetch_error: Option<PreviewError>,
+    /// Live background Load More / Load New / Load All status for `NeedsPicking` entries, if queued or in flight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub load_more_state: Option<LoadMoreState>,
+    /// Latest background Load More / Load New / Load All failure, cleared on retry, refresh, or success.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub load_more_error: Option<PreviewError>,
     /// Named package this link belongs to, if any (`packages`).
     #[serde(default)]
     #[ts(type = "number | null")]
@@ -275,6 +347,21 @@ pub trait LinkReader: Send + Sync {
     ) -> Result<Listing, PreviewError> {
         Err(listing::not_listable(link))
     }
+
+    /// Reads additional pages of a listing (`Load More` / `Load New` / `Load All`) for a Pending link.
+    #[allow(clippy::too_many_arguments)]
+    fn read_more(
+        &self,
+        more: &crate::listing::ListingMore,
+        _read: crate::listing::MoreRead,
+        _rule_id: Option<&str>,
+        _cancel: &CancelToken,
+        _on_batch: &mut dyn FnMut(crate::listing::MoreItems) -> Result<u32, PreviewError>,
+        _on_pause: &(dyn Fn(Option<i64>) + Sync),
+        _on_progress: &(dyn Fn(crate::listing::ListingProgress) + Sync),
+    ) -> Result<(), PreviewError> {
+        Err(listing::not_listable(&more.link))
+    }
 }
 
 /// Told when the pending links change, to pass them on to the UI.
@@ -295,6 +382,9 @@ pub trait PendingListener: Send + Sync {
 
     /// An incoming link folded into an existing Pending link or Queue item as an alternate mirror (`TSUN-121`).
     fn mirror_folded(&self, _folded: &crate::mirrors::FoldedMirror) {}
+
+    /// Live event streamed while a Pending link runs background Load More / Load New / Load All.
+    fn load_more_event(&self, _event: &PendingLoadMoreEvent) {}
 }
 
 /// What the pending links use.
@@ -430,6 +520,24 @@ struct PrefetchJob {
     manual: bool,
 }
 
+/// A queued background Load More / Load New / Load All request for a `NeedsPicking` Pending profile.
+#[derive(Debug, Clone)]
+struct LoadMoreJob {
+    id: i64,
+    more: crate::listing::ListingMore,
+    read: crate::listing::MoreRead,
+}
+
+/// Live state of an active background Load More / Load New / Load All worker.
+struct ActiveLoadMore {
+    site: String,
+    read: crate::listing::MoreRead,
+    cancel: CancelToken,
+    progress: Option<crate::listing::ListingProgress>,
+    pause_site: Option<String>,
+    pause_until: Option<i64>,
+}
+
 struct RemovedEntry {
     entry: Entry,
     was_removed_before: bool,
@@ -446,6 +554,12 @@ struct Contents {
     prefetching: HashMap<i64, ActiveRead>,
     /// Last background pre-fetch error per `NeedsPicking` entry, cleared on retry, manual open, or success.
     prefetch_errors: HashMap<i64, PreviewError>,
+    /// Background Load More / Load New / Load All jobs waiting their turn per site.
+    load_more_queue: VecDeque<LoadMoreJob>,
+    /// Profiles currently loading additional listing pages in the background, keyed by entry ID.
+    loading_more: HashMap<i64, ActiveLoadMore>,
+    /// Last background Load More error per `NeedsPicking` entry, cleared on retry, refresh, or success.
+    load_more_errors: HashMap<i64, PreviewError>,
     /// When the next link on each site that limits how fast it's read (Instagram, and X, Pixiv or Tumblr with a pause
     /// set) may be read.
     paced_until: HashMap<PacedSite, Instant>,
@@ -519,12 +633,24 @@ impl PendingLinks {
 
     /// Every link, oldest first, with what the history and the queue say about it now.
     pub fn list(&self) -> Vec<PendingLink> {
-        let (entries, queued, fetching, errors) = {
+        let (entries, queued, fetching, errors, more_queued, more_loading, more_errors) = {
             let state = lock(&self.state);
             let queued: HashSet<i64> = state.prefetch_queue.iter().map(|job| job.id).collect();
             let fetching: HashSet<i64> = state.prefetching.keys().copied().collect();
             let errors = state.prefetch_errors.clone();
-            (state.entries.clone(), queued, fetching, errors)
+            let more_queued: HashSet<i64> =
+                state.load_more_queue.iter().map(|job| job.id).collect();
+            let more_loading: HashSet<i64> = state.loading_more.keys().copied().collect();
+            let more_errors = state.load_more_errors.clone();
+            (
+                state.entries.clone(),
+                queued,
+                fetching,
+                errors,
+                more_queued,
+                more_loading,
+                more_errors,
+            )
         };
         if entries.is_empty() {
             return Vec::new();
@@ -595,11 +721,21 @@ impl PendingLinks {
                     None
                 };
                 let prefetch_error = errors.get(&id).cloned();
+                let load_more_state = if more_loading.contains(&id) {
+                    Some(LoadMoreState::Loading)
+                } else if more_queued.contains(&id) {
+                    Some(LoadMoreState::Queued)
+                } else {
+                    None
+                };
+                let load_more_error = more_errors.get(&id).cloned();
                 self.present(
                     entry,
                     summary,
                     prefetch_state,
                     prefetch_error,
+                    load_more_state,
+                    load_more_error,
                     last_download,
                     in_queue,
                     removed_before,
@@ -1232,9 +1368,20 @@ impl PendingLinks {
     pub fn prefetch(&self, ids: &[i64], force_refresh: bool) -> usize {
         let mut queued = 0;
         let mut cancel_thumbnails = Vec::new();
+        let mut cancelled_queued_more = Vec::new();
         {
             let mut state = lock(&self.state);
             for &id in ids {
+                if force_refresh {
+                    let is_picking = state
+                        .entries
+                        .iter()
+                        .any(|entry| entry.id == id && entry.state == PendingState::NeedsPicking);
+                    if is_picking {
+                        let (_, dequeued) = self.drop_load_more_for(&mut state, &[id]);
+                        cancelled_queued_more.extend(dequeued);
+                    }
+                }
                 if self.queue_prefetch_if_needed(&mut state, id, force_refresh, true) {
                     queued += 1;
                     if force_refresh {
@@ -1249,6 +1396,15 @@ impl PendingLinks {
             for id in cancel_thumbnails {
                 previews.cancel_listing(id);
             }
+        }
+        for id in cancelled_queued_more {
+            let item_count = self.listing_item_count(id);
+            self.listener
+                .load_more_event(&PendingLoadMoreEvent::Finished {
+                    id,
+                    error: None,
+                    item_count,
+                });
         }
         if queued > 0 {
             self.wake.notify_all();
@@ -1274,6 +1430,110 @@ impl PendingLinks {
         }
     }
 
+    /// Queues background Load More / Load New / Load All for a `NeedsPicking` Pending profile so it keeps running
+    /// per site if the picker closes and persists every batch to `pending_listings`.
+    pub fn load_more(
+        &self,
+        id: i64,
+        more: crate::listing::ListingMore,
+        read: crate::listing::MoreRead,
+    ) -> Result<LoadMoreState, DownloadError> {
+        let result = {
+            let mut state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            if entry.state != PendingState::NeedsPicking {
+                return Err(DownloadError::WrongState);
+            }
+            if state.loading_more.contains_key(&id) {
+                return Ok(LoadMoreState::Loading);
+            }
+            self.drop_prefetch_for(&mut state, &[id]);
+            state.load_more_errors.remove(&id);
+            if let Some(existing) = state.load_more_queue.iter_mut().find(|job| job.id == id) {
+                existing.more = more;
+                existing.read = read;
+            } else {
+                state
+                    .load_more_queue
+                    .push_back(LoadMoreJob { id, more, read });
+            }
+            LoadMoreState::Queued
+        };
+        self.wake.notify_all();
+        self.notify();
+        Ok(result)
+    }
+
+    /// Cancels queued or active background Load More / Load New / Load All jobs for `ids`, keeping already saved items.
+    pub fn cancel_load_more(&self, ids: &[i64]) {
+        let (changed, dequeued) = {
+            let mut state = lock(&self.state);
+            self.drop_load_more_for(&mut state, ids)
+        };
+        for id in dequeued {
+            let item_count = self.listing_item_count(id);
+            self.listener
+                .load_more_event(&PendingLoadMoreEvent::Finished {
+                    id,
+                    error: None,
+                    item_count,
+                });
+        }
+        if changed {
+            self.wake.notify_all();
+            self.notify();
+        }
+    }
+
+    /// Returns the live status of a queued or active background Load More job for picker re-attachment.
+    pub fn load_more_status(&self, id: i64) -> Option<PendingLoadMoreStatus> {
+        let status = {
+            let state = lock(&self.state);
+            if let Some(active) = state.loading_more.get(&id) {
+                Some(PendingLoadMoreStatus {
+                    id,
+                    state: LoadMoreState::Loading,
+                    read: active.read,
+                    progress: active.progress.clone(),
+                    pause_site: active.pause_site.clone(),
+                    pause_until: active.pause_until,
+                    item_count: 0,
+                })
+            } else {
+                state
+                    .load_more_queue
+                    .iter()
+                    .find(|job| job.id == id)
+                    .map(|job| PendingLoadMoreStatus {
+                        id,
+                        state: LoadMoreState::Queued,
+                        read: job.read,
+                        progress: None,
+                        pause_site: None,
+                        pause_until: None,
+                        item_count: 0,
+                    })
+            }
+        }?;
+        let item_count = self.listing_item_count(id);
+        Some(PendingLoadMoreStatus {
+            item_count,
+            ..status
+        })
+    }
+
+    fn listing_item_count(&self, id: i64) -> u32 {
+        self.listings
+            .summaries()
+            .ok()
+            .and_then(|summaries| summaries.get(&id).map(|summary| summary.item_count))
+            .unwrap_or(0)
+    }
+
     fn queue_prefetch_if_needed(
         &self,
         state: &mut Contents,
@@ -1287,7 +1547,10 @@ impl PendingLinks {
         if entry.state != PendingState::NeedsPicking {
             return false;
         }
-        if state.prefetching.contains_key(&id) {
+        if state.prefetching.contains_key(&id)
+            || state.loading_more.contains_key(&id)
+            || state.load_more_queue.iter().any(|job| job.id == id)
+        {
             return false;
         }
         if let Some(existing) = state.prefetch_queue.iter_mut().find(|job| job.id == id) {
@@ -1334,6 +1597,33 @@ impl PendingLinks {
             }
         }
         changed
+    }
+
+    /// Cancels queued or active background Load More jobs for `ids`, returning `(changed, dequeued_ids)` so callers
+    /// can emit `Finished` outside the state lock for jobs that never started running.
+    fn drop_load_more_for(&self, state: &mut Contents, ids: &[i64]) -> (bool, Vec<i64>) {
+        let mut changed = false;
+        let mut dequeued = Vec::new();
+        let mut kept = VecDeque::with_capacity(state.load_more_queue.len());
+        while let Some(job) = state.load_more_queue.pop_front() {
+            if ids.contains(&job.id) {
+                dequeued.push(job.id);
+                changed = true;
+            } else {
+                kept.push_back(job);
+            }
+        }
+        state.load_more_queue = kept;
+        for id in ids {
+            if let Some(active) = state.loading_more.get(id) {
+                active.cancel.cancel();
+                changed = true;
+            }
+            if state.load_more_errors.remove(id).is_some() {
+                changed = true;
+            }
+        }
+        (changed, dequeued)
     }
 
     /// Starts every link Start All would (`starts_with_all`), each video with its own preset or `preset_id`. How many
@@ -1571,6 +1861,7 @@ impl PendingLinks {
                 }
             }
             self.drop_prefetch_for(&mut state, ids);
+            let _ = self.drop_load_more_for(&mut state, ids);
             for id in ids {
                 self.store.delete(*id)?;
             }
@@ -1985,6 +2276,7 @@ impl PendingLinks {
                 return Ok(());
             };
             self.drop_prefetch_for(&mut state, &[id]);
+            let _ = self.drop_load_more_for(&mut state, &[id]);
             self.store.delete(id)?;
             let _ = self.listings.forget(id);
             let entry = state.entries.remove(index);
@@ -2211,6 +2503,7 @@ impl PendingLinks {
             };
             if changed {
                 self.drop_prefetch_for(&mut state, &[id]);
+                let _ = self.drop_load_more_for(&mut state, &[id]);
             }
             changed
         };
@@ -2810,18 +3103,24 @@ impl PendingLinks {
             .clamp(1, crate::downloads::MAX_AT_ONCE as usize)
     }
 
-    /// Picks up to `max_concurrent_reads` links or background profile pre-fetches from distinct idle sites, skipping
-    /// paced sites whose pause is still running, sites holding back after "too many requests", and automatic pre-fetches
-    /// while downloads are paused (`Pause Everything`). Marks them `Reading` / `Fetching` together.
-    fn next_batch_to_read(&self) -> (Vec<Turn>, Vec<PrefetchTurn>) {
+    /// Picks up to `max_concurrent_reads` background load-more jobs, links, or background profile pre-fetches from
+    /// distinct idle sites, skipping paced sites whose pause is still running, sites holding back after "too many
+    /// requests", and automatic pre-fetches while downloads are paused (`Pause Everything`). Marks them
+    /// `Loading` / `Reading` / `Fetching` together.
+    fn next_batch_to_read(&self) -> (Vec<Turn>, Vec<PrefetchTurn>, Vec<LoadMoreTurn>) {
         let limit = self.max_concurrent_reads();
         let downloads_paused = self.settings.get().paused.downloads;
         let now = Instant::now();
         let mut turns = Vec::new();
         let mut prefetches = Vec::new();
+        let mut load_mores = Vec::new();
         {
             let mut state = lock(&self.state);
-            while state.reading.len() + state.prefetching.len() < limit {
+            while state.reading.len() + state.prefetching.len() + state.loading_more.len() < limit {
+                if let Some(turn) = next_load_more(&mut state, now, |link| self.site_waits(link)) {
+                    load_mores.push(turn);
+                    continue;
+                }
                 if let Some(index) = readable(&state, now, |link| self.site_waits(link)) {
                     let entry = &mut state.entries[index];
                     entry.state = PendingState::Reading;
@@ -2855,21 +3154,22 @@ impl PendingLinks {
                 break;
             }
         }
-        if !turns.is_empty() || !prefetches.is_empty() {
+        if !turns.is_empty() || !prefetches.is_empty() || !load_mores.is_empty() {
             self.notify();
         }
-        (turns, prefetches)
+        (turns, prefetches, load_mores)
     }
 
-    /// Waits until a read or pre-fetch slot is free for an eligible item: one is added or queued, one finishes, a
-    /// paced site's pause ends, or a second goes by.
+    /// Waits until a read, load-more, or pre-fetch slot is free for an eligible item: one is added or queued, one
+    /// finishes, a paced site's pause ends, or a second goes by.
     fn wait_for_work(&self) {
         let limit = self.max_concurrent_reads();
         let downloads_paused = self.settings.get().paused.downloads;
         let state = lock(&self.state);
         let now = Instant::now();
-        if state.reading.len() + state.prefetching.len() < limit
-            && (readable(&state, now, |link| self.site_waits(link)).is_some()
+        if state.reading.len() + state.prefetching.len() + state.loading_more.len() < limit
+            && (has_ready_load_more(&state, now, |link| self.site_waits(link))
+                || readable(&state, now, |link| self.site_waits(link)).is_some()
                 || has_ready_prefetch(&state, now, downloads_paused, |link| self.site_waits(link)))
         {
             return;
@@ -3672,6 +3972,198 @@ impl PendingLinks {
         self.notify();
     }
 
+    /// Runs background Load More / Load New / Load All for one `NeedsPicking` Pending profile off-lock, persisting
+    /// every batch to `pending_listings`, queueing low-priority thumbnails, and streaming live events.
+    fn run_load_more(&self, turn: &LoadMoreTurn) {
+        struct FinishLoadMore<'a> {
+            links: &'a PendingLinks,
+            id: i64,
+            finished_sent: bool,
+        }
+        impl Drop for FinishLoadMore<'_> {
+            fn drop(&mut self) {
+                {
+                    let mut state = lock(&self.links.state);
+                    state.loading_more.remove(&self.id);
+                }
+                self.links.wake.notify_all();
+                if !self.finished_sent {
+                    let item_count = self.links.listing_item_count(self.id);
+                    self.links
+                        .listener
+                        .load_more_event(&PendingLoadMoreEvent::Finished {
+                            id: self.id,
+                            error: None,
+                            item_count,
+                        });
+                    self.links.notify();
+                }
+            }
+        }
+        let mut finish = FinishLoadMore {
+            links: self,
+            id: turn.id,
+            finished_sent: false,
+        };
+
+        let shown_site = listing::shown_site(&turn.more.link);
+        debug_log::write(
+            Area::Pending,
+            format_args!("#{} {} loading more ({:?})", turn.id, turn.link, turn.read),
+        );
+        let outcome = self.reader.read_more(
+            &turn.more,
+            turn.read,
+            turn.rule_id.as_deref(),
+            &turn.cancel,
+            &mut |mut batch| {
+                let still_picking = {
+                    let state = lock(&self.state);
+                    !turn.cancel.is_cancelled()
+                        && state.entries.iter().any(|entry| {
+                            entry.id == turn.id && entry.state == PendingState::NeedsPicking
+                        })
+                };
+                if !still_picking {
+                    return Err(PreviewError::Cancelled);
+                }
+                listing::mark_items(
+                    &mut batch.items,
+                    |site, id| self.history.last_download(site, id),
+                    |site, id| self.queue.contains(site, id),
+                )
+                .map_err(|error| PreviewError::Failed {
+                    detail: error.to_string(),
+                })?;
+                let more_to_come = batch.more.is_some();
+                let new_count = batch
+                    .items
+                    .iter()
+                    .filter(|item| item.last_download.is_none() && !item.in_queue)
+                    .count();
+                let _ = self
+                    .listings
+                    .add_batch(turn.id, &batch, seconds_since_epoch());
+                let thumb_urls: Vec<String> = batch
+                    .items
+                    .iter()
+                    .filter_map(|item| item.video.thumbnail_url.clone())
+                    .collect();
+                if !thumb_urls.is_empty()
+                    && let Some(previews) = crate::preview_thumbnails::previews()
+                {
+                    previews.append_listing_soon(turn.id, &thumb_urls);
+                }
+                self.notify();
+                self.listener.load_more_event(&PendingLoadMoreEvent::Items {
+                    id: turn.id,
+                    batch: Box::new(batch),
+                });
+                match self.queue.site_wait(&turn.more.link) {
+                    Some(_) if more_to_come => Err(PreviewError::too_many_requests(String::new())),
+                    _ => Ok(u32::try_from(new_count).unwrap_or(u32::MAX)),
+                }
+            },
+            &|until| {
+                {
+                    let mut state = lock(&self.state);
+                    if let Some(active) = state.loading_more.get_mut(&turn.id) {
+                        match until {
+                            Some(ts) => {
+                                active.pause_site = Some(shown_site.clone());
+                                active.pause_until = Some(ts);
+                            }
+                            None => {
+                                active.pause_site = None;
+                                active.pause_until = None;
+                            }
+                        }
+                    }
+                }
+                let event = match until {
+                    Some(ts) => PendingLoadMoreEvent::Paused {
+                        id: turn.id,
+                        site: shown_site.clone(),
+                        until: ts,
+                    },
+                    None => PendingLoadMoreEvent::Resumed { id: turn.id },
+                };
+                self.listener.load_more_event(&event);
+            },
+            &|progress| {
+                {
+                    let mut state = lock(&self.state);
+                    if let Some(active) = state.loading_more.get_mut(&turn.id) {
+                        active.progress = Some(progress.clone());
+                    }
+                }
+                self.listener
+                    .load_more_event(&PendingLoadMoreEvent::Progress {
+                        id: turn.id,
+                        progress,
+                    });
+            },
+        );
+        let final_error = match outcome {
+            Ok(()) => {
+                self.queue.site_worked(&turn.more.link);
+                None
+            }
+            Err(PreviewError::Cancelled) => None,
+            Err(PreviewError::TooManyRequests { detail, .. }) => {
+                let wait = self
+                    .queue
+                    .site_wait(&turn.more.link)
+                    .or_else(|| self.queue.slow_down(&turn.more.link));
+                Some(PreviewError::TooManyRequests {
+                    detail,
+                    site: wait.as_ref().map(|wait| wait.site.clone()),
+                    until: wait.map(|wait| wait.until),
+                })
+            }
+            Err(error) => Some(error),
+        };
+        let settings = self.settings.get();
+        {
+            let mut state = lock(&self.state);
+            state.loading_more.remove(&turn.id);
+            if let (Some(site), Some(pause)) = (
+                sites::paced_site(&turn.more.link),
+                settings.downloads.pause_for(&turn.more.link),
+            ) {
+                state
+                    .paced_until
+                    .insert(site, Instant::now() + pause.random());
+            }
+            let still_picking = state
+                .entries
+                .iter()
+                .any(|entry| entry.id == turn.id && entry.state == PendingState::NeedsPicking);
+            if turn.cancel.is_cancelled() || !still_picking {
+                state.load_more_errors.remove(&turn.id);
+            } else if let Some(error) = &final_error {
+                state.load_more_errors.insert(turn.id, error.clone());
+            } else {
+                state.load_more_errors.remove(&turn.id);
+            }
+        }
+        finish.finished_sent = true;
+        let item_count = self.listing_item_count(turn.id);
+        let emitted_error = if turn.cancel.is_cancelled() {
+            None
+        } else {
+            final_error
+        };
+        self.listener
+            .load_more_event(&PendingLoadMoreEvent::Finished {
+                id: turn.id,
+                error: emitted_error,
+                item_count,
+            });
+        self.wake.notify_all();
+        self.notify();
+    }
+
     /// Whether the queue or the history has the video (or one of its mirrors) already.
     fn has_video(&self, video: &VideoInfo) -> bool {
         self.queue.contains_video_or_mirror(video, &[])
@@ -3739,13 +4231,16 @@ impl PendingLinks {
         saved_listing: Option<PendingListingSummary>,
         prefetch_state: Option<PrefetchState>,
         prefetch_error: Option<PreviewError>,
+        load_more_state: Option<LoadMoreState>,
+        load_more_error: Option<PreviewError>,
         last_download: Option<crate::history::PastDownload>,
         in_queue: bool,
         removed_before: bool,
         download_right_away: bool,
     ) -> PendingLink {
         let hold = (entry.state == PendingState::Waiting
-            || prefetch_state == Some(PrefetchState::Queued))
+            || prefetch_state == Some(PrefetchState::Queued)
+            || load_more_state == Some(LoadMoreState::Queued))
         .then(|| self.queue.site_wait(&entry.link))
         .flatten();
         let custom_name = entry.custom_name;
@@ -3796,6 +4291,8 @@ impl PendingLinks {
             custom_name,
             prefetch_state,
             prefetch_error,
+            load_more_state,
+            load_more_error,
             package_id: entry.package_id,
             cookie_source,
             removed_before,
@@ -3853,13 +4350,21 @@ impl PendingLinks {
     }
 }
 
-/// Schedules waiting links and background profile pre-fetches across distinct idle sites while pending links exist.
+/// Schedules waiting links, background Load More jobs, and background profile pre-fetches across distinct idle sites.
 fn read_links(links: &Weak<PendingLinks>) {
     while let Some(links) = links.upgrade() {
-        let (turns, prefetches) = links.next_batch_to_read();
-        if turns.is_empty() && prefetches.is_empty() {
+        let (turns, prefetches, load_mores) = links.next_batch_to_read();
+        if turns.is_empty() && prefetches.is_empty() && load_mores.is_empty() {
             links.wait_for_work();
             continue;
+        }
+        for turn in load_mores {
+            let worker = Arc::downgrade(&links);
+            thread::spawn(move || {
+                if let Some(links) = worker.upgrade() {
+                    links.run_load_more(&turn);
+                }
+            });
         }
         for turn in turns {
             let worker = Arc::downgrade(&links);
@@ -3947,14 +4452,94 @@ struct PrefetchTurn {
     cancel: CancelToken,
 }
 
-/// Sites currently occupied by either a link read or a profile pre-fetch.
+struct LoadMoreTurn {
+    id: i64,
+    link: String,
+    more: crate::listing::ListingMore,
+    read: crate::listing::MoreRead,
+    rule_id: Option<String>,
+    cancel: CancelToken,
+}
+
+/// Sites currently occupied by a link read, a profile pre-fetch, or a background Load More job.
 fn busy_sites_set(state: &Contents) -> HashSet<&str> {
     state
         .reading
         .values()
         .chain(state.prefetching.values())
         .map(|active| active.site.as_str())
+        .chain(
+            state
+                .loading_more
+                .values()
+                .map(|active| active.site.as_str()),
+        )
         .collect()
+}
+
+fn has_ready_load_more(state: &Contents, now: Instant, site_waits: impl Fn(&str) -> bool) -> bool {
+    let busy_sites = busy_sites_set(state);
+    state.load_more_queue.iter().any(|job| {
+        state
+            .entries
+            .iter()
+            .find(|entry| entry.id == job.id && entry.state == PendingState::NeedsPicking)
+            .is_some_and(|entry| {
+                !busy_sites.contains(site_key(&entry.link).as_str())
+                    && paced_site_ready(state, &entry.link, now)
+                    && !site_waits(&entry.link)
+            })
+    })
+}
+
+fn next_load_more(
+    state: &mut Contents,
+    now: Instant,
+    site_waits: impl Fn(&str) -> bool,
+) -> Option<LoadMoreTurn> {
+    state.load_more_queue.retain(|job| {
+        state
+            .entries
+            .iter()
+            .any(|entry| entry.id == job.id && entry.state == PendingState::NeedsPicking)
+    });
+    let busy_sites = busy_sites_set(state);
+    let position = state.load_more_queue.iter().position(|job| {
+        state
+            .entries
+            .iter()
+            .find(|entry| entry.id == job.id)
+            .is_some_and(|entry| {
+                !busy_sites.contains(site_key(&entry.link).as_str())
+                    && paced_site_ready(state, &entry.link, now)
+                    && !site_waits(&entry.link)
+            })
+    })?;
+    let job = state.load_more_queue.remove(position)?;
+    let entry = state.entries.iter().find(|entry| entry.id == job.id)?;
+    let link = entry.link.clone();
+    let rule_id = entry.rule_id.clone();
+    let cancel = CancelToken::new();
+    let site = site_key(&link);
+    state.loading_more.insert(
+        job.id,
+        ActiveLoadMore {
+            site,
+            read: job.read,
+            cancel: cancel.clone(),
+            progress: None,
+            pause_site: None,
+            pause_until: None,
+        },
+    );
+    Some(LoadMoreTurn {
+        id: job.id,
+        link,
+        more: job.more,
+        read: job.read,
+        rule_id,
+        cancel,
+    })
 }
 
 fn paced_site_ready(state: &Contents, link: &str, now: Instant) -> bool {

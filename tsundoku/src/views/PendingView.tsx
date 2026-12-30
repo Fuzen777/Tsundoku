@@ -31,6 +31,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import {
+  cancelPendingLoadMore,
   cancelPendingPrefetch,
   confirmWithUser,
   dissolvePackage,
@@ -1100,7 +1101,8 @@ function PendingRow({
       .finally(() => setInspectingZip(false))
   }
   const nothingPicked = video !== null && nothingPickedIn(video)
-  const hold = link.state === "waiting" || link.prefetchState === "queued" ? link.hold : null
+  const hold =
+    link.state === "waiting" || link.prefetchState === "queued" || link.loadMoreState === "queued" ? link.hold : null
   const holdTimeLeft = useTimeLeft(hold?.until ?? null)
   const menu = useContextMenu()
 
@@ -1379,19 +1381,37 @@ function PendingRow({
                 <ListChecks size={12} className="shrink-0" />
                 {strings.pending.toPick[link.listing ?? "other"]}
               </p>
-              {link.prefetchState === "fetching" && (
+              {link.loadMoreState === "loading" && (
+                <p className="flex items-center gap-1.5 text-xs text-accent">
+                  <Loader2 size={12} className="shrink-0 animate-spin" />
+                  {strings.pending.loadingMore}
+                </p>
+              )}
+              {link.loadMoreState === "queued" && (
+                <p className="flex items-center gap-1.5 text-xs text-fg-secondary">
+                  <Clock size={12} className="shrink-0" />
+                  {strings.pending.loadMoreQueued}
+                </p>
+              )}
+              {!link.loadMoreState && link.loadMoreError && (
+                <p className="flex items-center gap-1.5 text-xs text-warning">
+                  <CircleAlert size={12} className="shrink-0" />
+                  {strings.pending.loadMoreFailed(describePreviewError(link.loadMoreError).message)}
+                </p>
+              )}
+              {!link.loadMoreState && link.prefetchState === "fetching" && (
                 <p className="flex items-center gap-1.5 text-xs text-accent">
                   <Loader2 size={12} className="shrink-0 animate-spin" />
                   {strings.pending.prefetching}
                 </p>
               )}
-              {link.prefetchState === "queued" && (
+              {!link.loadMoreState && link.prefetchState === "queued" && (
                 <p className="flex items-center gap-1.5 text-xs text-fg-secondary">
                   <Clock size={12} className="shrink-0" />
                   {strings.pending.prefetchQueued}
                 </p>
               )}
-              {!link.prefetchState && link.prefetchError && (
+              {!link.loadMoreState && !link.prefetchState && link.prefetchError && (
                 <p className="flex items-center gap-1.5 text-xs text-warning">
                   <CircleAlert size={12} className="shrink-0" />
                   {strings.pending.prefetchFailed(describePreviewError(link.prefetchError).message)}
@@ -1576,6 +1596,15 @@ function useListed(link: PendingLink): { listing: Pick<Listing, "kind" | "title"
 
 function singlePendingPrefetchMenu(link: PendingLink, act: (action: () => Promise<void>) => void): ContextMenuItem[] {
   if (link.state !== "needsPicking") return []
+  if (link.loadMoreState) {
+    return [
+      {
+        label: strings.pending.cancelLoadingMore,
+        icon: X,
+        onSelect: () => act(() => cancelPendingLoadMore([link.id])),
+      },
+    ]
+  }
   if (link.prefetchState) {
     return [
       {
@@ -1794,6 +1823,14 @@ function PendingTile({
   const shownStatus = status === "notRead" ? (link.state === "reading" ? "reading" : "waiting") : status
   // Needs Attention is always a heading of its own.
   const headingSaysIt = (facts.byStatus || status === "needsAttention") && shownStatus === status
+  const loadMoreIcon =
+    link.loadMoreState === "loading"
+      ? { icon: Loader2, className: "animate-spin text-accent" }
+      : link.loadMoreState === "queued"
+        ? { icon: Clock, className: "text-fg-secondary" }
+        : link.loadMoreError
+          ? { icon: CircleAlert, className: "text-warning" }
+          : undefined
   const prefetchIcon =
     link.prefetchState === "fetching"
       ? { icon: Loader2, className: "animate-spin text-accent" }
@@ -1802,7 +1839,7 @@ function PendingTile({
         : link.prefetchError
           ? { icon: CircleAlert, className: "text-warning" }
           : undefined
-  const statusIcon = prefetchIcon ?? (headingSaysIt ? undefined : STATUS_ICONS[shownStatus])
+  const statusIcon = loadMoreIcon ?? prefetchIcon ?? (headingSaysIt ? undefined : STATUS_ICONS[shownStatus])
   const title = listed?.listing.title ?? video?.title ?? linkLabel(link.link)
   const details = listed
     ? listed.details
@@ -1827,6 +1864,14 @@ function PendingTile({
             cacheOnDisk: true,
           })
       : undefined
+  const loadMoreStatusText =
+    link.loadMoreState === "loading"
+      ? strings.pending.loadingMore
+      : link.loadMoreState === "queued"
+        ? strings.pending.loadMoreQueued
+        : link.loadMoreError
+          ? strings.pending.loadMoreFailed(describePreviewError(link.loadMoreError).message)
+          : null
   const prefetchStatusText =
     link.prefetchState === "fetching"
       ? strings.pending.prefetching
@@ -1835,7 +1880,8 @@ function PendingTile({
         : link.prefetchError
           ? strings.pending.prefetchFailed(describePreviewError(link.prefetchError).message)
           : null
-  const statusText = prefetchStatusText ?? (shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status])
+  const statusText =
+    loadMoreStatusText ?? prefetchStatusText ?? (shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status])
   // Its whole link while not read, the picture showing it shortened.
   const hint = [
     listed || video ? title : link.link,
