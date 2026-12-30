@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -111,12 +110,14 @@ export function MediaTiles({
     [containerRef],
   )
 
-  useEffect(() => {
+  // Measured before the first paint: an observer alone answers after it, so the tiles showed in one column for a frame.
+  useLayoutEffect(() => {
     if (!scrollerEl) return
     const update = () => {
       const next = Math.max(0, scrollerEl.clientWidth - TILES_PADDING)
       setWidth((current) => (current === next ? current : next))
     }
+    update()
     const observer = new ResizeObserver(update)
     observer.observe(scrollerEl)
     return () => observer.disconnect()
@@ -312,7 +313,7 @@ function Tile({ as = "li", spec, ratio, labels, disabled }: TileProps) {
   const tile = useRef<HTMLElement | null>(null)
   const menu = useContextMenu(tile)
   const { thumbnailUrl, fallbackThumbnailUrl = null, fallbackIcon: FallbackIcon, picked, locked, mark, menuLabel, menuItems, onPreview } = spec
-  const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl)
+  const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl, { skipFailed: true })
   const pictured = source !== null
   const shown = picked && !locked
   const inactive = disabled || locked

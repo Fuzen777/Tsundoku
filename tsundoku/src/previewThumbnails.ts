@@ -40,18 +40,46 @@ export function imageSources(primary: string | null | undefined, fallback?: stri
   return list
 }
 
+/** How long a tile drawn again skips a picture that didn't load. */
+const FAILED_PICTURE_MS = 60_000
+
+/** When each picture that didn't load last failed, by its address. */
+const failedPictures = new Map<string, number>()
+
+/** The first of `sources` that didn't fail in the last minute, or their number when all did. */
+export function firstWorthTrying(sources: readonly string[], failed: ReadonlyMap<string, number>, now: number): number {
+  const index = sources.findIndex((source) => now - (failed.get(source) ?? -Infinity) >= FAILED_PICTURE_MS)
+  return index === -1 ? sources.length : index
+}
+
+interface ImageSourceOptions {
+  /** Starts past what failed within the last minute, for Masonry's tiles: tried again each time its tab opens, a picture
+   * that doesn't load changed the tile's shape, and moved the others, each time (TSUN-210). */
+  skipFailed?: boolean
+}
+
 /** Tracks image load fallback across `[primary, fallback]`, resetting automatically when the URLs change. */
-export function useImageSource(primary: string | null | undefined, fallback?: string | null) {
+export function useImageSource(
+  primary: string | null | undefined,
+  fallback?: string | null,
+  { skipFailed = false }: ImageSourceOptions = {},
+) {
   const sources = imageSources(primary, fallback)
   const key = sources.join("\n")
-  const [attempt, setAttempt] = useState({ key, index: 0 })
+  const [attempt, setAttempt] = useState(() => ({
+    key,
+    index: skipFailed ? firstWorthTrying(sources, failedPictures, Date.now()) : 0,
+  }))
   const index = attempt.key === key ? attempt.index : 0
   return {
     source: sources.at(index) ?? null,
-    advance: () =>
+    advance: () => {
+      const failed = sources.at(index)
+      if (failed !== undefined) failedPictures.set(failed, Date.now())
       setAttempt((current) => ({
         key,
         index: (current.key === key ? current.index : 0) + 1,
-      })),
+      }))
+    },
   }
 }

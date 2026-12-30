@@ -36,6 +36,17 @@ interface VirtualMasonryProps<Item, Key extends string | number> {
   className?: string
 }
 
+/** The heights of the tiles drawn in `list` that `known` doesn't have yet, by key. */
+function heightsOfNewTiles(list: HTMLElement, known: ReadonlyMap<string, number>): [string, number][] {
+  const heights: [string, number][] = []
+  for (const element of list.children) {
+    const tile = element as HTMLElement
+    const key = tile.dataset.masonryKey ?? ""
+    if (key && !known.has(key) && tile.offsetHeight > 0) heights.push([key, tile.offsetHeight])
+  }
+  return heights
+}
+
 /**
  * Continuous shortest-column virtualized masonry: positions items absolutely from top to bottom with zero horizontal
  * block seams, rendering only items intersecting the visible scroll window plus overscan.
@@ -59,12 +70,15 @@ export function VirtualMasonry<Item, Key extends string | number>({
   const [measuredWidth, setMeasuredWidth] = useState(0)
   const usesOwnObserver = providedWidth === undefined || providedWidth <= 0
 
-  useEffect(() => {
+  // This and the two measures below also run before the first paint: an observer alone answers after it, so the tiles
+  // showed in one column, then at their estimated heights, before settling (TSUN-210).
+  useLayoutEffect(() => {
     if (!usesOwnObserver || !boxEl) return
     const update = () => {
       const next = Math.max(0, Math.round(boxEl.getBoundingClientRect().width))
       setMeasuredWidth((current) => (current === next ? current : next))
     }
+    update()
     const observer = new ResizeObserver(update)
     observer.observe(boxEl)
     return () => observer.disconnect()
@@ -73,7 +87,7 @@ export function VirtualMasonry<Item, Key extends string | number>({
   const width = !usesOwnObserver ? providedWidth : measuredWidth
   const [viewWindow, setViewWindow] = useState(INITIAL_WINDOW)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!boxEl || !resolvedScroll) return
     const updateWindow = () => {
       const scrollerRect = resolvedScroll.getBoundingClientRect()
@@ -87,6 +101,7 @@ export function VirtualMasonry<Item, Key extends string | number>({
           : { top: nextTop, bottom: nextBottom },
       )
     }
+    updateWindow()
     resolvedScroll.addEventListener("scroll", updateWindow, { passive: true })
     const observer = new ResizeObserver(updateWindow)
     observer.observe(resolvedScroll)
@@ -190,9 +205,22 @@ export function VirtualMasonry<Item, Key extends string | number>({
     [layout.placements, viewWindow.top, viewWindow.bottom, overscan],
   )
 
+  const listRef = useRef<HTMLUListElement>(null)
+  // Tiles drawn for the first time at this width: the observer above follows their later changes.
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (width <= 0 || !list) return
+    const added = heightsOfNewTiles(list, activeHeights)
+    if (added.length === 0) return
+    setMeasured((current) => ({
+      widthKey,
+      heights: new Map([...(current.widthKey === widthKey ? current.heights : EMPTY_HEIGHTS), ...added]),
+    }))
+  }, [visible, width, widthKey, activeHeights])
+
   return (
     <div ref={setBoxEl} className={className}>
-      <ul className="relative" style={{ height: layout.totalHeight }}>
+      <ul ref={listRef} className="relative" style={{ height: layout.totalHeight }}>
         {visible.map((placement) => (
           <li
             key={placement.key}

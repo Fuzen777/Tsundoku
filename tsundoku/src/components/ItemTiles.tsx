@@ -179,7 +179,7 @@ export function ItemTile({
   const { ratio, labels, shown } = place
   const tile = useRef<HTMLDivElement>(null)
   const menu = useContextMenu(tile)
-  const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl)
+  const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl, { skipFailed: true })
   const [ownRatio, setOwnRatio] = useState<number | null>(() =>
     thumbnailUrl === null ? null : (knownTileShapes.get(thumbnailUrl) ?? null),
   )

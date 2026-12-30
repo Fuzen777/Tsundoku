@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { previewThumbnailUrl } from "./api"
-import { cachedPreviewSource, imageSources, previewImageSource } from "./previewThumbnails"
+import { cachedPreviewSource, firstWorthTrying, imageSources, previewImageSource } from "./previewThumbnails"
 
 describe("cachedPreviewSource", () => {
   it("returns null pair for empty or nullish URLs", () => {
@@ -56,6 +56,18 @@ describe("imageSources", () => {
     expect(imageSources("a", "a")).toEqual(["a"])
     expect(imageSources(null, "b")).toEqual(["b"])
     expect(imageSources(null, null)).toEqual([])
+  })
+})
+
+describe("firstWorthTrying", () => {
+  it("skips the pictures that failed within the last minute, and tries them again after it", () => {
+    const failed = new Map([["cached", 100_000]])
+    expect(firstWorthTrying(["cached", "live"], failed, 100_000)).toBe(1)
+    expect(firstWorthTrying(["cached", "live"], failed, 159_999)).toBe(1)
+    expect(firstWorthTrying(["cached", "live"], failed, 160_000)).toBe(0)
+    expect(firstWorthTrying(["cached"], failed, 120_000), "none left").toBe(1)
+    expect(firstWorthTrying(["live"], failed, 100_000)).toBe(0)
+    expect(firstWorthTrying([], failed, 100_000)).toBe(0)
   })
 })
 
