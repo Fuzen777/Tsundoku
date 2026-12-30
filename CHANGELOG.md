@@ -2,27 +2,43 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
-## 0.3.3 · 2026-12-21
+## 0.4.0 - 2026-12-30
 
-### Added
+### Features
 
-- **Remote 7z & RAR Peeking** - Direct HTTP `.7z` and single-volume `.rar` links (RAR4 and RAR5) can now be inspected before downloading, alongside `.zip`. Non-solid and multi-block solid `.7z` archives and non-solid `.rar` archives let you pick individual files and download only the needed byte ranges; single-block solid `.7z` and solid `.rar` archives display a read-only content preview with History indicators and download in full. Multi-part volumes, encrypted headers, and servers without byte-range support fall back cleanly to normal whole-archive downloads.
+- **Portable Self-Updating** - Portable copies check for, verify, and install signed updates directly from GitHub Releases while keeping your settings, data, and downloads untouched. <!-- icon: refresh-cw -->
+- **Remote 7z & RAR Peeking** - Inspect direct HTTP `.7z` and single-volume `.rar` links alongside `.zip` under **Inspect Remote Archives**, picking individual files to download where supported. <!-- icon: file-archive -->
+- **Exact Bandwidth** - Turn on an optional Windows service in **Settings → General → Interface & Behavior** to measure everything Tsundoku sends and receives, down and up apart, right in the title bar. <!-- icon: gauge -->
+- **Look for Files on This Page & Group by Type** - Scan unsupported web pages for images, videos, archives, and supported links to pick by type into one package, group torrent files by type in the files picker, and capture visible page content with **Send This Page**. <!-- icon: scan-search -->
+- **Background Load More in Pending** - **Load More**, **Load 50 New**, and **Load All** in a Pending picker keep running per site in the background if you close the picker, saving batches and thumbnails and re-attaching live when reopened. <!-- icon: loader -->
+- **Pixiv Banned Tags** - Block unwanted Pixiv tags (with `*` wildcards across Japanese and English names) in **Settings → Downloads → Posts of Images** to filter them out of **Feeds**, **Watch Clipboard**, and the picker while still allowing manual adds. <!-- icon: tag -->
+- **Dormant Sources & Batched Feed Checks** - Sources in **Feeds** with nothing new for 180 days move to a **Dormant** group with a **Wake Up** action, and Feed checks now deliver new finds together with a tab checkmark once every source finishes (both configurable in **Settings → Downloads → Feeds**). <!-- icon: rss -->
+- **Window Transparency** - Choose **Mica**, **Mica Alt**, or **Acrylic** in **Settings → Appearance** with a **Transparency Strength** slider and separate choices for Dark and Light themes. <!-- icon: app-window -->
+- **Open With Tsundoku** - Manage magnet link and `.torrent` file associations from a new picker in **Settings → Torrents** that shows the current handler and guides you through Windows confirmation when required. <!-- icon: magnet -->
+- **Start Page & Background Tab Switching** - Pick **Last Visited**, **Fixed Tab**, or **Smart** as your Start Page in **Settings → General → Interface & Behavior**, and optionally switch tabs automatically when items arrive in the background or a Feed check finds something new. <!-- icon: compass -->
+- **Quick Settings per View** - Open the most relevant toggles and options straight from a **Settings** gear button in the header of **Downloads**, **Pending**, **Torrents**, **Feeds**, and **History**. <!-- icon: sliders-horizontal -->
+- **Size Totals & Empty Folder Cleanup** - Show combined file sizes after list, group, and bundle counts in **Downloads**, **Pending**, and **Torrents**, and optionally remove empty subfolders inside your download folder in **Settings → Downloads**. <!-- icon: hard-drive -->
+- **Rename With F2 & Rule Re-Evaluation** - Press **F2** to rename the focused or selected item across views, and when renaming a default-placed download or torrent matches a folder rule, move it there in one click. <!-- icon: pencil -->
+- **Preferred Hosts & Mirrors on Pictures** - Set your preferred mirror host order in **Settings → Downloads → Preferred Hosts**, and click the mirror count badge on pictures in **Pending** and **Downloads** to view or switch mirrors. <!-- icon: link -->
+- **This Item Submenu** - Right-click any item inside a multi-item selection in **Pending**, **Torrents**, or **History** and open **This Item** for single-item actions like **Rename** or **Switch Mirror**. <!-- icon: list -->
 
 ### Improved
 
-- **Inspect Remote Archives** - Renamed the **Inspect Remote ZIP Contents** setting and per-rule override to **Inspect Remote Archives**, covering `.zip`, `.7z`, and `.rar` links with no change to existing saved settings.
+- **First Launch Setup** - Rebuilt the first-run wizard into four steps with progress and an optional **Extras** step covering **Watch Clipboard**, the browser extension, torrents, **Windows Long Paths**, and **Exact Bandwidth**. <!-- icon: list-checks -->
+- **Cleaner Tab Badges** - The **Pending** tab badge no longer counts **Downloaded Before** links, and the **Torrents** tab badge no longer counts **Seeding** torrents. <!-- icon: bell -->
+- **Feeds Navigation & Check All** - Right-click the **Feeds** tab to run **Check All** from anywhere, stay in **Pending** after clicking **Follow** while other links remain, and jump back to **Pending** or your most recent tab needing attention after clearing **All New Items**. <!-- icon: check-check -->
+- **Browser Extension & Hand-Over** - Synced Tsundoku's active Light/Dark theme to the extension with a **Theme** override in **Extension Options**, added a **Take / Adopt / Leave** default in **Settings → Browser & Capture** (keeping adopted downloads in the browser's list), slimmed the floating video button to a discrete icon with a popup hide switch, and ignored downloads started by other browser extensions. <!-- icon: globe -->
+- **Updated Look & Controls** - Adopted the shared title bar, color picker popover, Whisper scrollbars, redesigned **Notification History** bell flyout, sunken typing fields, single-line sticky group breadcrumbs, two-step danger confirms for destructive batch actions, denser **Compact** torrent rows, and Pending content-row drag-and-drop. <!-- icon: palette -->
+- **Double-Click Executables & Data Switching** - Double-clicking a downloaded program launches it directly by default (configurable in **Settings → General → Interface & Behavior**), and **Settings → Info → About** adds portable/installed switching. <!-- icon: play -->
+- **Quiet Background Hand-Offs** - Opening a magnet link or `.torrent` file and handing off a site check while in the background notify you instead of stealing window focus, and adopted `.torrent` files wait briefly before moving to the Recycle Bin. <!-- icon: shield-check -->
 
-## 0.3.2 · 2026-12-20
+### Fixed
 
-### Added
-
-- **Portable Self-Updating** - Portable copies (`Tsundoku.exe` beside `.portable.txt`) can now check for, download, verify, and install signed updates directly from GitHub Releases without touching `.portable.txt`, `data/`, or your downloads. Updates use the same **Check for Updates** button, banner, **What's New / Update Offer** modal, and **Install and Restart** flow as installed copies, with a confirmation prompt if downloads are running and automatic cleanup of old binaries on the next start.
-
-## 0.3.1 · 2026-12-20
-
-### Improved
-
-- **Browser Extension Theme Sync & Override** - When Tsundoku is set to **Auto**, the browser extension (`0.5.15`) now receives Tsundoku's active light or dark look (including live Windows theme changes) instead of following the browser's color scheme, and adds a **Theme** setting in **Extension Options** (**Follow Tsundoku**, **Light**, **Dark**, **Browser Auto**) while keeping your accent color synced across all modes.
+- **Automatic Updates While Idle** - Automatic updates now install reliably while Tsundoku is idle, including copies started in the tray. <!-- icon: refresh-cw -->
+- **Masonry Tab Switching** - Pictures in **Masonry** no longer flash or rearrange when switching between tabs. <!-- icon: layout-dashboard -->
+- **Redirected Links as Mirrors** - Direct links that redirect (such as GitHub releases) no longer list their temporary redirect URL as an extra mirror. <!-- icon: link -->
+- **Measured Title-Bar Speeds** - The title-bar bandwidth meter only reports real measured speeds and counts torrent file data separately from network overhead. <!-- icon: gauge -->
+- **Window Visibility, Notifications & Torrents** - Fixed windows staying hidden on normal launch, desktop notification freezes, cut-off letter descenders (`g`, `j`, `p`, `y`) in menus and lists, duplicate type labels on unstarted **Rings** torrent rows, and probing loopback when choosing a free torrent port. <!-- icon: wrench -->
 
 ## 0.3.0 - 2026-12-20
 
