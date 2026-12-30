@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use self::catalog::spec;
-use self::github::{GitHub, Release};
+use self::github::{GitHub, Release, Tries};
 use crate::cancel::CancelToken;
 use crate::data_folder::DataPaths;
 use crate::process::{self, ProgramCommand, RunError};
@@ -37,6 +37,8 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// The tools that update themselves (`ToolId::UPDATED_DAILY`) are checked at most this often.
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long after an update that couldn't reach its release host it's due again, rather than a day later.
+const UNREACHED_RETRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// How long a release looked up on GitHub is reused, so the setup's sizes and downloads take one request per tool.
 const RELEASE_CACHE_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
@@ -77,11 +79,14 @@ impl ToolId {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum ToolError {
-    /// GitHub couldn't be reached, or answered with an error.
+    /// The release host (GitHub, or Codeberg for gallery-dl) couldn't be reached, or refused the request.
     #[error("network error: {detail}")]
     Network { detail: String },
-    /// GitHub allows 60 requests an hour from a network without signing in.
-    #[error("GitHub's limit on requests was reached")]
+    /// The release host took too long or answered with an error of its own, at every try.
+    #[error("the release host isn't answering: {detail}")]
+    NotAnswering { detail: String },
+    /// The release host refused more requests for now. GitHub allows 60 an hour from a network without signing in.
+    #[error("the release host's limit on requests was reached")]
     RateLimited,
     /// The latest release lacks a file the app needs.
     #[error("the latest release is missing {file}")]
@@ -396,7 +401,7 @@ impl ToolManager {
             id,
             size: github
                 .as_ref()
-                .and_then(|github| self.latest_release(id, github, false).ok())
+                .and_then(|github| self.latest_release(id, github, false, Tries::Once).ok())
                 .and_then(|release| {
                     release
                         .asset(spec(id).release.asset)
@@ -416,8 +421,9 @@ impl ToolManager {
         let operation = self.begin(id, on_progress)?;
         operation.report(ToolStage::Connecting);
         let github = GitHub::new(&self.app_version)?;
-        let release = self.latest_release(id, &github, false)?;
-        let checksum = install::release_checksum(id, &release, &github)?;
+        let tries = Tries::Several(&operation.cancel);
+        let release = self.latest_release(id, &github, false, tries)?;
+        let checksum = install::release_checksum(id, &release, &github, &operation.cancel)?;
         install::install_release(
             id,
             &release,
@@ -596,8 +602,9 @@ impl ToolManager {
             return Err(ToolError::NotManaged);
         };
         let github = GitHub::new(&self.app_version)?;
-        let release = self.latest_release(id, &github, true)?;
-        let latest_checksum = install::release_checksum(id, &release, &github)?;
+        let cancel = CancelToken::new();
+        let release = self.latest_release(id, &github, true, Tries::Several(&cancel))?;
+        let latest_checksum = install::release_checksum(id, &release, &github, &cancel)?;
         Ok(ToolUpdateCheck {
             id,
             update_available: checksum.as_deref() != Some(latest_checksum.as_str()),
@@ -643,24 +650,30 @@ impl ToolManager {
         };
         let operation = self.begin(id, on_progress)?;
         operation.report(ToolStage::Connecting);
-        let installed = releases.latest(id).and_then(|(release, latest)| {
-            if current.as_deref() == Some(latest.as_str()) {
-                return Ok(None);
-            }
-            releases.install(
-                id,
-                &release,
-                &latest,
-                &self.tools_folder(),
-                &operation.cancel,
-                &|stage| operation.report(stage),
-            )?;
-            Ok(Some(latest))
-        });
+        let installed = releases
+            .latest(id, &operation.cancel)
+            .and_then(|(release, latest)| {
+                if current.as_deref() == Some(latest.as_str()) {
+                    return Ok(None);
+                }
+                releases.install(
+                    id,
+                    &release,
+                    &latest,
+                    &self.tools_folder(),
+                    &operation.cancel,
+                    &|stage| operation.report(stage),
+                )?;
+                Ok(Some(latest))
+            });
         // Recorded even when it failed, so a failing update isn't retried at every start; not when the old copy stayed
-        // in use, so it's tried again once it's free.
-        if !matches!(installed, Err(ToolError::InUse)) {
-            self.record_update_check(id);
+        // in use, so it's tried again once it's free, and only for an hour when the release host was the trouble.
+        match &installed {
+            Err(ToolError::InUse) => {}
+            Err(ToolError::Network { .. } | ToolError::NotAnswering { .. }) => {
+                self.record_update_check_due_in(id, UNREACHED_RETRY_INTERVAL);
+            }
+            _ => self.record_update_check(id),
         }
 
         match installed? {
@@ -703,10 +716,16 @@ impl ToolManager {
     /// Records that a tool that updates itself was just checked. A record that can't be saved only means an earlier
     /// check next time.
     fn record_update_check(&self, id: ToolId) {
+        self.record_update_check_due_in(id, UPDATE_CHECK_INTERVAL);
+    }
+
+    /// The same for a check whose next one is due after `wait` rather than a day: it's recorded as that much older.
+    fn record_update_check_due_in(&self, id: ToolId, wait: Duration) {
+        let age = UPDATE_CHECK_INTERVAL.saturating_sub(wait).as_secs();
         let _ = self.settings.update(|settings| {
             settings
                 .tools
-                .set_last_update_check(id, seconds_since_epoch());
+                .set_last_update_check(id, seconds_since_epoch().saturating_sub(age));
         });
     }
 
@@ -738,6 +757,7 @@ impl ToolManager {
         id: ToolId,
         github: &GitHub,
         fresh: bool,
+        tries: Tries<'_>,
     ) -> Result<Release, ToolError> {
         if !fresh
             && let Some((fetched, release)) = lock(&self.releases).get(&id)
@@ -745,7 +765,7 @@ impl ToolManager {
         {
             return Ok(release.clone());
         }
-        let release = github.latest_release(&spec(id).release)?;
+        let release = github.latest_release(&spec(id).release, tries)?;
         lock(&self.releases).insert(id, (Instant::now(), release.clone()));
         Ok(release)
     }
@@ -780,7 +800,7 @@ struct ToolUpdate {
 /// Where an update finds a tool's latest build and installs it: the release hosts, or a stand-in in tests.
 trait Releases {
     /// The latest release, and the SHA-256 it lists for the tool's file.
-    fn latest(&self, id: ToolId) -> Result<(Release, String), ToolError>;
+    fn latest(&self, id: ToolId, cancel: &CancelToken) -> Result<(Release, String), ToolError>;
 
     /// Downloads the tool's file from `release`, checks it against `checksum` and puts it in its folder under
     /// `tools_folder` once its old copy isn't running.
@@ -801,10 +821,11 @@ struct ReleaseHosts<'a> {
 }
 
 impl Releases for ReleaseHosts<'_> {
-    fn latest(&self, id: ToolId) -> Result<(Release, String), ToolError> {
+    fn latest(&self, id: ToolId, cancel: &CancelToken) -> Result<(Release, String), ToolError> {
         let github = GitHub::new(&self.manager.app_version)?;
-        let release = self.manager.latest_release(id, &github, true)?;
-        let checksum = install::release_checksum(id, &release, &github)?;
+        let tries = Tries::Several(cancel);
+        let release = self.manager.latest_release(id, &github, true, tries)?;
+        let checksum = install::release_checksum(id, &release, &github, cancel)?;
         Ok((release, checksum))
     }
 
@@ -1178,7 +1199,11 @@ mod tests {
     }
 
     impl Releases for FakeReleases {
-        fn latest(&self, _id: ToolId) -> Result<(Release, String), ToolError> {
+        fn latest(
+            &self,
+            _id: ToolId,
+            _cancel: &CancelToken,
+        ) -> Result<(Release, String), ToolError> {
             let release = Release {
                 tag_name: "v1.32.0".into(),
                 published_at: None,
@@ -1270,6 +1295,41 @@ mod tests {
             Some(ToolError::RateLimited)
         );
         assert!(!manager.update_due(ToolId::GalleryDl));
+    }
+
+    #[test]
+    fn tries_again_in_an_hour_when_the_release_host_does_not_answer() {
+        let folder = tempfile::tempdir().unwrap();
+        let manager = manager_in(&folder);
+        let detail = String::new;
+        for error in [
+            ToolError::NotAnswering { detail: detail() },
+            ToolError::Network { detail: detail() },
+        ] {
+            for releases in [
+                FakeReleases::new(Err(error.clone()), Ok(())),
+                FakeReleases::new(Ok("def"), Err(error.clone())),
+            ] {
+                set_managed(&manager, ToolId::GalleryDl, "abc", None);
+                let before = seconds_since_epoch();
+                let result = manager.update_to_latest(ToolId::GalleryDl, &releases, &|_| {});
+                assert_eq!(result.err(), Some(error.clone()));
+
+                let tools = manager.settings.get().tools;
+                let due =
+                    tools.gallery_dl_last_update_check.unwrap() + UPDATE_CHECK_INTERVAL.as_secs();
+                let hour = UNREACHED_RETRY_INTERVAL.as_secs();
+                assert!((before + hour..=before + hour + 60).contains(&due));
+                assert!(!manager.update_due(ToolId::GalleryDl), "not at once");
+                assert_eq!(
+                    tools.gallery_dl,
+                    Some(ToolSetup::Managed {
+                        checksum: Some("abc".into())
+                    }),
+                    "the old copy stays"
+                );
+            }
+        }
     }
 
     #[test]

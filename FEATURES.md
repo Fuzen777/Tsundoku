@@ -452,6 +452,7 @@ Tsundoku downloads with four free tools: yt-dlp, ffmpeg (with ffprobe), Deno, wh
 ### Updates
 
 - **yt-dlp and gallery-dl**: Tsundoku's copies update themselves in the background once a day, at startup and while Tsundoku keeps running (in the tray for days, say), and on demand with Update Now. Settings → Tools says so under each. An update waits until no preview, read or download is using the tool, so nothing running is cut off, and one that fails leaves the copy as it was. gallery-dl is only downloaded again when a newer build is out.
+- **When a site doesn't answer**: GitHub and Codeberg sometimes time out, so a tool's setup, check or download (all but yt-dlp's own updates) is tried up to three times, a few seconds apart, and Cancel still stops it. If it still fails, the message names the site and says your current copy still works. gallery-dl then tries again by itself in about an hour instead of a day later.
 - **Update channel**: Stable or Nightly, which gets site fixes sooner. Switching updates Tsundoku's copy right away, including back from a nightly build to the latest stable one.
 - **ffmpeg and Deno**: Check for Updates asks for a newer build, and Update installs it. They're never updated without asking, since they rarely break downloads.
 - **Your own copies are never updated** by Tsundoku.

@@ -76,7 +76,7 @@ export function ToolsSection() {
             ) : updateAll.isError ? (
               <StatusMessage tone="danger" message={strings.errors.unexpected} detail={String(updateAll.error)} />
             ) : (
-              updateAll.data && <UpdateAllResults outcomes={updateAll.data} />
+              updateAll.data && <UpdateAllResults outcomes={updateAll.data} tools={overview.data.tools} />
             )}
           </Card>
           {overview.data.tools.map((status) => (
@@ -99,7 +99,7 @@ export function ToolsSection() {
 }
 
 /** What Update All did: the tools it updated in one sentence, then each failure with its reason. */
-function UpdateAllResults({ outcomes }: { outcomes: ToolUpdateOutcome[] }) {
+function UpdateAllResults({ outcomes, tools }: { outcomes: ToolUpdateOutcome[]; tools: ToolStatus[] }) {
   if (outcomes.length === 0) return <StatusMessage tone="neutral" message={strings.settings.nothingToUpdate} />
   const updated = outcomes.flatMap((outcome) => (outcome.kind === "updated" ? [strings.tools.names[outcome.status.id]] : []))
   const upToDate = outcomes.filter((outcome) => outcome.kind === "upToDate").length
@@ -112,7 +112,15 @@ function UpdateAllResults({ outcomes }: { outcomes: ToolUpdateOutcome[] }) {
         failures.length === 0 && <StatusMessage tone="success" message={strings.settings.allUpToDate} />
       )}
       {failures.map((failure) => (
-        <StatusMessage key={failure.id} tone="danger" {...describeToolError(failure.error, failure.id)} />
+        <StatusMessage
+          key={failure.id}
+          tone="danger"
+          {...describeToolError(
+            failure.error,
+            failure.id,
+            tools.find((status) => status.id === failure.id),
+          )}
+        />
       ))}
     </>
   )
@@ -147,7 +155,7 @@ function ToolCard({ status, channel, updatingAll }: ToolCardProps) {
     setFoundUpdate(latest === null ? null : { latest, forVersion: status.version })
 
   const showError = (error: unknown) => {
-    if (!isCancelled(error)) setFeedback({ tone: "danger", ...describeToolError(error, id) })
+    if (!isCancelled(error)) setFeedback({ tone: "danger", ...describeToolError(error, id, status) })
   }
   const clearFeedback = () => setFeedback(null)
 

@@ -24,6 +24,24 @@ describe("describeToolError", () => {
     expect(describeToolError({ kind: "notThisTool", output: "" }, "deno").detail).toBeUndefined()
   })
 
+  it("names the site a tool comes from, and says when the current copy still works", () => {
+    const silent = { kind: "notAnswering", detail: "504" }
+    const copy = { id: "galleryDl", setup: "managed", path: "gallery-dl.exe", version: "1.32.22", problem: null } as const
+    expect(describeToolError(silent, "galleryDl")).toEqual({
+      message: "Codeberg isn't answering right now. Try again in a few minutes.",
+      detail: "504",
+    })
+    expect(describeToolError(silent, "galleryDl", copy).message).toBe(
+      "Codeberg isn't answering right now. Try again in a few minutes. Your current gallery-dl still works, and Tsundoku tries again in about an hour.",
+    )
+    expect(describeToolError({ kind: "network", detail: "" }, "deno", { ...copy, id: "deno" }).message).toBe(
+      "Couldn't reach GitHub. Check your connection, then try again. Your current Deno still works.",
+    )
+    const broken = { ...copy, problem: { kind: "blocked" } } as const
+    expect(describeToolError(silent, "galleryDl", broken).message).not.toContain("still works")
+    expect(describeToolError({ kind: "rateLimited" }, "galleryDl").message).toContain("Codeberg")
+  })
+
   it("treats anything that isn't a core error as unexpected", () => {
     const description = describeToolError(new Error("invoke failed"), "ytDlp")
     expect(description.message).toBe(strings.errors.unexpected)

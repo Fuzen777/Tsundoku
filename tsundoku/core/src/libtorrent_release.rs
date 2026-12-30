@@ -13,7 +13,7 @@ use crate::app_info::compare_versions;
 use crate::atomic_file::write_atomically;
 use crate::debug_log::{self, Area};
 use crate::tools::ToolError;
-use crate::tools::github::GitHub;
+use crate::tools::github::{GitHub, Tries};
 
 /// arvidn/libtorrent's latest releases, newest first. Its 2.0 and 2.1 lines release on the same days, so the newest
 /// version is picked from the list rather than from `releases/latest`, which may name either.
@@ -88,7 +88,7 @@ impl LibtorrentReleases {
     /// the last look is a day old. Blocks while it asks.
     pub fn notice(&self, linked: &str, now_ms: i64) -> LibtorrentNotice {
         notice_with(&self.file, linked, now_ms, || {
-            GitHub::new(&self.app_version)?.json(RELEASES_URL)
+            GitHub::new(&self.app_version)?.json(RELEASES_URL, Tries::Once)
         })
     }
 }

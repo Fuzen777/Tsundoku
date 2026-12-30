@@ -3108,8 +3108,14 @@ export const strings = {
       waiting: "Waiting for the downloads using it to finish…",
     },
     errors: {
-      network: "Couldn't reach the download site. Check your connection, then try again.",
-      rateLimited: "GitHub is limiting requests from this network. Try again in an hour.",
+      network: (host: string) => `Couldn't reach ${host}. Check your connection, then try again.`,
+      notAnswering: (host: string) => `${host} isn't answering right now. Try again in a few minutes.`,
+      /** After either when the copy in use still works, with whether Tsundoku tries again by itself. */
+      copyKept: (name: string, triesAgain: boolean) =>
+        triesAgain
+          ? `Your current ${name} still works, and Tsundoku tries again in about an hour.`
+          : `Your current ${name} still works.`,
+      rateLimited: (host: string) => `${host} is limiting requests from this network. Try again in an hour.`,
       missingFromRelease: (file: string) => `The latest release is missing ${file}. Try again later.`,
       checksumMissing: (file: string) =>
         `The latest release lists no checksum for ${file}, so it can't be checked. Try again later.`,

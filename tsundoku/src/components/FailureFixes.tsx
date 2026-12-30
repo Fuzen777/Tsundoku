@@ -420,7 +420,8 @@ export function InstallTool({
   const storeToolStatus = useStoreToolStatus()
   const [installing, setInstalling] = useState(false)
   const [outcome, setOutcome] = useState<(ErrorDescription & { tone: "success" | "danger" }) | null>(null)
-  const isOwnCopy = tools?.tools.find((each) => each.id === tool)?.setup === "managed"
+  const current = tools?.tools.find((each) => each.id === tool)
+  const isOwnCopy = current?.setup === "managed"
 
   async function install() {
     setInstalling(true)
@@ -432,7 +433,7 @@ export function InstallTool({
       if (onDone) onDone()
       else setOutcome({ tone: "success", message: strings.queue.fixes.installed })
     } catch (error) {
-      if (!isCancelled(error)) setOutcome({ tone: "danger", ...describeToolError(error, tool) })
+      if (!isCancelled(error)) setOutcome({ tone: "danger", ...describeToolError(error, tool, current) })
     } finally {
       setInstalling(false)
     }

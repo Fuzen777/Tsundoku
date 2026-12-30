@@ -12,6 +12,7 @@ import type { FileTypeError } from "./bindings/FileTypeError"
 import type { SignInCookies } from "./bindings/SignInCookies"
 import type { ToolError } from "./bindings/ToolError"
 import type { ToolId } from "./bindings/ToolId"
+import type { ToolStatus } from "./bindings/ToolStatus"
 import type { TorrentError } from "./bindings/TorrentError"
 import type { UnpackProblem } from "./bindings/UnpackProblem"
 import type { WatchedError } from "./bindings/WatchedError"
@@ -43,15 +44,24 @@ export function isCancelled(error: unknown): boolean {
   return isCoreError(error) && error.kind === "cancelled"
 }
 
-export function describeToolError(error: unknown, id: ToolId): ErrorDescription {
+/** `current` is the tool's copy in use when setting up or updating it failed, so the error can say it still works. */
+export function describeToolError(error: unknown, id: ToolId, current?: ToolStatus): ErrorDescription {
   if (!isCoreError<ToolError>(error)) return unexpected(error)
   const name = strings.tools.names[id]
+  const host = strings.tools.hosts[id]
   const text = strings.tools.errors
+  // Tsundoku's gallery-dl is the only copy whose daily update comes back an hour after its site couldn't be reached.
+  const withCopyKept = (message: string) =>
+    current && current.setup !== null && current.problem === null
+      ? `${message} ${text.copyKept(name, id === "galleryDl" && current.setup === "managed")}`
+      : message
   switch (error.kind) {
     case "network":
-      return { message: text.network, detail: error.detail }
+      return { message: withCopyKept(text.network(host)), detail: error.detail }
+    case "notAnswering":
+      return { message: withCopyKept(text.notAnswering(host)), detail: error.detail }
     case "rateLimited":
-      return { message: text.rateLimited }
+      return { message: text.rateLimited(host) }
     case "missingFromRelease":
       return { message: text.missingFromRelease(error.file) }
     case "checksumMissing":

@@ -83,10 +83,11 @@ pub(crate) fn release_checksum(
     id: ToolId,
     release: &Release,
     github: &GitHub,
+    cancel: &CancelToken,
 ) -> Result<String, ToolError> {
     let source = &spec(id).release;
     let checksums = release.asset(source.checksums)?;
-    let text = github.text(&checksums.browser_download_url)?;
+    let text = github.text(&checksums.browser_download_url, cancel)?;
     checksum::find(&text, source.asset).ok_or_else(|| ToolError::ChecksumMissing {
         file: source.asset.to_owned(),
     })
@@ -219,6 +220,8 @@ mod tests {
     use zip::{CompressionMethod, ZipWriter};
 
     use super::*;
+    use crate::tools::github::ReleaseAsset;
+    use crate::tools::github::tests::{Answer, quick_client, serve};
 
     fn write_zip(path: &Path, entries: &[&str]) {
         let mut writer = ZipWriter::new(File::create(path).unwrap());
@@ -371,6 +374,51 @@ mod tests {
         )
         .unwrap();
         assert_eq!(names_in(&target), ["new.txt"]);
+    }
+
+    #[test]
+    fn never_installs_a_download_that_fails_its_checksum_or_never_comes() {
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("gallery-dl");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("old.txt"), b"old").unwrap();
+        let install = |answer: Answer, checksum: &str| {
+            let (address, _) = serve(&[answer; 3]);
+            let release = Release {
+                tag_name: "v1.0".into(),
+                published_at: None,
+                assets: vec![ReleaseAsset {
+                    name: "gallery-dl.exe".into(),
+                    size: 3,
+                    browser_download_url: address,
+                }],
+            };
+            install_release(
+                ToolId::GalleryDl,
+                &release,
+                checksum,
+                &quick_client(),
+                folder.path(),
+                &CancelToken::new(),
+                &|_| {},
+            )
+        };
+
+        assert_eq!(
+            install(Answer::Body("new"), &"0".repeat(64)),
+            Err(ToolError::ChecksumMismatch)
+        );
+        assert!(matches!(
+            install(Answer::Status("504 Gateway Timeout"), &"0".repeat(64)),
+            Err(ToolError::NotAnswering { .. })
+        ));
+        assert_eq!(names_in(&target), ["old.txt"], "the old copy stays");
+        assert_eq!(names_in(folder.path()), ["gallery-dl"]);
+
+        // SHA-256 of "new".
+        let checksum = "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437";
+        install(Answer::Body("new"), checksum).unwrap();
+        assert_eq!(fs::read(target.join("gallery-dl.exe")).unwrap(), b"new");
     }
 
     #[test]
