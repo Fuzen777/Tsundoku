@@ -88,6 +88,8 @@ import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { NetworkStatus } from "./bindings/NetworkStatus"
 import type { ToolDownload } from "./bindings/ToolDownload"
+import type { ToolId } from "./bindings/ToolId"
+import type { ToolStatus } from "./bindings/ToolStatus"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentDetails } from "./bindings/TorrentDetails"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
@@ -1030,6 +1032,8 @@ export const standIns = {
     if (notice === "error") return { kind: "pathTooLongError", itemTitle: "Deep Nested Archive" }
     return null
   },
+  /** With `?setup`, every tool sets up at once, so the steps after the tools can be looked at. */
+  setUpTool: (id: ToolId): ToolStatus => ({ id, setup: "managed", path: null, version: "2026.12.01", problem: null }),
   firstRunOptions: (portable: boolean): FirstRunOptions => {
     const dataFolder = portable ? String.raw`E:\Tsundoku\data` : String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku`
     return {

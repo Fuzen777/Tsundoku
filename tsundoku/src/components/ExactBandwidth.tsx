@@ -8,6 +8,7 @@ import { useExactBandwidthStatus } from "../queries"
 import { strings } from "../strings"
 import { Button } from "./Button"
 import { Card } from "./Card"
+import { ExtraOn, ExtraRow } from "./ExtraRow"
 import { StatusMessage } from "./StatusMessage"
 
 const text = strings.settings.exactBandwidth
@@ -74,6 +75,27 @@ export function ExactBandwidthBanner() {
       </div>
       {problem && <Problem {...problem} />}
     </Card>
+  )
+}
+
+/** Its row in the first-run setup's Extras. Its banner still offers it later while it's off. */
+export function ExactBandwidthExtra() {
+  const { status, asking, problem, set } = useExactBandwidth()
+  const { isDev } = useIdentity()
+  if (!status || isDev) return null
+  return (
+    <>
+      <ExtraRow title={text.title} detail={text.setupDetail}>
+        {status.enabled ? (
+          <ExtraOn label={text.on} />
+        ) : (
+          <Button size="sm" loading={asking} onClick={() => void set(true)}>
+            {text.turnOn}
+          </Button>
+        )}
+      </ExtraRow>
+      {problem && <Problem {...problem} />}
+    </>
   )
 }
 

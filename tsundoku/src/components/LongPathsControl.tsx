@@ -11,11 +11,12 @@ import {
 import type { EnableLongPathsOutcome } from "../bindings/EnableLongPathsOutcome"
 import type { LongPathsNotice } from "../bindings/LongPathsNotice"
 import type { LongPathsStatus } from "../bindings/LongPathsStatus"
-import { findPathTooLongQueueItem, shouldShowFirstRunLongPathsOffer, shouldShowLongPathsOffer } from "../longPaths"
+import { findPathTooLongQueueItem, shouldShowLongPathsOffer } from "../longPaths"
 import { useLongPathsStatus, useQueue } from "../queries"
 import { strings } from "../strings"
 import { Button } from "./Button"
 import { Card } from "./Card"
+import { ExtraOn, ExtraRow } from "./ExtraRow"
 import { StatusMessage } from "./StatusMessage"
 
 const text = strings.settings.longPaths
@@ -225,32 +226,24 @@ export function LongPathsBanner() {
   )
 }
 
-/** Optional quiet prompt inside First-Run Setup when Windows Long Paths is disabled. */
-export function LongPathsFirstRunCard() {
+/** Its row in the first-run setup's Extras, with the same prompt and fallback as in Settings. */
+export function LongPathsExtra() {
   const { data: status } = useLongPathsStatus()
   const action = useLongPathsAction(status)
-  if (!status || !shouldShowFirstRunLongPathsOffer(status)) return null
+  if (!status) return null
 
   return (
-    <Card className="flex flex-col gap-3 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <ShieldCheck size={18} className="mt-0.5 shrink-0 text-accent" />
-          <div className="min-w-0">
-            <h3 className="text-sm font-medium text-fg">{text.title}</h3>
-            <p className="mt-0.5 text-xs text-fg-secondary">{text.firstRunDetail}</p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button size="sm" variant="ghost" onClick={() => void action.dismiss()}>
-            {text.dontAskAgain}
+    <>
+      <ExtraRow title={text.title} detail={text.firstRunDetail}>
+        {status.enabled ? (
+          <ExtraOn label={text.enabled} />
+        ) : (
+          <Button size="sm" loading={action.enabling} onClick={() => void action.enable()}>
+            {text.enableShort}
           </Button>
-          <Button size="sm" variant="secondary" loading={action.enabling} onClick={() => void action.enable()}>
-            {text.enable}
-          </Button>
-        </div>
-      </div>
-      {action.showManual && (
+        )}
+      </ExtraRow>
+      {!status.enabled && action.showManual && (
         <LongPathsFallbackBox
           status={status}
           outcome={action.outcome}
@@ -258,6 +251,6 @@ export function LongPathsFirstRunCard() {
           onCopy={() => void action.copyFallback()}
         />
       )}
-    </Card>
+    </>
   )
 }

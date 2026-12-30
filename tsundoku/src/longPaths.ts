@@ -40,8 +40,3 @@ export function shouldShowLongPathsOffer(
   if (!status || status.enabled || status.offerDismissed || dismissedForSession) return false
   return hasTrigger
 }
-
-/** True when First-Run Setup should show a quiet optional Long Paths prompt. */
-export function shouldShowFirstRunLongPathsOffer(status: LongPathsStatus | undefined): boolean {
-  return Boolean(status && !status.enabled && !status.offerDismissed)
-}

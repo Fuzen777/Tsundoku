@@ -3177,6 +3177,8 @@ export const strings = {
       extensionHint: "Shows the file to install in Zen. The steps are in Settings.",
       torrents: "Torrents",
       torrentsHint: "Tsundoku downloads torrents too.",
+      permission: "With Windows' Permission",
+      permissionHint: "Windows asks you to confirm each of these once.",
       torrentFolderHint: "Not chosen yet. Tsundoku asks before your first torrent.",
     },
     ready: {
@@ -3583,6 +3585,8 @@ export const strings = {
         "Enable the Tsundoku service to make the bandwidth meter more accurate. Without it, small traffic outside downloads and torrents isn't counted. Windows will ask for permission once.",
       onExplanation:
         "The bandwidth meter counts everything Tsundoku sends and receives. Turning it off removes the Tsundoku service, which Windows asks permission for.",
+      /** Under its name in the first-run setup. */
+      setupDetail: "Adds the Tsundoku service, so the bandwidth meter counts all of Tsundoku's traffic.",
       turnOn: "Turn On\u2026",
       turnOff: "Turn Off\u2026",
       dismiss: "Dismiss",
@@ -3596,6 +3600,7 @@ export const strings = {
       enabled: "Enabled",
       disabled: "Disabled",
       enable: "Enable Long Paths",
+      enableShort: "Enable\u2026",
       dontAskAgain: "Don't Ask Again",
       later: "Later",
       manualCommand: "Manual Command",
@@ -3620,7 +3625,7 @@ export const strings = {
       errorDetail:
         "Enable Windows Long Paths so downloads in deep folders aren't blocked by Windows' 260-character limit.",
       firstRunDetail:
-        "Optional: enable Windows Long Paths so deep folders and multi-tag post names don't get cut short or fail at 260 characters.",
+        "Keeps long folder and file names from being cut short or failing at 260 characters.",
     },
     /** What the example under the field fills the placeholders with, and the extension it adds. */
     postNameSamples: {

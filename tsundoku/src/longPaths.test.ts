@@ -4,7 +4,6 @@ import type { QueueItem } from "./bindings/QueueItem"
 import {
   findPathTooLongQueueItem,
   isPathTooLongText,
-  shouldShowFirstRunLongPathsOffer,
   shouldShowLongPathsOffer,
 } from "./longPaths"
 
@@ -45,9 +44,5 @@ describe("Windows Long Paths helpers", () => {
     expect(shouldShowLongPathsOffer(disabledStatus, true, true)).toBe(false)
     expect(shouldShowLongPathsOffer({ ...disabledStatus, enabled: true }, true, false)).toBe(false)
     expect(shouldShowLongPathsOffer({ ...disabledStatus, offerDismissed: true }, true, false)).toBe(false)
-
-    expect(shouldShowFirstRunLongPathsOffer(disabledStatus)).toBe(true)
-    expect(shouldShowFirstRunLongPathsOffer({ ...disabledStatus, enabled: true })).toBe(false)
-    expect(shouldShowFirstRunLongPathsOffer({ ...disabledStatus, offerDismissed: true })).toBe(false)
   })
 })

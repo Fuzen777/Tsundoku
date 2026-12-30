@@ -542,13 +542,13 @@ export function getToolDownloads(): Promise<ToolDownload[]> {
 
 /** Downloads the tool's official build as Tsundoku's own copy. Progress arrives through `onToolProgress`. */
 export function installTool(id: ToolId): Promise<ToolStatus> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) return addressHas("setup") ? Promise.resolve(standIns.setUpTool(id)) : outsideTauri()
   return invoke<ToolStatus>("install_tool", { id })
 }
 
 /** Sets up a copy already on this PC. */
 export function chooseToolCopy(id: ToolId, path: string): Promise<ToolStatus> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) return addressHas("setup") ? Promise.resolve(standIns.setUpTool(id)) : outsideTauri()
   return invoke<ToolStatus>("use_tool_copy", { id, path })
 }
 

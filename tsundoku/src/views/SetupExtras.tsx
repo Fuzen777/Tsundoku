@@ -1,9 +1,12 @@
 import { ToggleSwitch } from "@fuzen/ui/react"
-import { useState, type ReactNode } from "react"
-import { ClipboardPlus, Magnet } from "lucide-react"
+import { useState } from "react"
+import { ClipboardPlus, Magnet, ShieldCheck } from "lucide-react"
 import { pickFolder, showBrowserExtension } from "../api"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
+import { ExactBandwidthExtra } from "../components/ExactBandwidth"
+import { ExtraRow } from "../components/ExtraRow"
+import { LongPathsExtra } from "../components/LongPathsControl"
 import { StatusMessage } from "../components/StatusMessage"
 import { IconHeading } from "../components/ToolHeading"
 import { TorrentAssociations } from "../components/TorrentAssociations"
@@ -15,7 +18,8 @@ const text = strings.setup.extras
 
 /**
  * The setup's third step: what Tsundoku can also do, all of it off and in Settings too. Each choice is saved at once, so
- * Skip only shows while nothing was turned on.
+ * Skip only shows while nothing was turned on, besides what
+ * asks Windows' permission, which can have been on already.
  */
 export function ExtrasScreen({ onNext }: { onNext: () => void }) {
   const adding = useSaveAddingOptions()
@@ -103,19 +107,11 @@ export function ExtrasScreen({ onNext }: { onNext: () => void }) {
         </div>
         {torrents.error && <StatusMessage tone="danger" {...torrents.error} />}
       </Card>
+      <Card className="flex flex-col gap-4 p-4">
+        <IconHeading icon={ShieldCheck} title={text.permission} description={text.permissionHint} />
+        <LongPathsExtra />
+        <ExactBandwidthExtra />
+      </Card>
     </SetupScreen>
-  )
-}
-
-/** One extra: what it is and does, with its control on the right. */
-function ExtraRow({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-3 border-t border-line pt-4">
-      <div className="min-w-0 flex-1">
-        <p className="font-medium">{title}</p>
-        <p className="text-xs wrap-anywhere text-fg-secondary">{detail}</p>
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
   )
 }
