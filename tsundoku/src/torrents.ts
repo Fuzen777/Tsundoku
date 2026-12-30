@@ -124,9 +124,9 @@ export function torrentHasEdgeBar(
   return !piecesOnly && (torrentRuns(torrent) || torrent.state === "moving")
 }
 
-/** How many torrents are not finished yet, for the Torrents tab badge. */
+/** How many torrents are not finished or seeding, for the Torrents tab badge. */
 export function unfinishedTorrentCount(torrents: readonly Pick<Torrent, "state">[]): number {
-  return torrents.filter((torrent) => torrent.state !== "finished").length
+  return torrents.filter((torrent) => torrent.state !== "finished" && torrent.state !== "seeding").length
 }
 
 /** Whether the engine runs a torrent now, downloading or seeding, so its progress streams: not a seed the Pause button

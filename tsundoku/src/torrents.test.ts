@@ -1152,20 +1152,23 @@ describe("a torrent the Pause button holds back", () => {
 })
 
 describe("unfinishedTorrentCount", () => {
-  it("excludes finished torrents and keeps all non-finished states", () => {
+  it("excludes finished and seeding torrents (including paused seeding) while keeping other states", () => {
     const sample = [
+      started("gettingFileList"),
       started("ready"),
       started("waiting"),
       started("checking"),
       started("downloading"),
+      started("moving"),
       started("stopped"),
       started("seeding"),
+      started("seeding", { hold: { kind: "paused" } }),
       started("needsAttention"),
       started("filesMissing"),
       started("finished"),
       started("finished"),
     ]
-    expect(unfinishedTorrentCount(sample)).toBe(8)
+    expect(unfinishedTorrentCount(sample)).toBe(9)
   })
 })
 
