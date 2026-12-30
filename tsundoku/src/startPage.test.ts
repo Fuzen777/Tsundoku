@@ -52,6 +52,17 @@ describe("Start Page", () => {
     expect(hasActionablePending([])).toBe(false)
     expect(hasActionablePending([pendingLink({ state: "failed" })])).toBe(false)
     expect(hasActionablePending([pendingLink({ removedBefore: true })])).toBe(false)
+    expect(
+      hasActionablePending([
+        pendingLink({
+          state: "ready",
+          preview: {
+            lastDownload: { downloadedAt: 1, preset: "Best" },
+            inQueue: false,
+          } as unknown as PendingLink["preview"],
+        }),
+      ]),
+    ).toBe(false)
     expect(hasActionablePending([pendingLink({ caught: true, state: "reading" })])).toBe(false)
     expect(hasActionablePending([waitingLink])).toBe(true)
 

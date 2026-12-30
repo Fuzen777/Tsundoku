@@ -12,11 +12,14 @@ export function shownPendingLinks(links: readonly PendingLink[]): PendingLink[] 
 }
 
 /**
- * The count shown on the top-bar Pending tab badge: visible pending links excluding failed items
- * and links remembered as Removed Before (`TSUN-114`), which stay visible inside Pending.
+ * The count shown on the top-bar Pending tab badge: visible pending links excluding failed items,
+ * links remembered as Removed Before (`TSUN-114`), and links Downloaded Before (`TSUN-217`), which
+ * stay visible inside Pending.
  */
 export function pendingBadgeCount(links: readonly PendingLink[]): number {
-  return shownPendingLinks(links).filter((link) => link.state !== "failed" && !link.removedBefore).length
+  return shownPendingLinks(links).filter(
+    (link) => link.state !== "failed" && !link.removedBefore && !link.preview?.lastDownload,
+  ).length
 }
 
 /** A link caught from the clipboard, read from a dropped file or sent by a page that isn't read yet. */

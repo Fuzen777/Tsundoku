@@ -114,7 +114,7 @@ describe("opensPickerOnDoubleClick", () => {
 })
 
 describe("pendingBadgeCount", () => {
-  it("counts visible non-failed links and excludes failed and background-checked links", () => {
+  it("counts visible non-failed links and excludes failed, Removed Before, Downloaded Before, and background-checked links", () => {
     const links = [
       link(1, "ready", { preview: read(false) }),
       link(2, "waiting"),
@@ -131,7 +131,34 @@ describe("pendingBadgeCount", () => {
       link(13, "failed", { error: { kind: "noVideo", detail: "Post has text only" } }),
       link(14, "ready", { removedBefore: true, preview: read(false) }),
     ]
-    expect(pendingBadgeCount(links)).toBe(6)
+    expect(pendingBadgeCount(links)).toBe(5)
+  })
+
+  it("excludes Downloaded Before single items, posts, and shared folders while keeping fresh and queued links", () => {
+    const downloadedSingle = link(1, "ready", { preview: read(true) })
+    const downloadedPost = link(2, "ready", {
+      preview: {
+        ...read(true),
+        video: {
+          url: "https://example.com/post",
+          postFiles: [{ number: 1, picked: true }],
+          sharedFiles: [],
+        },
+      } as unknown as VideoPreview,
+    })
+    const downloadedFolder = link(3, "ready", {
+      preview: {
+        ...read(true),
+        video: {
+          url: "https://example.com/folder",
+          postFiles: [],
+          sharedFiles: [{ path: "a.txt", picked: true }],
+        },
+      } as unknown as VideoPreview,
+    })
+    expect(pendingBadgeCount([downloadedSingle, downloadedPost, downloadedFolder])).toBe(0)
+    expect(pendingBadgeCount([link(4, "ready", { preview: read(false) })])).toBe(1)
+    expect(pendingBadgeCount([link(5, "ready", { preview: read(false, true) })])).toBe(1)
   })
 
   it("excludes Removed Before links from Start All while still allowing explicit individual Start", () => {
