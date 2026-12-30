@@ -581,3 +581,21 @@ describe("openListingLink", () => {
     ).resolves.toBeUndefined()
   })
 })
+
+describe("auto-excluded items (banned Pixiv tags)", () => {
+  const ok = item("ok")
+  const banned = item("banned")
+  const listed = [ok, banned]
+  const excluded = new Set([itemKey(banned)])
+
+  it("starts excluded items unticked, skips them on Select All and Load More, and omits them from skipped persistence", () => {
+    expect(initialSelection(listed, new Set(), excluded)).toEqual(new Set([itemKey(ok)]))
+    expect(selectEvery(new Set(), listed, true, excluded)).toEqual(new Set([itemKey(ok)]))
+    expect(selectEvery(new Set([itemKey(ok), itemKey(banned)]), listed, false, excluded)).toEqual(new Set())
+    expect(discardedKeys(listed, excluded)).toEqual([{ site: "youtube", videoId: "ok" }])
+
+    const initial = pickerItems([ok], new Set(), excluded)
+    const loaded = withMoreItems(initial, [banned], "account", new Set(), excluded)
+    expect(loaded.selection).toEqual(new Set([itemKey(ok)]))
+  })
+})

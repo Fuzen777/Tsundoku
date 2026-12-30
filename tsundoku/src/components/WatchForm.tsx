@@ -9,7 +9,8 @@ import type { Listing } from "../bindings/Listing"
 import { normalizeCookieSource } from "../cookieSources"
 import { describeWatchedError, type ErrorDescription } from "../errors"
 import { isKnown, isLocked, nounOf, takesPreset } from "../listingPicker"
-import { useBrowserCookieSources, usePresets, useRulePresets } from "../queries"
+import { hasPixivBannedTag } from "../pixivBannedTags"
+import { useBrowserCookieSources, useDownloadOptions, usePresets, useRulePresets } from "../queries"
 import { strings } from "../strings"
 import { orderedSampleVideos } from "../watchedSources"
 import { Button } from "./Button"
@@ -63,6 +64,7 @@ export function WatchForm({
   onWatchedKeepPicking,
 }: WatchFormProps) {
   const { data: presets } = usePresets()
+  const { data: downloadOptions } = useDownloadOptions()
   const { data: cookieSources = [] } = useBrowserCookieSources()
   const rulePresets = useRulePresets(selected.map((item) => item.video))
   const [first, setFirst] = useState<FirstChoice>("fromNow")
@@ -76,7 +78,10 @@ export function WatchForm({
   const [error, setError] = useState<ErrorDescription | null>(null)
   const kind = nounOf(listing)
   const noun = text.firstNouns[kind]
-  const unknownCount = listing.items.filter((item) => !isKnown(item) && !isLocked(item)).length
+  const bannedTags = downloadOptions?.pixivBannedTags ?? []
+  const unknownCount = listing.items.filter(
+    (item) => !isKnown(item) && !isLocked(item) && !hasPixivBannedTag(item.video, bannedTags),
+  ).length
   const latestCount = Math.max(0, Number.parseInt(latest, 10) || 0)
   const takesPresets = listing.kind !== "account"
   const nothingToDownload = (first === "picked" && selected.length === 0) || (first === "all" && unknownCount === 0)

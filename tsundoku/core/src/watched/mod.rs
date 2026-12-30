@@ -538,6 +538,7 @@ impl WatchedSources {
         }
         let now = now_seconds();
         let preset_id_trimmed = blank_to_none(new.preset_id);
+        let banned_tags = self.settings.get().downloads.pixiv_banned_tags;
         let picked: HashSet<&ItemKey> = match &new.first {
             FirstItems::Picked { items } => items.iter().collect(),
             _ => HashSet::new(),
@@ -550,10 +551,14 @@ impl WatchedSources {
                 continue;
             }
             let asks_quality = self.resolves_to_ask(preset_id_trimmed.as_deref(), &listed.video);
+            let is_banned = crate::pixiv_tags::is_banned(&listed.video, &banned_tags);
             let state = match &new.first {
                 FirstItems::FromNow => ItemState::Seen,
                 FirstItems::Latest { count } => {
-                    if seen.len() <= *count as usize && !self.downloaded_or_queued(&listed.video) {
+                    if seen.len() <= *count as usize
+                        && !is_banned
+                        && !self.downloaded_or_queued(&listed.video)
+                    {
                         if listed.video.is_locked() {
                             ItemState::Locked
                         } else if asks_quality {
@@ -577,7 +582,7 @@ impl WatchedSources {
                     }
                 }
                 FirstItems::All => {
-                    if !self.downloaded_or_queued(&listed.video) {
+                    if !is_banned && !self.downloaded_or_queued(&listed.video) {
                         if listed.video.is_locked() {
                             ItemState::Locked
                         } else if asks_quality {
@@ -1842,9 +1847,44 @@ impl WatchedSources {
         }
     }
 
-    /// Stores the items of `found` that aren't known (`is_known`), as `Locked` or `New`, refreshes previously locked
-    /// items that are now open (`New` or `Queued` if already downloaded/queued, and refreshes `video` on unlocked
-    /// `Skipped` items), and updates the source's name and picture as the listing has them now.
+    /// Clears already-waiting `New` Pixiv items matching the current banned tags list, marking them `Seen` so
+    /// future checks don't re-add them. Returns how many items were cleared.
+    pub fn apply_pixiv_banned_tags(&self) -> Result<usize, WatchedError> {
+        let banned = self.settings.get().downloads.pixiv_banned_tags;
+        if banned.is_empty() {
+            return Ok(0);
+        }
+        let mut cleared = 0_usize;
+        for source in self.store.sources()? {
+            let keys: Vec<ItemKey> = self
+                .store
+                .items(source.id)?
+                .into_iter()
+                .filter(|item| {
+                    item.state == ItemState::New
+                        && crate::pixiv_tags::is_banned(&item.video, &banned)
+                })
+                .map(|item| ItemKey::of(&item.video))
+                .collect();
+            if !keys.is_empty() {
+                self.store.set_state(source.id, &keys, ItemState::Seen)?;
+                cleared += keys.len();
+            }
+        }
+        if cleared > 0 {
+            debug_log::write(
+                Area::Watched,
+                format_args!("Filtered {cleared} unread Pixiv items matching banned tags"),
+            );
+            self.notify();
+        }
+        Ok(cleared)
+    }
+
+    /// Stores the items of `found` that aren't known (`is_known`), as `Locked` or `New` (or `Seen` if matching Pixiv
+    /// banned tags), refreshes previously locked items that are now open (`New`, `Seen` if banned, or `Queued` if
+    /// already downloaded/queued, and refreshes `video` on unlocked `Skipped` items), and updates the source's name
+    /// and picture as the listing has them now.
     fn keep_new(
         &self,
         source: &StoredSource,
@@ -1852,6 +1892,7 @@ impl WatchedSources {
         known: &HashMap<ItemKey, (ItemState, bool)>,
         is_known: impl Fn(&listing::ListedItem) -> bool,
     ) -> Result<usize, PreviewError> {
+        let banned = self.settings.get().downloads.pixiv_banned_tags;
         let mut refreshes = Vec::new();
         let mut refreshed_keys = HashSet::new();
         for item in &found.items {
@@ -1863,6 +1904,8 @@ impl WatchedSources {
                 Some((ItemState::Locked, _)) if !item.video.is_locked() => {
                     let state = if self.downloaded_or_queued(&item.video) {
                         ItemState::Queued
+                    } else if crate::pixiv_tags::is_banned(&item.video, &banned) {
+                        ItemState::Seen
                     } else {
                         ItemState::New
                     };
@@ -1898,6 +1941,8 @@ impl WatchedSources {
                 approximate_date: item.approximate_date.clone(),
                 state: if item.video.is_locked() {
                     ItemState::Locked
+                } else if crate::pixiv_tags::is_banned(&item.video, &banned) {
+                    ItemState::Seen
                 } else {
                     ItemState::New
                 },
@@ -1906,13 +1951,22 @@ impl WatchedSources {
                 picked: None,
             })
             .collect();
+        let filtered_banned = items
+            .iter()
+            .filter(|item| item.state == ItemState::Seen)
+            .count();
         debug_log::write(
             Area::Watched,
             format_args!(
-                "{} lists {} items, {} of them new",
+                "{} lists {} items, {} of them new{}",
                 source.url,
                 found.items.len(),
-                items.len()
+                items.len().saturating_sub(filtered_banned),
+                if filtered_banned > 0 {
+                    format!(" ({filtered_banned} filtered by banned Pixiv tags)")
+                } else {
+                    String::new()
+                }
             ),
         );
         self.store
@@ -1936,7 +1990,7 @@ impl WatchedSources {
                 .iter()
                 .filter(|(_, _, state)| *state == Some(ItemState::New))
                 .count();
-        if new_found > 0 || !items.is_empty() {
+        if new_found > 0 || items.iter().any(|item| item.state != ItemState::Seen) {
             self.store
                 .set_found(source.id, now)
                 .map_err(storage_failure)?;

@@ -50,6 +50,7 @@ pub mod pause;
 pub mod pending;
 pub mod pixiv_account;
 pub mod pixiv_novel;
+pub mod pixiv_tags;
 pub mod pixiv_warning;
 pub mod post_links;
 pub mod post_names;

@@ -3481,6 +3481,7 @@ impl DownloadQueue {
             preferred_mirror_hosts: crate::mirrors::normalized_preferred_hosts(
                 options.preferred_mirror_hosts,
             ),
+            pixiv_banned_tags: crate::pixiv_tags::normalize(options.pixiv_banned_tags),
         };
         self.settings
             .update(|settings| settings.downloads = options.clone())

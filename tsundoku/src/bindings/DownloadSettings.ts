@@ -79,4 +79,10 @@ cleanUpEmptyFolders: boolean,
  * Preferred Hosts: the domains (`mirrors::MirrorHost`) a file on several hosts is taken from first, in order.
  * Empty by default, for the usual order (`mirrors::host_rank`).
  */
-preferredMirrorHosts: Array<string>, };
+preferredMirrorHosts: Array<string>, 
+/**
+ * Pixiv banned tags (Settings → Downloads → Posts of Images): Pixiv artworks and novels carrying any matching
+ * tag (case-insensitive exact match on Japanese or English name, with optional `*` wildcards) are dropped from
+ * Feeds, Watch Clipboard, dropped files, and Click'n'Load/post links, and auto-discarded in the Picker.
+ */
+pixivBannedTags: Array<string>, };

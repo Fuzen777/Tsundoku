@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { pickFolder, queryKeys, setDefaultPreset } from "../../api"
 import type { CookieSource } from "../../bindings/CookieSource"
@@ -17,6 +17,8 @@ import { DEFAULT_POST_FILE_NAME, PostNameInput } from "../../components/PostName
 import { Section } from "../../components/Section"
 import { SpeedLimitField } from "../../components/SpeedLimitInput"
 import { StatusMessage } from "../../components/StatusMessage"
+import { TagInput } from "../../components/TagInput"
+import { normalizeBannedTags } from "../../pixivBannedTags"
 import { Trash2 } from "lucide-react"
 import {
   COMMON_COOKIE_SITES,
@@ -187,7 +189,24 @@ export function PostsSection() {
   // The name is saved when the field is left or Enter is pressed, not at every key.
   const [name, setName] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const [savingBanned, setSavingBanned] = useState<string[] | null>(null)
+  const latestBannedSave = useRef(0)
+  const [bannedSaved, setBannedSaved] = useState(false)
   const shownName = name ?? options?.postFileName ?? ""
+  const listedBanned = options?.pixivBannedTags ?? []
+  const bannedTags = savingBanned ?? listedBanned
+
+  async function saveBannedTags(next: string[]) {
+    if (!options) return
+    const normalized = normalizeBannedTags(next)
+    const number = ++latestBannedSave.current
+    setSavingBanned(normalized)
+    setBannedSaved(false)
+    const worked = await save({ pixivBannedTags: normalized })
+    if (number !== latestBannedSave.current) return
+    setSavingBanned(null)
+    setBannedSaved(worked)
+  }
 
   async function saveName(changed: string | null) {
     if (changed === null) return
@@ -238,6 +257,24 @@ export function PostsSection() {
             besideExample={saved && <StatusMessage tone="success" message={text.saved} />}
           />
         </Field>
+        <div id="settings-pixiv-banned-tags" className="flex scroll-mt-4 flex-col gap-2 border-t border-line pt-3">
+          <Field
+            label={text.pixivBannedTags}
+            hint={text.pixivBannedTagsHint}
+            htmlFor="settings-pixiv-banned-tags-input"
+          >
+            <TagInput
+              id="settings-pixiv-banned-tags-input"
+              values={bannedTags}
+              placeholder={text.pixivBannedTagsPlaceholder}
+              removeLabel={text.removePixivBannedTag}
+              splitOnComma
+              disabled={!options}
+              onChange={(next) => void saveBannedTags(next)}
+            />
+          </Field>
+          {bannedSaved && <StatusMessage tone="success" message={text.pixivBannedTagsSaved(listedBanned.length)} />}
+        </div>
         <LongPathsSettingsCard />
       </Card>
     </Section>

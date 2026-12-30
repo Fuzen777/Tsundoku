@@ -2211,6 +2211,7 @@ export const standIns = {
     },
     cleanUpEmptyFolders: false,
     preferredMirrorHosts: [],
+    pixivBannedTags: [],
   } as DownloadSettings,
   mirrorHosts: [
     { domain: "drive.google.com", name: "Google Drive" },

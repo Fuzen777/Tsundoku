@@ -618,6 +618,8 @@ impl Settings {
         settings.rules.leave_browser =
             std::mem::take(&mut settings.rules.leave_browser).with_kinds_split();
         settings.file_types = FileTypeList::read(std::mem::take(&mut settings.file_types.0));
+        settings.downloads.pixiv_banned_tags =
+            crate::pixiv_tags::normalize(std::mem::take(&mut settings.downloads.pixiv_banned_tags));
         // Pixiv's pace as every paced site started before Pixiv could be read takes Pixiv's own, once: a copy that
         // ran this version or a later one keeps what's saved.
         if settings.downloads.pacing.pixiv == SitePace::default()
@@ -1493,6 +1495,11 @@ pub struct DownloadSettings {
     /// Empty by default, for the usual order (`mirrors::host_rank`).
     #[serde(default)]
     pub preferred_mirror_hosts: Vec<String>,
+    /// Pixiv banned tags (Settings → Downloads → Posts of Images): Pixiv artworks and novels carrying any matching
+    /// tag (case-insensitive exact match on Japanese or English name, with optional `*` wildcards) are dropped from
+    /// Feeds, Watch Clipboard, dropped files, and Click'n'Load/post links, and auto-discarded in the Picker.
+    #[serde(default)]
+    pub pixiv_banned_tags: Vec<String>,
 }
 
 /// Unpacking the zip, 7z and rar archives downloads bring, beside them (`unpack`). Settings → Archives edits it.
@@ -1585,6 +1592,7 @@ impl Default for DownloadSettings {
             double_click: DoubleClickSettings::default(),
             clean_up_empty_folders: false,
             preferred_mirror_hosts: Vec::new(),
+            pixiv_banned_tags: Vec::new(),
         }
     }
 }

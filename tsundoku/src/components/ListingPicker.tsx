@@ -100,12 +100,14 @@ import { sameCookieSource } from "../cookieSources"
 import { packageChoiceItems, packageMap } from "../packages"
 import {
   usePackages,
+  useDownloadOptions,
   usePickerLayout,
   usePresets,
   useRulePresets,
   useBrowserCookieSources,
   useWatchedSources,
 } from "../queries"
+import { matchedPixivBannedTags } from "../pixivBannedTags"
 import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
 import { useOfferToast } from "../undo"
@@ -142,6 +144,7 @@ import { assignRef, useVirtualRows } from "../virtualRows"
 import { DEFAULT_OVERSCAN } from "../virtualGroups"
 
 const EMPTY_WATCHED: readonly WatchedSource[] = []
+const EMPTY_STRINGS: readonly string[] = []
 
 interface ListingPickerProps {
   listing: Listing
@@ -218,19 +221,50 @@ export function ListingPicker({
   const { data: cookieSources = [] } = useBrowserCookieSources()
   const { data: watchedSourcesData } = useWatchedSources()
   const watchedSources = watchedSourcesData ?? EMPTY_WATCHED
+  const { data: downloadOptions } = useDownloadOptions()
+  const bannedPatterns = downloadOptions?.pixivBannedTags ?? EMPTY_STRINGS
+  const bannedSignature = bannedPatterns.join("\0")
   const [shownListing, setShownListing] = useState(listing)
   const activeCookieSource = cookieSource ?? shownListing.more?.cookieSource ?? null
   // What's skipped, as the core keeps it, and by the picker's keys (also for loads, which a ref reads as it is then).
   const [skipped, setSkipped] = useState<readonly ItemKey[]>(skippedBefore)
   const skippedKeys = useMemo(() => new Set(skipped.map(keyOf)), [skipped])
   const skippedNow = useRef<ReadonlySet<string>>(skippedKeys)
+  const bannedPatternsRef = useRef<readonly string[]>(bannedPatterns)
   const [picker, setPicker] = useState(() => {
     const sessionKept = pendingId === null ? null : (keptPicker(pendingId)?.ticks ?? null)
     const initialKept = savedTicks ? fromSavedTicks(savedTicks, sessionKept?.undo ?? []) : sessionKept
-    const fresh = pickerItems(listing.items, new Set(skippedBefore.map(keyOf)))
+    const initialBanned = new Set(
+      listing.items
+        .filter((item) => matchedPixivBannedTags(item.video, bannedPatterns).length > 0)
+        .map(itemKey),
+    )
+    const fresh = pickerItems(listing.items, new Set(skippedBefore.map(keyOf)), initialBanned)
     return initialKept ? withKeptTicks(fresh, initialKept) : fresh
   })
   const { items, selection, undo } = picker
+  const [seenBannedSignature, setSeenBannedSignature] = useState(bannedSignature)
+  const bannedMatches = useMemo(() => {
+    const matches = new Map<string, readonly string[]>()
+    if (bannedPatterns.length === 0) return matches
+    for (const item of items) {
+      const matched = matchedPixivBannedTags(item.video, bannedPatterns)
+      if (matched.length > 0) matches.set(itemKey(item), matched)
+    }
+    return matches
+  }, [items, bannedPatterns])
+  const bannedKeys = useMemo(() => new Set(bannedMatches.keys()), [bannedMatches])
+  if (bannedSignature !== seenBannedSignature) {
+    setSeenBannedSignature(bannedSignature)
+    if (bannedKeys.size > 0) {
+      const nextSelection = new Set(selection)
+      let changed = false
+      for (const key of bannedKeys) {
+        if (nextSelection.delete(key)) changed = true
+      }
+      if (changed) setPicker((current) => ({ ...current, selection: nextSelection }))
+    }
+  }
   const [more, setMore] = useState<ListingMore | null>(listing.more)
   const [total, setTotal] = useState(listing.total)
   const [counted, setCounted] = useState<Counted>(() =>
@@ -315,6 +349,9 @@ export function ListingPicker({
   useEffect(() => {
     skippedNow.current = skippedKeys
   }, [skippedKeys])
+  useEffect(() => {
+    bannedPatternsRef.current = bannedPatterns
+  }, [bannedPatterns])
 
   // Escape leaves the full page.
   useEffect(() => {
@@ -370,10 +407,10 @@ export function ListingPicker({
   const picks = presets ? picksFor(shown, selection, presetFor) : null
   const nothingPicked = !picks || picks.length === 0
   const allPicked = selectedItems(items, selection)
-  const allDiscarded = discardedKeys(items)
+  const allDiscarded = discardedKeys(items, bannedKeys)
   const { ticked: toDownload, leftOut } = splitByTicks(shown, selection)
   const tabItems = tab === "selected" ? toDownload : leftOut
-  const selectAll = tabSelectAllState(tabItems, (item) => selection.has(itemKey(item)))
+  const selectAll = tabSelectAllState(tabItems, (item) => selection.has(itemKey(item)), false, bannedKeys)
   const titleOf = new Map(items.map((item) => [itemKey(item), item.video.title]))
 
   /** Ticks or unticks an item: it moves to Selected, or to Discarded, at once. */
@@ -425,7 +462,12 @@ export function ListingPicker({
         read,
         (batch) => {
           if (!open.current) return
-          setPicker((current) => withMoreItems(current, batch.items, shownListing.kind, skippedNow.current))
+          const batchBanned = new Set(
+            batch.items
+              .filter((item) => matchedPixivBannedTags(item.video, bannedPatternsRef.current).length > 0)
+              .map(itemKey),
+          )
+          setPicker((current) => withMoreItems(current, batch.items, shownListing.kind, skippedNow.current, batchBanned))
           setMore(batch.more)
           if (batch.total !== null) setTotal(batch.total)
         },
@@ -483,7 +525,14 @@ export function ListingPicker({
       setTotal(refreshed.listing.total)
       setSkipped(refreshed.skipped)
       const refreshedSkipped = new Set(refreshed.skipped.map(keyOf))
-      setPicker((current) => withKeptTicks(pickerItems(refreshed.listing.items, refreshedSkipped), keptTicks(current)))
+      const refreshedBanned = new Set(
+        refreshed.listing.items
+          .filter((item) => matchedPixivBannedTags(item.video, bannedPatternsRef.current).length > 0)
+          .map(itemKey),
+      )
+      setPicker((current) =>
+        withKeptTicks(pickerItems(refreshed.listing.items, refreshedSkipped, refreshedBanned), keptTicks(current)),
+      )
     } catch (caught) {
       if (open.current && !isCancelled(caught)) setLoadError(describePreviewError(caught))
     } finally {
@@ -550,7 +599,7 @@ export function ListingPicker({
       setAdding(null)
       return
     }
-    const discarded = discardedKeys(leftOutList)
+    const discarded = discardedKeys(leftOutList, bannedKeys)
     const taken = batchPicks.map(({ video }) => ({ site: video.site, videoId: video.videoId }))
     // Not kept if it fails: the downloads are queued, and the next time those items start ticked, as before.
     skipListingItems(shownListing.url, discarded, taken, activeCookieSource).catch(() => {})
@@ -761,7 +810,7 @@ export function ListingPicker({
               checked: selectAll.allSelected,
               indeterminate: selectAll.indeterminate,
               disabled: isAdding || selectAll.selectable.length === 0,
-              onChange: (ticked) => setSelection((current) => selectEvery(current, tabItems, ticked)),
+              onChange: (ticked) => setSelection((current) => selectEvery(current, tabItems, ticked, bannedKeys)),
             }}
             count={joinDetails([
               strings.picker.shownCount(shown.length, noun),
@@ -832,6 +881,7 @@ export function ListingPicker({
                 cacheThumbnails={pendingId !== null}
                 isSelected={(item) => tab === "selected" && selection.has(itemKey(item))}
                 isSkipped={(item) => skippedKeys.has(itemKey(item))}
+                bannedTags={(item) => bannedMatches.get(itemKey(item)) ?? EMPTY_STRINGS}
                 disabled={isAdding}
                 extraMenuItems={(item) =>
                   !isKnown(item) && !isLocked(item) && isVideoEligibleForQuality(item.video)
@@ -1340,6 +1390,8 @@ interface ListedRowProps {
   item: ListedItem
   /** Left unticked the last time its listing was downloaded from: marked Skipped. */
   skipped?: boolean
+  /** Matched banned Pixiv tags on this item, if any. */
+  banned?: readonly string[]
   /** Lets locked posts be ticked (Watched's Requires Subscription and Skipped Before). */
   allowLocked?: boolean
   /** A playlist's items may come from several uploaders; a channel's or an account's all come from it. */
@@ -1364,6 +1416,7 @@ const LISTED_ROW_ESTIMATE = 68
 export function ListedRow({
   item,
   skipped = false,
+  banned = EMPTY_STRINGS,
   allowLocked = false,
   showUploader,
   source = null,
@@ -1469,6 +1522,13 @@ export function ListedRow({
           >
             {strings.picker.downloaded}
           </span>
+        ) : banned.length > 0 ? (
+          <span
+            className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 text-xs text-warning"
+            data-tooltip={strings.picker.bannedTagHint(banned)}
+          >
+            {strings.picker.bannedTag}
+          </span>
         ) : (
           skipped && (
             <span
@@ -1518,6 +1578,8 @@ interface ListedItemsProps<Item extends ListedItem> {
   isSelected: (item: Item) => boolean
   /** Left unticked the last time the listing was downloaded from: marked Skipped. */
   isSkipped?: (item: Item) => boolean
+  /** Matched banned Pixiv tags for an item, if any. */
+  bannedTags?: (item: Item) => readonly string[]
   disabled: boolean
   onSelect: (item: Item, ticked: boolean) => void
   onSelectMany?: (items: Item[], ticked: boolean) => void
@@ -1543,6 +1605,7 @@ export function ListedItems<Item extends ListedItem>({
   cacheThumbnails = false,
   isSelected,
   isSkipped,
+  bannedTags,
   disabled,
   onSelect,
   onSelectMany,
@@ -1621,6 +1684,7 @@ export function ListedItems<Item extends ListedItem>({
                 key={key}
                 item={item}
                 skipped={isSkipped?.(item) ?? false}
+                banned={bannedTags?.(item) ?? EMPTY_STRINGS}
                 allowLocked={allowLocked}
                 showUploader={showUploader}
                 source={sourceOf?.(item) ?? null}
@@ -1655,6 +1719,7 @@ export function ListedItems<Item extends ListedItem>({
             cacheThumbnails,
             isSelected(item),
             isSkipped?.(item) ?? false,
+            bannedTags?.(item) ?? EMPTY_STRINGS,
             (ticked) => handleToggle(itemKey(item), ticked),
             copyLink,
             previewImages,
@@ -1682,6 +1747,7 @@ function listedTile(
   cacheThumbnails: boolean,
   selected: boolean,
   skipped: boolean,
+  banned: readonly string[],
   onToggle: (ticked: boolean) => void,
   copyLink: (url: string) => void,
   previewImages: (request: MultiImageRequest) => void,
@@ -1714,7 +1780,9 @@ function listedTile(
       ? strings.picker.inQueueHint
       : lastDownload
         ? strings.preview.alreadyDownloaded(formatDay(lastDownload.downloadedAt), lastDownload.preset)
-        : skipped && strings.picker.skippedHint
+        : banned.length > 0
+          ? strings.picker.bannedTagHint(banned)
+          : skipped && strings.picker.skippedHint
   return {
     key: itemKey(item),
     thumbnailUrl: thumbnail.url,
@@ -1748,11 +1816,13 @@ function listedTile(
         ? { text: joinDetails([strings.picker.inQueue, source]), tone: "plain" }
       : lastDownload
         ? { text: joinDetails([strings.picker.downloaded, source]), tone: "done" }
-        : skipped
-          ? { text: joinDetails([strings.picker.skipped, source]), tone: "plain" }
-          : source
-          ? { text: source, tone: "plain" }
-          : null,
+        : banned.length > 0
+          ? { text: joinDetails([strings.picker.bannedTag, source]), tone: "plain" }
+          : skipped
+            ? { text: joinDetails([strings.picker.skipped, source]), tone: "plain" }
+            : source
+              ? { text: source, tone: "plain" }
+              : null,
     menuLabel: strings.tiles.menu(video.title),
     menuItems: () => [
       ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),

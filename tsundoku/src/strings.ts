@@ -1706,6 +1706,12 @@ export const strings = {
     /** An item unticked when Download last took others from the listing, which starts unticked since. */
     skipped: "Skipped",
     skippedHint: "Unticked when you last downloaded from this list, so it starts unticked.",
+    /** A Pixiv item matching Settings → Downloads → Posts of Images → Pixiv Banned Tags. */
+    bannedTag: "Banned Tag",
+    bannedTagHint: (tags: readonly string[]) =>
+      tags.length === 1
+        ? `Filtered by banned Pixiv tag: ${tags[0]}. Tick it manually if you still want to download it.`
+        : `Filtered by banned Pixiv tags: ${tags.join(", ")}. Tick it manually if you still want to download it.`,
     /** After the count of what's ticked: puts the latest change of ticks back. */
     undo: "Undo",
     /** Undo's hint, naming the change it puts back: one item by its title, else how many. */
@@ -3556,6 +3562,13 @@ export const strings = {
       "How each file of a post is named, before its extension. It needs {post} and {number} (or {numberIfMany}, the number only when there are several files), so every file gets a name of its own. Files downloaded before keep their names.",
     postFileNameExample: "For example:",
     useDefaultName: "Use Default",
+    pixivBannedTags: "Pixiv Banned Tags",
+    pixivBannedTagsHint:
+      "Pixiv artworks and novels with any of these tags are dropped from Feeds and Watch Clipboard and auto-discarded in the Picker. Manual adds and Send Page always bypass this list. Matches Japanese or English tags (case-insensitive); use * for wildcards.",
+    pixivBannedTagsPlaceholder: "Add a tag (e.g. R-18G, AI*)",
+    removePixivBannedTag: (tag: string) => `Remove ${tag}`,
+    pixivBannedTagsSaved: (count: number) =>
+      count === 0 ? "Banned tags cleared." : count === 1 ? "1 banned tag saved." : `${count} banned tags saved.`,
     postNamePlaceholderHints: {
       account: "The account that posted, such as natgeo.",
       date: "The day it was posted, such as 2026-11-04.",

@@ -683,15 +683,24 @@ pub fn download_options(queue: Queue<'_>) -> DownloadSettings {
 pub async fn save_download_options(
     queue: Queue<'_>,
     pending: State<'_, Arc<PendingLinks>>,
+    watched: State<'_, Arc<tsundoku_core::watched::WatchedSources>>,
     cleaner: State<'_, Arc<tsundoku_core::folder_cleanup::FolderCleaner>>,
     options: DownloadSettings,
 ) -> Result<DownloadSettings, DownloadError> {
     let queue = Arc::clone(&queue);
-    let saved = tauri::async_runtime::spawn_blocking(move || queue.set_options(options))
-        .await
-        .map_err(|error| DownloadError::Unexpected {
-            detail: error.to_string(),
-        })??;
+    let watched = Arc::clone(&watched);
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let previous_banned = queue.options().pixiv_banned_tags;
+        let saved = queue.set_options(options)?;
+        if saved.pixiv_banned_tags != previous_banned && !saved.pixiv_banned_tags.is_empty() {
+            let _ = watched.apply_pixiv_banned_tags();
+        }
+        Ok::<_, DownloadError>(saved)
+    })
+    .await
+    .map_err(|error| DownloadError::Unexpected {
+        detail: error.to_string(),
+    })??;
     tsundoku_core::mirrors::prefer_hosts(&saved.preferred_mirror_hosts);
     pending.wake_reader();
     cleaner.settings_changed();

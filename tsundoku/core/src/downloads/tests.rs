@@ -1246,6 +1246,7 @@ fn checks_and_saves_the_options() {
             double_click: crate::settings::DoubleClickSettings::default(),
             clean_up_empty_folders: false,
             preferred_mirror_hosts: vec!["mega.nz".to_owned(), "mediafire.com".to_owned()],
+            pixiv_banned_tags: vec![" #R-18G ".to_owned(), "r-18g".to_owned(), "AI*".to_owned()],
         })
         .unwrap();
     assert_eq!(saved.at_once, MAX_AT_ONCE, "capped");

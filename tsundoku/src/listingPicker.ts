@@ -52,30 +52,41 @@ export function keyOf({ site, videoId }: ItemKey): string {
   return `${site} ${videoId}`
 }
 
-/** Whether an item starts ticked: new (neither the history nor the queue has it) and not skipped the last time its
- * listing was downloaded from (`skipped`, by `itemKey`). */
-export function startsTicked(item: ListedItem, skipped: ReadonlySet<string>): boolean {
-  return !isKnown(item) && !skipped.has(itemKey(item))
+/** Whether an item starts ticked: new (neither the history nor the queue has it), not skipped the last time its
+ * listing was downloaded from (`skipped`, by `itemKey`), and not auto-excluded (`excluded`, such as banned Pixiv tags). */
+export function startsTicked(
+  item: ListedItem,
+  skipped: ReadonlySet<string>,
+  excluded: ReadonlySet<string> = NONE,
+): boolean {
+  const key = itemKey(item)
+  return !isKnown(item) && !skipped.has(key) && !excluded.has(key)
 }
 
-/** The items ticked to start with: the new ones, but those skipped before. */
-export function initialSelection(items: readonly ListedItem[], skipped: ReadonlySet<string> = NONE): Set<string> {
-  return new Set(items.filter((item) => startsTicked(item, skipped)).map(itemKey))
+/** The items ticked to start with: the new ones, but those skipped before or auto-excluded. */
+export function initialSelection(
+  items: readonly ListedItem[],
+  skipped: ReadonlySet<string> = NONE,
+  excluded: ReadonlySet<string> = NONE,
+): Set<string> {
+  return new Set(items.filter((item) => startsTicked(item, skipped, excluded)).map(itemKey))
 }
 
 const NONE: ReadonlySet<string> = new Set()
 
-/** The selection with every item of `items` that can be ticked (downloaded ones included) ticked, or none of them;
- * the ticks of items not among them, such as those another type hides, stay. */
+/** The selection with every item of `items` that can be ticked (downloaded ones included, excluding `excluded` when
+ * ticking) ticked, or none of them; the ticks of items not among them, such as those another type hides, stay. */
 export function selectEvery(
   selection: ReadonlySet<string>,
   items: readonly ListedItem[],
   ticked: boolean,
+  excluded: ReadonlySet<string> = NONE,
 ): Set<string> {
   const next = new Set(selection)
   for (const item of items) {
-    if (ticked && !cannotTick(item)) next.add(itemKey(item))
-    else next.delete(itemKey(item))
+    const key = itemKey(item)
+    if (ticked && !cannotTick(item) && !excluded.has(key)) next.add(key)
+    else next.delete(key)
   }
   return next
 }
@@ -178,9 +189,13 @@ export interface TickChange {
   unticked: readonly string[]
 }
 
-/** The items to start with, the new ones ticked but those skipped before. */
-export function pickerItems(items: readonly ListedItem[], skipped: ReadonlySet<string> = NONE): PickerItems {
-  return { items, selection: initialSelection(items, skipped), undo: [] }
+/** The items to start with, the new ones ticked but those skipped before or auto-excluded. */
+export function pickerItems(
+  items: readonly ListedItem[],
+  skipped: ReadonlySet<string> = NONE,
+  excluded: ReadonlySet<string> = NONE,
+): PickerItems {
+  return { items, selection: initialSelection(items, skipped, excluded), undo: [] }
 }
 
 /** The picker with the ticks changed by hand to `selection`, the change kept for Undo; the same picker when nothing
@@ -256,6 +271,7 @@ export function withMoreItems(
   more: readonly ListedItem[],
   kind: ListingKind,
   skipped: ReadonlySet<string> = NONE,
+  excluded: ReadonlySet<string> = NONE,
 ): PickerItems {
   const known = new Set(current.items.map(itemKey))
   const added = more.filter((item) => {
@@ -266,7 +282,7 @@ export function withMoreItems(
   })
   if (added.length === 0) return current
   const merged = [...current.items, ...added]
-  const ticked = added.filter((item) => startsTicked(item, skipped)).map(itemKey)
+  const ticked = added.filter((item) => startsTicked(item, skipped, excluded)).map(itemKey)
   return {
     ...current,
     items: kind === "account" ? newestFirst(merged) : merged,
@@ -304,10 +320,11 @@ export function splitByTicks<Item extends ListedItem>(
 }
 
 /** What Download records as skipped for the listing (`skipListingItems`): the items discarded that are new, those the
- * history and the queue don't have, as a watched source skips its new items only. */
-export function discardedKeys(discarded: readonly ListedItem[]): ItemKey[] {
+ * history and the queue don't have, as a watched source skips its new items only. Auto-excluded items (such as banned
+ * Pixiv tags) are omitted so removing the ban later lets them appear again. */
+export function discardedKeys(discarded: readonly ListedItem[], excluded: ReadonlySet<string> = NONE): ItemKey[] {
   return discarded
-    .filter((item) => !isKnown(item) && !cannotTick(item))
+    .filter((item) => !isKnown(item) && !cannotTick(item) && !excluded.has(itemKey(item)))
     .map(({ video }) => ({ site: video.site, videoId: video.videoId }))
 }
 

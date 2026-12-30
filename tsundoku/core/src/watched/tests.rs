@@ -3751,3 +3751,173 @@ fn a_quiet_source_goes_dormant_and_wakes_by_a_find_or_by_hand() {
     assert!(!test.source(id).dormant);
     assert!(test.source(id).schedule_info.next_check_at.is_some());
 }
+
+#[test]
+fn filters_pixiv_banned_tags_on_check_follow_and_apply() {
+    use crate::metadata::VideoTag;
+
+    let pixiv_item = |id: &str, tags: Vec<VideoTag>| VideoInfo {
+        site: "pixiv".to_owned(),
+        site_name: "pixiv.net".to_owned(),
+        video_id: id.to_owned(),
+        url: format!("https://www.pixiv.net/artworks/{id}"),
+        title: format!("Art {id}"),
+        tags,
+        ..video(id)
+    };
+    let test = Test::new();
+    test.settings
+        .update(|settings| {
+            settings.downloads.pixiv_banned_tags = vec!["R-18G".to_owned(), "AI*".to_owned()];
+        })
+        .unwrap();
+
+    // Follow with Latest skips banned items (marking them Seen) without queuing them.
+    let latest_id = test
+        .sources
+        .add_with_queued(NewWatchedSource {
+            url: "https://www.pixiv.net/users/100".to_owned(),
+            kind: ListingKind::Account,
+            name: "Artist".to_owned(),
+            custom_name: None,
+            site_name: "pixiv.net".to_owned(),
+            thumbnail_url: None,
+            items: vec![
+                ListedVideo {
+                    video: pixiv_item("keep-1", vec![VideoTag::named("R-18")]),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: pixiv_item("ban-1", vec![VideoTag::named("R-18G")]),
+                    approximate_date: None,
+                },
+            ],
+            first: FirstItems::Latest { count: 2 },
+            folder: None,
+            preset_id: None,
+            cookie_source: None,
+            resolved_cookies: None,
+        })
+        .unwrap();
+    assert_eq!(
+        latest_id.queued,
+        vec![ItemKey {
+            site: "pixiv".to_owned(),
+            video_id: "keep-1".to_owned()
+        }]
+    );
+
+    // Follow with Picked still downloads an explicitly ticked banned-tag item.
+    let picked = test
+        .sources
+        .add_with_queued(NewWatchedSource {
+            url: "https://www.pixiv.net/users/101".to_owned(),
+            kind: ListingKind::Account,
+            name: "Artist 2".to_owned(),
+            custom_name: None,
+            site_name: "pixiv.net".to_owned(),
+            thumbnail_url: None,
+            items: vec![ListedVideo {
+                video: pixiv_item("ban-picked", vec![VideoTag::named("R-18G")]),
+                approximate_date: None,
+            }],
+            first: FirstItems::Picked {
+                items: vec![ItemKey {
+                    site: "pixiv".to_owned(),
+                    video_id: "ban-picked".to_owned(),
+                }],
+            },
+            folder: None,
+            preset_id: None,
+            cookie_source: None,
+            resolved_cookies: None,
+        })
+        .unwrap();
+    assert_eq!(picked.queued.len(), 1);
+
+    // Checks drop matching Pixiv items silently as Seen while keeping non-banned ones and non-Pixiv items.
+    let found = Listing {
+        kind: ListingKind::Account,
+        title: "Artist".to_owned(),
+        uploader: None,
+        site_name: "pixiv.net".to_owned(),
+        url: "https://www.pixiv.net/users/100".to_owned(),
+        thumbnail_url: None,
+        total: None,
+        media_total: None,
+        pace: None,
+        newest_only: true,
+        items: vec![
+            ListedItem {
+                video: pixiv_item(
+                    "new-keep",
+                    vec![VideoTag {
+                        name: "原神".to_owned(),
+                        english: Some("Genshin Impact".to_owned()),
+                    }],
+                ),
+                approximate_date: None,
+                last_download: None,
+                in_queue: false,
+            },
+            ListedItem {
+                video: pixiv_item("new-ban-ai", vec![VideoTag::named("AI生成")]),
+                approximate_date: None,
+                last_download: None,
+                in_queue: false,
+            },
+            ListedItem {
+                video: pixiv_item("keep-1", vec![]),
+                approximate_date: None,
+                last_download: None,
+                in_queue: false,
+            },
+        ],
+        more: None,
+        also_read: Vec::new(),
+        resolved_cookies: None,
+    };
+    let stored = test.sources.store.source(latest_id.id).unwrap().unwrap();
+    let known = test.sources.known_items(latest_id.id).unwrap();
+    let count = test
+        .sources
+        .keep_new(&stored, &found, &known, |item| {
+            test.sources.is_known(&known, item)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    let source = test.source(latest_id.id);
+    assert_eq!(
+        source
+            .new_items
+            .iter()
+            .map(|item| item.video.video_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["new-keep"]
+    );
+    let ban_state = test
+        .sources
+        .store
+        .items(latest_id.id)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.video.video_id == "new-ban-ai")
+        .unwrap()
+        .state;
+    assert_eq!(ban_state, ItemState::Seen);
+
+    // Non-Pixiv items with the same tag stay untouched, and adding a tag clears matching New Pixiv items.
+    let yt_id = test.add_at("https://www.youtube.com/@other", &[], FirstItems::FromNow);
+    test.settings
+        .update(|settings| {
+            settings
+                .downloads
+                .pixiv_banned_tags
+                .push("genshin impact".to_owned());
+        })
+        .unwrap();
+    let cleared = test.sources.apply_pixiv_banned_tags().unwrap();
+    assert_eq!(cleared, 1);
+    assert!(test.source(latest_id.id).new_items.is_empty());
+    assert!(test.source(yt_id).new_items.is_empty());
+}

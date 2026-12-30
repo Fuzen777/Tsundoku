@@ -134,8 +134,11 @@ export function tabSelectAllState<Item extends ListedItem>(
   tabItems: readonly Item[],
   isSelected: (item: Item) => boolean,
   allowLocked = false,
+  excludeFromSelectAll?: ReadonlySet<string>,
 ): { selectable: Item[]; pickedCount: number; allSelected: boolean; indeterminate: boolean } {
-  const selectable = tabItems.filter((item) => isSelectable(item, allowLocked))
+  const selectable = tabItems.filter(
+    (item) => isSelectable(item, allowLocked) && !excludeFromSelectAll?.has(itemKey(item)),
+  )
   const pickedCount = selectable.filter(isSelected).length
   const allSelected = selectable.length > 0 && pickedCount === selectable.length
   const indeterminate = pickedCount > 0 && !allSelected

@@ -4557,3 +4557,114 @@ fn what_is_picked_from_a_page_goes_in_one_package_and_its_link_leaves() {
     assert_eq!((again.added, again.already_here), (0, 3));
     assert_eq!(again.package_id, outcome.package_id);
 }
+
+#[test]
+fn filters_pixiv_banned_tags_for_non_manual_origins_only() {
+    use crate::metadata::VideoTag;
+
+    let pixiv_banned = "https://www.pixiv.net/artworks/70001";
+    let pixiv_ok = "https://www.pixiv.net/artworks/70002";
+    let youtube_same_tag = "https://www.youtube.com/watch?v=yt70003";
+    let pixiv_file = "https://www.pixiv.net/artworks/70004";
+    let pixiv_page = "https://www.pixiv.net/artworks/70005";
+    let pixiv_manual = "https://www.pixiv.net/artworks/70006";
+    let pixiv_sent = "https://www.pixiv.net/artworks/70007";
+
+    let test = Test::new();
+    let pixiv_info = |id: &str, url: &str, tags: Vec<VideoTag>| VideoInfo {
+        site: "pixiv".to_owned(),
+        site_name: "pixiv.net".to_owned(),
+        video_id: id.to_owned(),
+        url: url.to_owned(),
+        title: format!("Art {id}"),
+        tags,
+        ..video_at(url)
+    };
+    test.reader.answer(
+        pixiv_banned,
+        Ok(fetched(pixiv_info(
+            "70001",
+            pixiv_banned,
+            vec![VideoTag::named("R-18G")],
+        ))),
+    );
+    test.reader.answer(
+        pixiv_ok,
+        Ok(fetched(pixiv_info(
+            "70002",
+            pixiv_ok,
+            vec![VideoTag::named("R-18")],
+        ))),
+    );
+    test.reader.answer(
+        youtube_same_tag,
+        Ok(fetched(VideoInfo {
+            tags: vec![VideoTag::named("R-18G")],
+            ..video_at(youtube_same_tag)
+        })),
+    );
+    test.reader.answer(
+        pixiv_file,
+        Ok(fetched(pixiv_info(
+            "70004",
+            pixiv_file,
+            vec![VideoTag::named("AI生成")],
+        ))),
+    );
+    test.reader.answer(
+        pixiv_page,
+        Ok(fetched(pixiv_info(
+            "70005",
+            pixiv_page,
+            vec![VideoTag::named("R-18G")],
+        ))),
+    );
+    test.reader.answer(
+        pixiv_manual,
+        Ok(fetched(pixiv_info(
+            "70006",
+            pixiv_manual,
+            vec![VideoTag::named("R-18G")],
+        ))),
+    );
+    test.reader.answer(
+        pixiv_sent,
+        Ok(fetched(pixiv_info(
+            "70007",
+            pixiv_sent,
+            vec![VideoTag::named("R-18G")],
+        ))),
+    );
+
+    test.settings
+        .update(|settings| {
+            settings.downloads.pixiv_banned_tags = vec!["R-18G".to_owned(), "AI*".to_owned()];
+        })
+        .unwrap();
+
+    test.copy(&[pixiv_banned, pixiv_ok, youtube_same_tag]);
+    test.links.add_from_files(&[pixiv_file.to_owned()]).unwrap();
+    test.links.add_from_page(&[pixiv_page.to_owned()]).unwrap();
+    test.links.add(&[pixiv_manual.to_owned()]).unwrap();
+    test.links.add_sent(&[pixiv_sent.to_owned()]).unwrap();
+
+    wait_until("all links finish reading", || {
+        test.reader.reads().len() == 7
+            && test
+                .links
+                .list()
+                .iter()
+                .all(|link| !matches!(link.state, PendingState::Waiting | PendingState::Reading))
+    });
+
+    assert!(test.link(pixiv_banned).is_none());
+    assert!(test.link(pixiv_file).is_none());
+    assert!(test.link(pixiv_page).is_none());
+    assert_eq!(test.link(pixiv_ok).unwrap().state, PendingState::Ready);
+    assert_eq!(
+        test.link(youtube_same_tag).unwrap().state,
+        PendingState::Ready
+    );
+    assert_eq!(test.link(pixiv_manual).unwrap().state, PendingState::Ready);
+    assert_eq!(test.link(pixiv_sent).unwrap().state, PendingState::Ready);
+}

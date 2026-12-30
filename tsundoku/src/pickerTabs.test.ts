@@ -286,3 +286,16 @@ describe("watchedSkipTargets", () => {
     expect(watchedSkipTargets([post], [])).toEqual([post])
   })
 })
+
+describe("tabSelectAllState exclusions", () => {
+  it("excludes specified keys from Select All while keeping other items selectable", () => {
+    const ok = watchedItem("ok")
+    const banned = watchedItem("banned")
+    const excluded = new Set([itemKey(banned)])
+    const state = tabSelectAllState([ok, banned], (entry) => entry.video.videoId === "ok", false, excluded)
+    expect(ids(state.selectable)).toEqual(["ok"])
+    expect(state.pickedCount).toBe(1)
+    expect(state.allSelected).toBe(true)
+    expect(state.indeterminate).toBe(false)
+  })
+})

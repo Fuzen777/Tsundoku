@@ -3274,9 +3274,20 @@ impl PendingLinks {
                 return;
             }
             let leaves = match &outcome {
-                Ok(_) => self
-                    .leaves_once_read(turn.origin, &outcome, &turn.link)
-                    .then(|| "in Downloads or the history already".to_owned()),
+                Ok(fetched) => {
+                    if self.leaves_once_read(turn.origin, &outcome, &turn.link) {
+                        Some("in Downloads or the history already".to_owned())
+                    } else if turn.origin != LinkOrigin::Added
+                        && crate::pixiv_tags::is_banned(
+                            &fetched.video,
+                            &self.settings.get().downloads.pixiv_banned_tags,
+                        )
+                    {
+                        Some("matches a banned Pixiv tag".to_owned())
+                    } else {
+                        None
+                    }
+                }
                 Err(PreviewError::Playlist) => listing_here_already(
                     &state.entries,
                     turn.id,
