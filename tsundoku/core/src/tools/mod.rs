@@ -453,6 +453,12 @@ impl ToolManager {
         ))
     }
 
+    /// Whether a tool is being installed or updated now. It asks nothing of the network: the app's updater asks this every
+    /// few seconds, from async code.
+    pub fn is_working(&self) -> bool {
+        !lock(&self.operations).is_empty()
+    }
+
     /// Stops the tool's install or update, if one is running.
     pub fn cancel(&self, id: ToolId) {
         if let Some(cancel) = lock(&self.operations).get(&id) {
@@ -1115,6 +1121,20 @@ mod tests {
                 }
             })
             .unwrap();
+    }
+
+    #[test]
+    fn works_only_while_a_tool_is_installed_or_updated() {
+        let folder = tempfile::tempdir().unwrap();
+        let manager = manager_in(&folder);
+        assert!(!manager.is_working(), "nothing runs yet");
+        let yt_dlp = manager.begin(ToolId::YtDlp, &|_| {}).unwrap();
+        let ffmpeg = manager.begin(ToolId::Ffmpeg, &|_| {}).unwrap();
+        assert!(manager.is_working());
+        drop(yt_dlp);
+        assert!(manager.is_working(), "ffmpeg still runs");
+        drop(ffmpeg);
+        assert!(!manager.is_working(), "both ended");
     }
 
     #[test]

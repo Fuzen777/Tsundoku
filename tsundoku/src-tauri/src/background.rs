@@ -19,6 +19,7 @@ use tauri_plugin_fuzen_notifications::{
     NotificationInput as PluginNotificationInput, NotificationTarget as PluginNotificationTarget,
     NotificationTone as PluginNotificationTone, OverlayConfig,
 };
+use tauri_plugin_fuzen_updater::FuzenUpdaterExt;
 use tauri_plugin_global_shortcut::{
     Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutEvent, ShortcutState,
 };
@@ -437,12 +438,14 @@ pub fn start(app: &AppHandle, settings: &SettingsStore) {
     let sent = app.deep_link().get_current().ok().flatten();
     let args: Vec<String> = std::env::args().collect();
     let opened_arg = handlers::opened_in(&args);
-    app.manage(StartedInTray(
-        in_tray
-            && (sent.is_some()
-                || opened_arg.is_some()
-                || args.iter().any(|arg| arg == IN_TRAY_ARG)),
-    ));
+    let started_in_tray = in_tray
+        && (sent.is_some() || opened_arg.is_some() || args.iter().any(|arg| arg == IN_TRAY_ARG));
+    app.manage(StartedInTray(started_in_tray));
+    if started_in_tray {
+        // The updater takes the window as focused until it loses the focus, which one never opened doesn't, so a copy
+        // started with Windows never counted as idle.
+        app.fuzen_updater_on_focus(false);
+    }
     app.manage(TrayMenu::default());
     app.manage(GatheredEvents::default());
     if in_tray {

@@ -957,7 +957,7 @@ pub fn run() {
                 .is_some_and(|torrents| torrents.running_count() > 0);
             let tools_active = app
                 .try_state::<Arc<ToolManager>>()
-                .is_some_and(|tools| !tools.downloads().is_empty());
+                .is_some_and(|tools| tools.is_working());
             downloads_active || torrents_active || tools_active
         })
         .on_before_exit(move || {
