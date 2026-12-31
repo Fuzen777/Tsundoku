@@ -36,6 +36,7 @@ const HEAD = `<script>
   window.__changed = []
   window.__heard = []
   window.__sent = {}
+  window.__followed = new Set(['aoi'])
   window.__running = 0
   window.__style = { images: 'outline', imagesBadge: true, links: 'tint', linksBadge: true }
   window.__config = () => window.__restyle.then(({ buildStyleCss }) => window.__style
@@ -50,7 +51,10 @@ const HEAD = `<script>
         const statuses = {}
         const works = {}
         const marks = {}
+        const creators = {}
         for (const url of message.urls) {
+          const [, creator] = /\\/artist\\/(\\w+)/.exec(url) ?? []
+          if (creator) creators[url] = creator
           if (window.__sent[url]) {
             statuses[url] = 'queued'
             marks[url] = window.__sent[url]
@@ -73,7 +77,7 @@ const HEAD = `<script>
           }
           works[url] = 'test:' + new URL(url).pathname
         }
-        return { statuses, works, marks }
+        return { statuses, works, marks, creators, followed: Array.from(window.__followed) }
       },
       onMessage: { addListener: (listener) => window.__heard.push(listener) },
     },

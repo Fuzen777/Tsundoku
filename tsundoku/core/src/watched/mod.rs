@@ -109,6 +109,8 @@ pub trait WatchedListener: Send + Sync {
 
     /// Told when sources change as part of a scheduled background run (so the UI can avoid yanking from Sources to
     /// All New Items). Defaults to `changed`.
+    /// A creator was followed or unfollowed (`WatchedSources::followed_creators`).
+    fn followed_changed(&self) {}
     fn changed_scheduled(&self, sources: &[WatchedSource]) {
         self.changed(sources);
     }
@@ -453,6 +455,8 @@ pub struct WatchedSources {
     reader: Arc<dyn ListingReader>,
     listener: Arc<dyn WatchedListener>,
     pictures_folder: PathBuf,
+    /// The creators followed, as `followed_creators` gives them.
+    followed: Mutex<HashSet<String>>,
     /// Sources whose check is running or waiting.
     checking: Mutex<HashSet<i64>>,
     /// Elapsed stats across an active check wave, summarized once `checking` empties.
@@ -487,6 +491,7 @@ impl WatchedSources {
             reader: services.reader,
             listener: services.listener,
             pictures_folder: services.pictures_folder,
+            followed: Mutex::default(),
             checking: Mutex::default(),
             check_wave: Mutex::default(),
             scheduled_batch: Mutex::default(),
@@ -496,6 +501,7 @@ impl WatchedSources {
             this: this.clone(),
         });
         sources.settle_pictures();
+        sources.note_followed();
         sources
     }
 
@@ -2103,7 +2109,33 @@ impl WatchedSources {
         }
     }
 
+    /// The creators, channels and accounts in Feeds, disabled ones too, as `listing::creator_of` names them.
+    pub fn followed_creators(&self) -> HashSet<String> {
+        lock(&self.followed).clone()
+    }
+
+    /// Whether the creators followed changed since this was last called.
+    fn note_followed(&self) -> bool {
+        let Ok(addresses) = self.store.addresses() else {
+            return false;
+        };
+        let followed: HashSet<String> = addresses
+            .iter()
+            .flat_map(|(url, handle)| {
+                let by_handle = handle.as_deref().and_then(listing::youtube_creator);
+                listing::creator_of(url).into_iter().chain(by_handle)
+            })
+            .collect();
+        let mut kept = lock(&self.followed);
+        let changed = *kept != followed;
+        *kept = followed;
+        changed
+    }
+
     fn notify(&self) {
+        if self.note_followed() {
+            self.listener.followed_changed();
+        }
         if let Ok(sources) = self.list() {
             self.listener.changed(&sources);
         }

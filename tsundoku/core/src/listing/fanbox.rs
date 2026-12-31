@@ -59,6 +59,11 @@ pub(super) fn listing_link(host: &str, segments: &[&str]) -> Option<ListingLink>
     })
 }
 
+/// Whether a Fanbox list (`listing_link`'s page) holds the posts of several creators.
+pub(super) fn lists_many_creators(link: &str) -> bool {
+    matches!(list_of(link), Some(List::Home | List::Supporting))
+}
+
 /// A creator's own subdomain (`<creator>.fanbox.cc`), not one of Fanbox's.
 fn creator_host(host: &str) -> Option<&str> {
     let creator = host.strip_suffix(".fanbox.cc")?;

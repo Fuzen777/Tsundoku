@@ -2549,6 +2549,8 @@ mod tests {
                         partly: None,
                     },
                 )]),
+                creators: HashMap::new(),
+                followed: HashSet::from(["someone".to_owned()]),
             }
         }
         fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
@@ -3139,6 +3141,7 @@ mod tests {
             checked["marks"]["https://example.com/queued.zip"],
             json!({ "state": "needs-you" })
         );
+        assert_eq!(checked["followed"], json!(["someone"]));
         assert_eq!(
             checked["statuses"]["https://example.com/done.zip"],
             "downloaded"

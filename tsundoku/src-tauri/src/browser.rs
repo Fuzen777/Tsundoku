@@ -24,6 +24,7 @@ use tsundoku_core::rules::{self, RuleSubject, TakeBrowserRule};
 use tsundoku_core::settings::{AppearanceSettings, BrowserSettings, SettingsStore};
 use tsundoku_core::toast_stack::NotificationTarget;
 use tsundoku_core::torrents::{self, TorrentState, Torrents};
+use tsundoku_core::watched::WatchedSources;
 
 /// Sent with a download in Seen in the Browser whenever it changes.
 const SEEN_EVENT: &str = "browser-seen";
@@ -402,12 +403,19 @@ impl TakeSink for QueueTakeSink {
         let pending = self.pending.upgrade();
         let queue = self.queue.upgrade();
         let torrents = self.torrents.upgrade();
+        // Opened after the bridge.
+        let followed = self
+            .app
+            .try_state::<Arc<WatchedSources>>()
+            .map(|watched| watched.followed_creators())
+            .unwrap_or_default();
         resolve_url_statuses(
             urls,
             &history,
             pending.as_deref(),
             queue.as_deref(),
             torrents.as_deref(),
+            &followed,
         )
     }
 

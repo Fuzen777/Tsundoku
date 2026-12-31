@@ -163,6 +163,24 @@ impl WatchedStore {
         rows.collect::<Result<_, _>>().map_err(storage_error)
     }
 
+    /// Every source's address, with its channel's handle when it's a YouTube channel followed by its ID, which its videos
+    /// tell.
+    pub fn addresses(&self) -> Result<Vec<(String, Option<String>)>, WatchedError> {
+        let connection = self.database.lock();
+        let mut statement = connection
+            .prepare(
+                "SELECT s.url, CASE WHEN s.url LIKE '%youtube.com/channel/%' THEN
+                    (SELECT json_extract(i.video, '$.account') FROM watched_items i
+                    WHERE i.source = s.id AND json_extract(i.video, '$.account') IS NOT NULL LIMIT 1) END
+                FROM watched_sources s",
+            )
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(storage_error)?;
+        rows.collect::<Result<_, _>>().map_err(storage_error)
+    }
+
     pub fn source(&self, id: i64) -> Result<Option<StoredSource>, WatchedError> {
         let connection = self.database.lock();
         connection

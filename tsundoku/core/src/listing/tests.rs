@@ -45,6 +45,65 @@ fn lists_a_youtube_channels_videos_whatever_tab_the_link_opens() {
 }
 
 #[test]
+fn knows_a_creator_by_every_address_of_theirs() {
+    let same = |links: &[&str]| {
+        let names: Vec<Option<String>> = links.iter().map(|link| creator_of(link)).collect();
+        assert!(names[0].is_some(), "{links:?}");
+        assert!(names.iter().all(|name| *name == names[0]), "{names:?}");
+    };
+    same(&[
+        "https://www.pixiv.net/users/11",
+        "https://www.pixiv.net/en/users/11",
+        "https://www.pixiv.net/en/users/11/artworks",
+        "https://www.pixiv.net/users/11/manga",
+    ]);
+    same(&[
+        "https://x.com/NASA",
+        "https://twitter.com/nasa",
+        "https://mobile.x.com/NASA/media",
+    ]);
+    same(&[
+        "https://www.youtube.com/@NASA",
+        "https://m.youtube.com/@nasa/shorts",
+    ]);
+    same(&[
+        "https://www.instagram.com/nasa/",
+        "https://www.instagram.com/nasa/reels/",
+    ]);
+    same(&[
+        "https://someone.fanbox.cc/",
+        "https://www.fanbox.cc/@someone",
+        "https://www.fanbox.cc/@someone/posts",
+    ]);
+    assert_eq!(
+        youtube_creator("NASA"),
+        creator_of("https://www.youtube.com/@nasa")
+    );
+    assert_ne!(
+        creator_of("https://www.pixiv.net/users/11"),
+        creator_of("https://www.pixiv.net/users/12")
+    );
+
+    for link in [
+        "https://www.pixiv.net/artworks/778899",
+        "https://www.pixiv.net/tags/cat/artworks",
+        "https://www.pixiv.net/users/11/bookmarks/artworks",
+        "https://www.pixiv.net/bookmark_new_illust.php",
+        "https://x.com/NASA/likes",
+        "https://x.com/i/bookmarks",
+        "https://x.com/NASA/status/123",
+        "https://www.instagram.com/nasa/saved/",
+        "https://www.youtube.com/playlist?list=PLwP_SiAcdui0KVebT0mU9Apz359a4ubsC",
+        "https://www.fanbox.cc/home",
+        "https://www.fanbox.cc/home/supporting",
+        "https://example.com/someone",
+        "magnet:?xt=urn:btih:abc",
+    ] {
+        assert_eq!(creator_of(link), None, "{link}");
+    }
+}
+
+#[test]
 fn lists_a_youtube_playlist() {
     assert_eq!(
         listing_of("https://www.youtube.com/playlist?list=PLwP_SiAcdui0KVebT0mU9Apz359a4ubsC&si=x"),

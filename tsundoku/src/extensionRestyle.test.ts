@@ -758,7 +758,7 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       manager.setTarget(img, owner, { status: "downloaded", state: "partly", taken: 3, total: 12 })
       manager.syncNow()
       expect(downloading.getAttribute("data-tone")).toBe("attention")
-      expect(badge.textContent).toBe("3 / 12")
+      expect(badge.children[0].textContent).toBe("3 / 12")
       expect(badge.getAttribute("data-words")).toBe("1")
       manager.clear()
       expect(manager.size()).toBe(0)

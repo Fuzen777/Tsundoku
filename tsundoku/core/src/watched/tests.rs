@@ -188,6 +188,7 @@ impl QueueListener for NoQueueEvents {
 struct CountingListener {
     changes: AtomicUsize,
     scheduled_changes: AtomicUsize,
+    followed_changes: AtomicUsize,
     progress_events: Mutex<Vec<WatchedProgressEvent>>,
     scheduled_summaries: Mutex<Vec<ScheduledCheckSummary>>,
 }
@@ -199,6 +200,10 @@ impl WatchedListener for CountingListener {
 
     fn changed_scheduled(&self, _sources: &[WatchedSource]) {
         self.scheduled_changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn followed_changed(&self) {
+        self.followed_changes.fetch_add(1, Ordering::SeqCst);
     }
 
     fn progress(&self, event: &WatchedProgressEvent) {
@@ -760,6 +765,71 @@ fn a_failed_check_keeps_its_error_until_one_works() {
     let source = test.source(id);
     assert!(source.last_error.is_none());
     assert_eq!(ids(&source.new_items), ["b"]);
+}
+
+#[test]
+fn says_who_is_followed_and_when_that_changes() {
+    let test = Test::new();
+    let changes = || test.listener.followed_changes.load(Ordering::SeqCst);
+    assert!(test.sources.followed_creators().is_empty());
+
+    let artist = test.add_at(
+        "https://www.pixiv.net/users/11/artworks",
+        &["a"],
+        FirstItems::FromNow,
+    );
+    // A tag isn't a creator.
+    test.add_at(
+        "https://www.pixiv.net/tags/cat/artworks",
+        &["b"],
+        FirstItems::FromNow,
+    );
+    let pixiv = listing::creator_of("https://www.pixiv.net/en/users/11").unwrap();
+    assert_eq!(
+        test.sources.followed_creators(),
+        HashSet::from([pixiv.clone()])
+    );
+    assert_eq!(changes(), 1);
+
+    // A YouTube channel followed by its ID is known by its handle too, which its videos tell.
+    test.sources
+        .add(NewWatchedSource {
+            url: "https://www.youtube.com/channel/UCLA_DiR1FfKNvjuUpBHmylQ/videos".to_owned(),
+            kind: ListingKind::Channel,
+            name: "NASA".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: vec![ListedVideo {
+                video: VideoInfo {
+                    account: Some("NASA".to_owned()),
+                    ..video("c")
+                },
+                approximate_date: None,
+            }],
+            first: FirstItems::FromNow,
+            folder: None,
+            preset_id: None,
+            cookie_source: None,
+            resolved_cookies: None,
+        })
+        .unwrap();
+    let followed = test.sources.followed_creators();
+    for link in [
+        "https://www.youtube.com/@nasa",
+        "https://www.youtube.com/channel/UCLA_DiR1FfKNvjuUpBHmylQ",
+    ] {
+        assert!(followed.contains(&listing::creator_of(link).unwrap()));
+    }
+    assert_eq!(changes(), 2);
+
+    // Disabled, it's still in Feeds.
+    test.sources.set_disabled(artist, true).unwrap();
+    assert!(test.sources.followed_creators().contains(&pixiv));
+    assert_eq!(changes(), 2);
+    test.sources.remove(artist).unwrap();
+    assert!(!test.sources.followed_creators().contains(&pixiv));
+    assert_eq!(changes(), 3);
 }
 
 #[test]

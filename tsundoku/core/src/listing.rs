@@ -543,6 +543,27 @@ pub fn listing_link(link: &str) -> Option<ListingLink> {
     None
 }
 
+/// The creator, channel or account `link` is a page of, as one name for every address of theirs (another language or tab
+/// of the site, another of its domains), or `None` for anything else, a playlist, a tag, bookmarks and a list of many
+/// creators' posts included.
+pub fn creator_of(link: &str) -> Option<String> {
+    let found = listing_link(&metadata::normalize_link(link)?)?;
+    let one_creators = match found.kind {
+        ListingKind::Channel => true,
+        ListingKind::Playlist => false,
+        ListingKind::Account => {
+            !fanbox::lists_many_creators(&found.link) && collection_title(&found.link).is_none()
+        }
+    };
+    // Handles are the same in any case.
+    one_creators.then(|| found.link.to_lowercase())
+}
+
+/// A YouTube channel's name (`creator_of`) from its handle, without its "@".
+pub fn youtube_creator(handle: &str) -> Option<String> {
+    creator_of(&format!("https://www.youtube.com/@{handle}"))
+}
+
 /// A Pixiv listing, from its address's segments (a language first, such as "en", left out) and query: an artist's
 /// works (`/users/<id>`, with any of its tabs of works), an artist's/own bookmarked artworks (`/users/<id>/bookmarks/
 /// artworks[/<tag>]` or `/bookmark.php`), the works of the artists the account follows (`/bookmark_new_illust.php`), or

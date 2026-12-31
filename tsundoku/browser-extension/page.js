@@ -517,6 +517,15 @@
   /** The links whose picture is still on its way.
    * @type {Set<Element>} */
   const awaitingPicture = new Set()
+  /** Whose page each address is, as Tsundoku names them: the same for every address of one creator.
+   * @type {Map<string, string>} */
+  const creatorByUrl = new Map()
+  /** The creators in Feeds.
+   * @type {Set<string>} */
+  const followed = new Set()
+  /** The links that carry the Following mark.
+   * @type {Set<Element>} */
+  const followingLinks = new Set()
   let restyleStyle = null
   const elementUrl = new WeakMap()
   const originalTitles = new WeakMap()
@@ -833,12 +842,7 @@
     element.removeAttribute('data-tsundoku-pos')
     element.removeAttribute('data-tsundoku-inline-media')
     element.removeAttribute('data-tsundoku-media')
-    const saved = originalTitles.get(element)
-    if (saved) {
-      if (saved.hasTitle) element.setAttribute('title', saved.value)
-      else element.removeAttribute('title')
-      originalTitles.delete(element)
-    }
+    restoreTitle(element)
     touchedElements.delete(element)
     unwatchPendingOwner(element)
     overlayManager?.removeOwner(element)
@@ -848,7 +852,28 @@
     if (restyleActive) scheduleSettleTitles()
   }
 
+  /** Adds what a mark says to an element's own tooltip. */
+  function setTitle(element, label) {
+    if (!originalTitles.has(element)) {
+      originalTitles.set(element, {
+        hasTitle: element.hasAttribute('title'),
+        value: element.getAttribute('title') ?? '',
+      })
+    }
+    const own = originalTitles.get(element).value.trim()
+    element.setAttribute('title', own ? `${own} — ${label}` : label)
+  }
+
+  function restoreTitle(element) {
+    const saved = originalTitles.get(element)
+    if (!saved) return
+    if (saved.hasTitle) element.setAttribute('title', saved.value)
+    else element.removeAttribute('title')
+    originalTitles.delete(element)
+  }
+
   function clearAllStamps() {
+    for (const element of Array.from(followingLinks)) clearFollowing(element)
     for (const element of Array.from(touchedElements)) {
       clearElementStamp(element)
     }
@@ -915,6 +940,7 @@
     watchPendingOf(element, inspection.smallMedia)
     scheduleSettleTitles()
 
+    clearFollowing(element)
     element.removeAttribute('data-tsundoku-pos')
     element.removeAttribute('data-tsundoku-inline-media')
     element.setAttribute('data-tsundoku-status', mark.status)
@@ -941,19 +967,7 @@
       overlayManager?.setLink(element, mark, workOf(element))
     }
 
-    if (!originalTitles.has(element)) {
-      originalTitles.set(element, {
-        hasTitle: element.hasAttribute('title'),
-        value: element.getAttribute('title') ?? '',
-      })
-    }
-    const base = originalTitles.get(element)
-    const label = titleOf(mark)
-    if (base.hasTitle && base.value.trim()) {
-      element.setAttribute('title', `${base.value.trim()} — ${label}`)
-    } else {
-      element.setAttribute('title', label)
-    }
+    setTitle(element, titleOf(mark))
     touchedElements.add(element)
   }
 
@@ -993,7 +1007,9 @@
     settleQueued = true
     queueMicrotask(() => {
       settleQueued = false
-      if (restyleActive) settleTitles()
+      if (!restyleActive) return
+      settleTitles()
+      settleFollowing()
     })
   }
 
@@ -1040,6 +1056,68 @@
     }
   }
 
+  /** Whether a link names its creator, rather than showing their picture or being one of the site's tabs. */
+  function namesCreator(element) {
+    if (!element.isConnected || element.closest('nav, [role="navigation"], [role="tablist"], [role="tab"]')) return false
+    const words = (element.textContent || '').trim()
+    return words.length > 0 && words.length <= 80 && inspectCandidateMedia(element).kind === 'link'
+  }
+
+  function pageAddress() {
+    return location.href.split('#')[0]
+  }
+
+  function clearFollowing(element) {
+    if (!followingLinks.delete(element)) return
+    element.removeAttribute('data-tsundoku-following')
+    restoreTitle(element)
+    overlayManager?.removeTarget(element)
+  }
+
+  /**
+   * Marks the creators who are in Feeds, once where their name comes up: of several links to them side by side (a
+   * picture, a name, a handle), the first one with words. Another creator's link in between starts over.
+   */
+  function settleFollowing() {
+    const links = []
+    // On a creator's own page, every link to them would say it.
+    const pageOf = creatorByUrl.get(pageAddress())
+    if (followed.size > 0) {
+      for (const [url, elements] of elementsByUrl) {
+        if (creatorByUrl.get(url) === pageOf) continue
+        // A link that has a mark of its own keeps that one.
+        if (!followed.has(creatorByUrl.get(url)) || marks.get(url)) continue
+        for (const element of elements) if (namesCreator(element)) links.push([element, creatorByUrl.get(url)])
+      }
+    }
+    links.sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+
+    const wanted = new Set()
+    const lastOf = new Map()
+    for (const [element, creator] of links) {
+      const before = lastOf.get(creator)
+      if (before && !holdsOtherCreator(sharedParent(before, element), creator)) continue
+      wanted.add(element)
+      lastOf.set(creator, element)
+    }
+    for (const element of Array.from(followingLinks)) if (!wanted.has(element)) clearFollowing(element)
+    for (const element of wanted) {
+      if (followingLinks.has(element)) continue
+      followingLinks.add(element)
+      element.setAttribute('data-tsundoku-following', '1')
+      setTitle(element, 'Following in Tsundoku')
+      overlayManager?.setLink(element, { status: 'queued', state: 'following' })
+    }
+  }
+
+  function holdsOtherCreator(around, creator) {
+    for (const element of around?.querySelectorAll('a[href]') ?? []) {
+      const other = creatorByUrl.get(elementUrl.get(element))
+      if (other && other !== creator) return true
+    }
+    return false
+  }
+
   function collectElementsFromRoot(root) {
     const collected = []
     if (!(root instanceof Element || root instanceof Document)) return collected
@@ -1057,6 +1135,12 @@
 
   function rememberWorks(reply) {
     for (const [url, work] of Object.entries(reply?.works ?? {})) workByUrl.set(url, work)
+    for (const [url, creator] of Object.entries(reply?.creators ?? {})) {
+      creatorByUrl.set(url, creator)
+      if (reply.followed?.includes(creator)) followed.add(creator)
+      else followed.delete(creator)
+      scheduleSettleTitles()
+    }
   }
 
   async function scanRoots(roots) {
@@ -1079,6 +1163,10 @@
         }
       }
     }
+
+    // Whose page this one is, if anyone's. A site may change its address without loading another page.
+    const here = pageAddress()
+    if (!marks.has(here) && !queuedSet.has(here)) urlsToQuery.unshift(here)
 
     for (let index = 0; index < urlsToQuery.length; index += CHECK_CHUNK_SIZE) {
       if (!restyleActive) return
@@ -1110,6 +1198,9 @@
   function pruneDisconnectedNodes() {
     for (const element of Array.from(touchedElements)) {
       if (!element.isConnected) clearElementStamp(element)
+    }
+    for (const element of Array.from(followingLinks)) {
+      if (!element.isConnected) clearFollowing(element)
     }
     for (const [url, set] of Array.from(elementsByUrl.entries())) {
       for (const el of Array.from(set)) {

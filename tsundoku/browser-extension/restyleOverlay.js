@@ -429,15 +429,21 @@
     ],
     // A post in part has its count instead, such as "3 / 12".
     partly: [],
+    // Feeds' own icon.
+    following: [
+      ['path', { d: 'M11.4 15.6a7 7 0 0 1 7 7M11.4 10.4a12.2 12.2 0 0 1 12.2 12.2', class: 'line', 'stroke-width': 2.8 }],
+      ['circle', { cx: 12.2, cy: 21.8, r: 1.6, class: 'fill' }],
+    ],
     'needs-you': [
       ['path', { d: 'M17 9.4v8.8', class: 'line', 'stroke-width': 3.4 }],
       ['circle', { cx: 17, cy: 24.2, r: 2.1, class: 'fill' }],
     ],
   }
 
-  function drawSign(doc, state) {
+  function drawSign(doc, state, beside = false) {
     const svg = doc.createElementNS(SVG_NS, 'svg')
-    svg.setAttribute('viewBox', '0 0 34 34')
+    // Beside words, the sign alone, without the badge around it.
+    svg.setAttribute('viewBox', beside ? '9 8 17 17' : '0 0 34 34')
     svg.setAttribute('class', 'sign')
     for (const [name, attributes] of SIGNS[state] ?? []) {
       const part = doc.createElementNS(SVG_NS, name)
@@ -454,8 +460,9 @@
     return state === 'needs-you' || state === 'partly' ? 'attention' : 'queued'
   }
 
-  /** What a badge says in words, instead of its sign. */
+  /** What a badge says in words: the count of a post in part, and "Following" where there's room for it. */
   function badgeText({ state, taken, total }) {
+    if (state === 'following') return 'Following'
     return state === 'partly' ? `${taken} / ${total}` : ''
   }
 
@@ -597,6 +604,7 @@
         justify-content: center;
         box-sizing: border-box;
         border-radius: 9999px;
+        gap: 0.4em;
         background: var(--tone);
         color: #ffffff;
         font: 600 11px/1 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
@@ -631,6 +639,11 @@
         width: 100%;
         height: 100%;
         display: block;
+      }
+      .badge[data-words="1"] .sign {
+        width: 0.95em;
+        height: 0.95em;
+        flex: none;
       }
       .sign .line {
         fill: none;
@@ -872,7 +885,8 @@
       if (!words) return size
       const fontSize = wordsSize(size)
       const font = `600 ${fontSize}px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif`
-      return Math.ceil(textWidth(words, font, fontSize) + size * 0.7)
+      const sign = SIGNS[mark.state].length > 0 ? fontSize * 1.35 : 0
+      return Math.ceil(textWidth(words, font, fontSize) + sign + size * 0.7)
     }
 
     /** Whether the end of `text` lies past the end of the box that cuts it. */
@@ -930,7 +944,7 @@
     }
 
     function setTint(entry, el, width = entry.tintWidth ?? null) {
-      const wanted = current.links === 'tint' && el ? el : null
+      const wanted = current.links === 'tint' && entry.mark.state !== 'following' && el ? el : null
       if (entry.tintEl && entry.tintEl !== wanted) clearTint(entry)
       entry.tintEl = wanted
       if (!wanted) return
@@ -958,7 +972,7 @@
     function linkChanged(entry) {
       const { place } = entry
       if (!place) return true
-      if (place.words !== badgeText(entry.mark)) return true
+      if (place.says !== badgeText(entry.mark)) return true
       if (!place.text.isConnected || place.text.data !== place.data || !entry.el.contains(place.text)) return true
       return Math.abs(place.block.clientWidth - place.blockWidth) > 0.5
     }
@@ -994,7 +1008,17 @@
         const cut = clamped || (clipsX && block.scrollWidth > block.clientWidth + 1 && endsPast(range, text, box, rtl))
         const line = lines[lines.length - 1]
         const size = Math.round(Math.min(18, Math.max(13, px(pass.styleOf(around).fontSize) * 1.12)))
-        const width = badgeWidth(entry.mark, size)
+        let words = badgeText(entry.mark)
+        let width = badgeWidth(entry.mark, size)
+        if (entry.mark.state === 'following') {
+          const free = rtl ? line.left - box.left : box.right - line.right
+          const wanted = BADGE_GAP + width + BADGE_AFTER
+          if (cut || entry.iconOnly || (free < wanted && (rtl || roomBeside(block, line, pass) < wanted))) {
+            // Its icon alone, where there's no room for the word.
+            words = ''
+            width = size
+          }
+        }
         const need = BADGE_GAP + width + BADGE_AFTER
         const inline = block !== link && !link.contains(block)
         const plan = planLinkBadge({
@@ -1015,7 +1039,10 @@
           block,
           size,
           width,
-          words: badgeText(entry.mark),
+          words,
+          lines: lines.length,
+          lineWidth: line.width,
+          says: badgeText(entry.mark),
           fontSize: px(pass.styleOf(around).fontSize),
           rtl,
           cut,
@@ -1029,11 +1056,31 @@
           // The tint ends with the text, and its badge, where that's all there is.
           tintWidth:
             tintEl === block && oneLine && !cut && !rtl && Math.abs(line.left - box.left) < 1.5 && texts.length === 1
-              ? Math.ceil(line.right - rect.left + (current.linksBadge ? need : BADGE_AFTER))
+              ? Math.ceil(line.right - rect.left + (showsBadge(entry) ? need : BADGE_AFTER))
               : null,
         }
         return
       }
+    }
+
+    /** How much room there is after a line in a block as narrow as its text, up to what's beside it or the end of what
+     * holds it: such a block grows with its badge. */
+    function roomBeside(block, line, pass) {
+      if (pass.rectOf(block).right - line.right > 2) return 0
+      let room = 0
+      let inner = block
+      for (let depth = 0; depth < 4 && inner.parentElement; depth += 1) {
+        const around = inner.parentElement
+        for (let next = inner.nextElementSibling; next; next = next.nextElementSibling) {
+          const rect = pass.rectOf(next)
+          if (rect.width > 0 && rect.left >= line.right - 1 && rect.top < line.bottom && rect.bottom > line.top) return room
+        }
+        const style = pass.styleOf(around)
+        const end = pass.rectOf(around).right - px(style.borderRightWidth) - px(style.paddingRight)
+        room = Math.max(room, end - line.right)
+        inner = around
+      }
+      return room
     }
 
     function applyRoom(entry) {
@@ -1044,7 +1091,7 @@
         return
       }
       setTint(entry, plan.tintEl, plan.tintWidth)
-      if (current.linksBadge && plan.roomEl) {
+      if (showsBadge(entry) && plan.roomEl) {
         entry.roomEl = plan.roomEl
         plan.roomEl.setAttribute(ROOM_ATTR, String(plan.room))
         if (plan.keepsWidth) plan.roomEl.setAttribute(ROOM_BOX_ATTR, '1')
@@ -1063,8 +1110,22 @@
       for (const entry of changed) clearRoom(entry)
       for (const entry of changed) measureLink(entry)
       for (const entry of changed) applyRoom(entry)
+      // A word there turned out to be no room for: the text moved, or was cut.
+      const crowded = changed.filter((entry) => {
+        const { plan } = entry
+        if (entry.mark.state !== 'following' || !plan?.words || !plan.roomEl) return false
+        const lines = visibleLines(entry.range, plan.text, UNBOUNDED)
+        return lines.length !== plan.lines || Math.abs((lines.at(-1)?.width ?? 0) - plan.lineWidth) > 1
+      })
+      for (const entry of crowded) {
+        entry.iconOnly = true
+        clearRoom(entry)
+      }
+      for (const entry of crowded) measureLink(entry)
+      for (const entry of crowded) applyRoom(entry)
       for (const entry of changed) {
         const { plan } = entry
+        entry.iconOnly = false
         if (plan) entry.place = { ...plan, data: plan.text.data, blockWidth: plan.block.clientWidth }
       }
     }
@@ -1343,14 +1404,20 @@
       setAttr(itemEl, 'data-state', entry.mark.state)
       setAttr(itemEl, 'data-tone', toneOf(entry.mark))
       setAttr(itemEl, 'data-highlight', media ? current.images : current.links)
-      setAttr(itemEl, 'data-badge', (media ? current.imagesBadge : current.linksBadge) ? '1' : '0')
+      setAttr(itemEl, 'data-badge', showsBadge(entry) ? '1' : '0')
       setAttr(itemEl, 'data-compact', layout.compact ? '1' : '0')
       setAttr(itemEl, 'data-visible', '1')
-      const words = badgeText(entry.mark)
-      const drawn = words || entry.mark.state
+      const { state } = entry.mark
+      const words = media ? badgeText(entry.mark) : (entry.place?.words ?? '')
+      const drawn = words ? `${state} ${words}` : state
       if (entry.drawn !== drawn) {
-        if (words) entry.badgeEl.textContent = words
-        else entry.badgeEl.replaceChildren(drawSign(doc, entry.mark.state))
+        const parts = SIGNS[state].length > 0 ? [drawSign(doc, state, words !== '')] : []
+        if (words) {
+          const wordsEl = doc.createElement('span')
+          wordsEl.textContent = words
+          parts.push(wordsEl)
+        }
+        entry.badgeEl.replaceChildren(...parts)
         setAttr(entry.badgeEl, 'data-words', words ? '1' : '0')
         entry.drawn = drawn
       }
@@ -1401,9 +1468,14 @@
       entry.itemEl.append(entry.frameEl)
     }
 
-    /** Whether marks of this kind draw anything in the layer: dimming and tinting are the page's own styles. */
-    function drawsItems(kind) {
-      return kind === 'media' ? current.images === 'outline' || current.imagesBadge : current.linksBadge
+    /** Who is followed is said whatever the styles are: they're about what's downloaded. */
+    function showsBadge({ kind, mark }) {
+      return mark.state === 'following' || (kind === 'media' ? current.imagesBadge : current.linksBadge)
+    }
+
+    /** Whether a mark draws anything in the layer: dimming and tinting are the page's own styles. */
+    function drawsItem(entry) {
+      return showsBadge(entry) || (entry.kind === 'media' && current.images === 'outline')
     }
 
     function setMark(kind, el, owner, mark, work) {
@@ -1425,7 +1497,7 @@
       entry.work = work ?? null
       if (kind === 'media') el.setAttribute?.(MEDIA_MARKER_ATTR, '1')
       else setTint(entry, entry.tintEl ?? el)
-      if (!entry.itemEl && drawsItems(kind)) makeItem(entry)
+      if (!entry.itemEl && drawsItem(entry)) makeItem(entry)
       scheduleLook()
     }
 
@@ -1500,7 +1572,7 @@
       if (Object.keys(merged).every((key) => merged[key] === current[key])) return
       current = merged
       for (const entry of entries.values()) {
-        if (drawsItems(entry.kind)) {
+        if (drawsItem(entry)) {
           if (!entry.itemEl) makeItem(entry)
         } else {
           entry.itemEl?.remove?.()

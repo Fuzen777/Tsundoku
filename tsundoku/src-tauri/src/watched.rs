@@ -40,6 +40,11 @@ impl WatchedListener for EventListener {
         let _ = self.app.emit(WATCHED_SCHEDULED_CHANGED_EVENT, sources);
     }
 
+    /// The marks on the browser's open pages say who is followed.
+    fn followed_changed(&self) {
+        crate::browser::notify_url_statuses_changed(&self.app);
+    }
+
     fn progress(&self, event: &WatchedProgressEvent) {
         let _ = self.app.emit(WATCHED_PROGRESS_EVENT, event);
     }

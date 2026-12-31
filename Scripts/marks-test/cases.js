@@ -43,7 +43,7 @@ function markOf(img) {
 }
 
 /** The badge drawn on the same line as an element's text, near its end. */
-function badgeBeside(el) {
+function badgeBeside(el, reach = 60) {
   const range = document.createRange()
   range.selectNodeContents(el)
   const lines = Array.from(range.getClientRects()).filter((rect) => rect.width > 1)
@@ -51,7 +51,7 @@ function badgeBeside(el) {
     if (item.dataset.kind !== 'link') return false
     const rect = box(item)
     const y = rect.top + rect.height / 2
-    return lines.some((line) => y > line.top && y < line.bottom && rect.left > line.left - 30 && rect.right < line.right + 60)
+    return lines.some((line) => y > line.top && y < line.bottom && rect.left > line.left - 30 && rect.right < line.right + reach)
   })
 }
 
@@ -124,6 +124,8 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   check('A picture has its outline and badge', mark && mark.dataset.highlight === 'outline' && mark.dataset.badge === '1')
   const corner = mark && box(mark.querySelector('.badge'))
   check('The badge is at the bottom left', corner && corner.left - box(covered).left < 12 && box(covered).bottom - corner.bottom < 12)
+  $('#decorated').scrollIntoView({ block: 'center' })
+  await until(() => markOf($('#decorated img')))
   check('A rounded card rounds its outline', markOf($('#rounded img'))?.querySelector('.frame').style.borderRadius.includes('16px'))
   mark = markOf($('#decorated img'))
   check("The site's own caption and labels on a picture don't cut its marks", mark && !mark.style.clipPath, mark?.style.clipPath)
@@ -150,6 +152,28 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   badge = badgeBeside($('#partly-link'))
   check("Its link has the count too, with room for it", badge?.textContent === '3 / 12' && box(badge).right <= box($('#after-partly')).left + 1, badge && `${box(badge).right} / ${box($('#after-partly')).left}`)
   check("The words fit in the badge", badge && badgeOf(badge).scrollWidth <= Math.ceil(box(badge).width))
+
+  // ---- Creators in Feeds
+  $('#creators').scrollIntoView({ block: 'center' })
+  const name = $('#name')
+  check('A creator in Feeds has a Following mark after their name', await until(() => badgeBeside(name, 110)?.textContent === 'Following') && name.title === 'Following in Tsundoku')
+  badge = badgeBeside(name, 110)
+  check('Its words fit', badge && badgeOf(badge).scrollWidth <= Math.ceil(box(badge).width) && badgeOf(badge).querySelector('.sign'))
+  check('Only once beside their picture and their handle', !$('#avatar').dataset.tsundokuFollowing && !$('#handle').dataset.tsundokuFollowing && !$('#avatar img').dataset.tsundokuMedia)
+  check("The site's own tabs have none, nor another creator", !$('#tab').dataset.tsundokuFollowing && !$('#other').dataset.tsundokuFollowing)
+  check('A name as narrow as its text grows for the word', badgeBeside($('#grows'), 110)?.textContent === 'Following')
+  const narrow = $('#narrow')
+  badge = badgeBeside(narrow)
+  check('Without room for the word, only its icon shows', badge && badge.textContent === '' && Math.abs(box(badge).width - box(badge).height) < 1 && narrow.title === 'Their page \u2014 Following in Tsundoku', badge && box(badge).width)
+  check('The name keeps its color, without a tint', !name.hasAttribute('data-tsundoku-tint') && !name.dataset.tsundokuStatus)
+  window.__followed.clear()
+  window.__heard.forEach((listener) => listener({ type: 'tsundokuRefreshStatuses', revision: 9 }))
+  check('Unfollowed, the marks go', await until(() => !badgeBeside(name, 110) && !badgeBeside(narrow)) && !name.hasAttribute('title') && narrow.title === 'Their page')
+  window.__followed.add('aoi')
+  window.__heard.forEach((listener) => listener({ type: 'tsundokuRefreshStatuses', revision: 10 }))
+  check('Followed again, they come back', await until(() => badgeBeside(name, 110)))
+  $('#states').scrollIntoView({ block: 'center' })
+  await until(() => markOf($('#running img')))
 
   const fresh = $('#new')
   check("A link that isn't in Tsundoku has no mark", kindOf(fresh) === null)
@@ -271,7 +295,7 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   check('Without any style, nothing is drawn', items().length === 0 && first.closest('a').dataset.tsundokuStatus === 'downloaded')
   await setStyle(null)
   await pause(300)
-  const left = document.querySelectorAll('[data-tsundoku-status], [data-tsundoku-tint], [data-tsundoku-room], [data-tsundoku-media], [style*="tsundoku"]').length
+  const left = document.querySelectorAll('[data-tsundoku-status], [data-tsundoku-tint], [data-tsundoku-room], [data-tsundoku-media], [data-tsundoku-following], [style*="tsundoku"]').length
   check('Turned off, nothing is left on the page', left === 0 && !document.querySelector('[data-tsundoku-restyle-overlay-host]'), left)
   return results
 }

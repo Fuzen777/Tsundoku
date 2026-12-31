@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::downloads::{DownloadQueue, Hold, QueueItem, QueueState};
 use crate::history::{History, PartlyTaken};
+use crate::listing;
 use crate::pending::{PendingLink, PendingLinks, PendingState};
 use crate::sites;
 use crate::torrents::links::MagnetLink;
@@ -172,6 +173,10 @@ pub struct PageCheck {
     /// What each link leads to, the same for every address of one work: for those in Tsundoku, and for those a site
     /// known here gives an ID to, in Tsundoku or not.
     pub works: HashMap<String, String>,
+    /// The links to a creator's page, with the name every address of theirs shares (`listing::creator_of`).
+    pub creators: HashMap<String, String>,
+    /// Those of these creators that are in Feeds.
+    pub followed: HashSet<String>,
 }
 
 /// What's in Pending, Downloads and Torrents, by each way a link can name it.
@@ -528,11 +533,32 @@ pub fn resolve_url_statuses(
     pending: Option<&PendingLinks>,
     queue: Option<&DownloadQueue>,
     torrents: Option<&Torrents>,
+    followed: &HashSet<String>,
 ) -> PageCheck {
     let pending_list = pending.map(PendingLinks::list).unwrap_or_default();
     let queue_list = queue.map(DownloadQueue::items).unwrap_or_default();
     let torrents_list = torrents.map(Torrents::list).unwrap_or_default();
-    resolve_url_statuses_with_snapshots(urls, history, &pending_list, &queue_list, &torrents_list)
+    let check = resolve_url_statuses_with_snapshots(
+        urls,
+        history,
+        &pending_list,
+        &queue_list,
+        &torrents_list,
+    );
+    with_creators(check, urls, followed)
+}
+
+/// Adds which of the links are creators' pages, and who of them is followed.
+fn with_creators(mut check: PageCheck, urls: &[String], followed: &HashSet<String>) -> PageCheck {
+    for url in urls.iter().take(MAX_CHECK_URLS) {
+        if let Some(creator) = listing::creator_of(url) {
+            if followed.contains(&creator) {
+                check.followed.insert(creator.clone());
+            }
+            check.creators.insert(url.clone(), creator);
+        }
+    }
+    check
 }
 
 pub(crate) fn resolve_url_statuses_with_snapshots(
@@ -1481,5 +1507,23 @@ mod tests {
                 .values()
                 .all(|status| *status == UrlStatus::Queued)
         );
+    }
+
+    #[test]
+    fn says_which_links_are_creators_and_who_is_followed() {
+        let followed = HashSet::from(["https://www.pixiv.net/users/11/artworks".to_owned()]);
+        let urls = [
+            "https://www.pixiv.net/en/users/11",
+            "https://www.pixiv.net/users/12",
+            "https://www.pixiv.net/artworks/778899",
+        ]
+        .map(str::to_owned);
+        let check = with_creators(PageCheck::default(), &urls, &followed);
+        assert_eq!(check.creators.len(), 2);
+        assert_eq!(
+            check.creators[&urls[0]],
+            "https://www.pixiv.net/users/11/artworks"
+        );
+        assert_eq!(check.followed, followed);
     }
 }

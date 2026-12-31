@@ -456,7 +456,8 @@ function startTestServer() {
           <p><a id="waiting" href="/file/take-plain.bin">One waiting in Pending</a></p>
           <p><a id="unread" href="/page/send-me.html">A page that couldn't be read</a></p>
           <p><a id="slow" href="/file/marks-slow.bin">A slow one</a></p>
-          <p><a id="post" href="https://www.pixiv.net/en/artworks/424242">A post of 12 images</a></p>`)
+          <p><a id="post" href="https://www.pixiv.net/en/artworks/424242">A post of 12 images</a></p>
+          <p><a id="artist" href="https://www.pixiv.net/en/users/11">An artist</a></p>`)
       case '/page/pic.svg':
         res.writeHead(200, { 'content-type': 'image/svg+xml' })
         return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#f7b27a"/></svg>')
@@ -1419,6 +1420,7 @@ async function main() {
               none: document.getElementById('none').hasAttribute('data-tsundoku-status'),
               title: document.getElementById('title').hasAttribute('data-tsundoku-status'),
               states: Object.fromEntries(['done', 'waiting', 'unread', 'slow', 'post'].map((id) => [id, document.getElementById(id).getAttribute('data-tsundoku-state')])),
+              following: items.some((item) => item.dataset.state === 'following') ? document.getElementById('artist').title : null,
               count: items.find((item) => item.dataset.state === 'partly')?.querySelector('.badge').textContent ?? null,
               ring: Number.parseFloat(items.find((item) => item.dataset.state === 'downloading')?.querySelector('.ring')?.getAttribute('stroke-dasharray') ?? 'NaN'),
               tint: getComputedStyle(document.getElementById('done')).backgroundImage,
@@ -1496,6 +1498,33 @@ async function main() {
       await go(`${testServer.base}/page/marks.html`)
       const whole = await waitForMarks((read) => read.states.post !== null)
       check('27g. Once a second download took the rest, it has the green check', whole?.states.post === 'downloaded' && whole.count === null, JSON.stringify([whole?.states, whole?.count]))
+
+      // 27h. A creator followed, then unfollowed, while the page is open
+      const added = await invoke('add_watched_source', {
+        source: {
+          url: 'https://www.pixiv.net/users/11/artworks',
+          kind: 'account',
+          name: 'An Artist',
+          customName: null,
+          siteName: 'pixiv.net',
+          thumbnailUrl: null,
+          items: [],
+          first: { kind: 'fromNow' },
+          folder: null,
+          presetId: null,
+          cookieSource: null,
+          resolvedCookies: null,
+        },
+      })
+      const following = await waitForMarks((read) => read.following !== null)
+      const sources = await invoke('watched_sources')
+      await invoke('remove_watched_source', { id: sources[0]?.id })
+      const unfollowed = await waitForMarks((read) => read.following === null)
+      check(
+        '27h. A creator followed in Feeds is marked on the page, until unfollowed',
+        following?.following === 'Following in Tsundoku' && unfollowed?.following === null,
+        JSON.stringify([added, following?.following, unfollowed?.following]),
+      )
     }
 
     // 19. Check zero .torrent entries leaked into History
