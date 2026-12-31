@@ -21,11 +21,15 @@ function items() {
   return host ? Array.from(host.shadowRoot.querySelectorAll('.item[data-visible="1"]')) : []
 }
 
-/** The marks inside the window: those past its edges are drawn ahead of a scroll. */
+/** The marks that show inside the window: those past its edges are drawn ahead of a scroll, whatever covers the page. */
 function itemsInSight() {
   return items().filter((item) => {
     const rect = box(item)
-    return rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth
+    const left = Math.max(rect.left, 0)
+    const top = Math.max(rect.top, 0)
+    const right = Math.min(rect.right, innerWidth)
+    const bottom = Math.min(rect.bottom, innerHeight)
+    return left < right && top < bottom && showsAt(item, (left + right) / 2, (top + bottom) / 2)
   })
 }
 
@@ -67,6 +71,12 @@ const kindOf = (el) => el.dataset.tsundokuKind ?? null
 
 export async function run({ setStyle, layoutBefore, statusesSeen }) {
   await until(() => items().length > 10)
+  // While its box is still given time to get a picture.
+  const boxed = $('#boxed')
+  const boxedImg = document.createElement('img')
+  boxedImg.src = '/pic.svg'
+  boxedImg.className = 'pic'
+  boxed.prepend(boxedImg)
   await pause(300)
 
   // ---- Text links
@@ -104,7 +114,9 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   check('A right-to-left link has its badge on its left', badge && box(badge).right <= box($('#rtl')).right - 20)
 
   window.scrollTo(0, 0)
-  await pause(300)
+  const scrolledAt = performance.now()
+  await until(() => markOf($('#covered img')))
+  check('Marks are back soon after a scroll', performance.now() - scrolledAt < 250, `${Math.round(performance.now() - scrolledAt)} ms, scrollY ${scrollY}, ${items().map((item) => `${item.dataset.kind[0]}${Math.round(box(item).top)}`).join(' ')}`)
 
   // ---- Pictures
   const covered = $('#covered img')
@@ -115,6 +127,15 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   check('A rounded card rounds its outline', markOf($('#rounded img'))?.querySelector('.frame').style.borderRadius.includes('16px'))
   mark = markOf($('#decorated img'))
   check("The site's own caption and labels on a picture don't cut its marks", mark && !mark.style.clipPath, mark?.style.clipPath)
+
+  // ---- One mark a work
+  const title = $('#covered-title')
+  check("A marked picture's title stays plain", kindOf(title) === null && !title.hasAttribute('data-tsundoku-tint') && !badgeBeside(title) && !title.title)
+  check('The same work elsewhere keeps its mark', kindOf($('#elsewhere')) === 'link' && badgeBeside($('#elsewhere')))
+  await setStyle({ images: 'none', imagesBadge: false, links: 'tint', linksBadge: true })
+  check('Without marks on images, the title has its own', await until(() => kindOf(title) === 'link' && badgeBeside(title)))
+  await setStyle({ images: 'outline', imagesBadge: true, links: 'tint', linksBadge: true })
+  check('It stays plain again once they are back', await until(() => kindOf(title) === null && !badgeBeside(title)))
 
   // ---- Popups
   const popup = $('#popup')
@@ -141,7 +162,7 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
 
   const scrim = $('#scrim')
   scrim.style.display = 'block'
-  check('A veil over the whole page hides the marks', await until(() => itemsInSight().length === 0), itemsInSight().length)
+  check('A veil over the whole page hides the marks', await until(() => itemsInSight().length === 0), itemsInSight().map((item) => `${item.dataset.kind} ${JSON.stringify(box(item))} ${item.style.clipPath}`).join(' '))
   scrim.style.display = 'none'
   check('They come back after it', await until(() => itemsInSight().length > 10))
 
@@ -164,11 +185,7 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   img.src = '/pic.svg'
   added.prepend(img)
   check('A picture added later makes its link a picture', await until(() => kindOf(added) === 'media' && markOf(img)))
-  const boxed = $('#boxed')
-  const boxedImg = img.cloneNode()
-  boxedImg.className = 'pic'
-  boxed.prepend(boxedImg)
-  check('So does one in a box kept for it', await until(() => kindOf(boxed) === 'media' && markOf(boxedImg)))
+  check('So did one in a box kept for it', await until(() => kindOf(boxed) === 'media' && markOf(boxedImg)))
   check("Which never had the text link's", !statusesSeen.get('boxed')?.has('link'), Array.from(statusesSeen.get('boxed') ?? []).join())
   check('No text badge is left on it', !added.hasAttribute('data-tsundoku-tint') && !badgeBeside(added.querySelector('span')))
   late.scrollIntoView({ block: 'center' })

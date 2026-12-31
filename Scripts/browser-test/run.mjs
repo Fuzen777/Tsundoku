@@ -450,7 +450,8 @@ function startTestServer() {
       case '/page/marks.html':
         return sendHtml(res, 200, `<p style="width:400px">Before <a id="done" href="/file/pasted-direct.zip">a file I have</a> and after.
           <a id="none" href="/file/never-seen.bin">One I don't</a></p>
-          <a id="pic" href="/file/pasted-direct.zip"><img src="/page/pic.svg" width="160" height="120" alt=""></a>`)
+          <div><a id="pic" href="/file/pasted-direct.zip"><img src="/page/pic.svg" width="160" height="120" alt=""></a>
+          <a id="title" href="/file/pasted-direct.zip?from=title">Its title</a></div>`)
       case '/page/pic.svg':
         res.writeHead(200, { 'content-type': 'image/svg+xml' })
         return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#f7b27a"/></svg>')
@@ -1406,6 +1407,7 @@ async function main() {
               link: beside(document.getElementById('done')),
               around: Boolean(mark) && Math.abs(mark.getBoundingClientRect().left - image.left) < 1 && Math.abs(mark.getBoundingClientRect().bottom - image.bottom) < 1,
               none: document.getElementById('none').hasAttribute('data-tsundoku-status'),
+              title: document.getElementById('title').hasAttribute('data-tsundoku-status'),
               tint: getComputedStyle(document.getElementById('done')).backgroundImage,
             };
           `,
@@ -1416,8 +1418,8 @@ async function main() {
       let marks = null
       for (const until = Date.now() + 15_000; Date.now() < until && (marks?.items.length ?? 0) < 2; await pause(300)) marks = await marksOnPage()
       check(
-        '27b. A downloaded file has its link and its picture marked, and no other link is',
-        marks?.items.sort().join() === 'link downloaded tint,media downloaded outline' && marks.link && marks.around && !marks.none && marks.tint.includes('gradient'),
+        "27b. A downloaded file has its link and its picture marked, not the title beside the picture, nor another file's link",
+        marks?.items.sort().join() === 'link downloaded tint,media downloaded outline' && marks.link && marks.around && !marks.none && !marks.title && marks.tint.includes('gradient'),
         JSON.stringify(marks),
       )
     }

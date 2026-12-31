@@ -45,11 +45,14 @@ const HEAD = `<script>
         if (message.type !== 'checkUrls') return null
         await window.__ready
         const statuses = {}
+        const works = {}
         for (const url of message.urls) {
           const known = /\\/work\\/([dq])-/.exec(url)
-          if (known) statuses[url] = known[1] === 'd' ? 'downloaded' : 'queued'
+          if (!known) continue
+          statuses[url] = known[1] === 'd' ? 'downloaded' : 'queued'
+          works[url] = 'test:' + new URL(url).pathname
         }
-        return { statuses }
+        return { statuses, works }
       },
       onMessage: { addListener() {} },
     },

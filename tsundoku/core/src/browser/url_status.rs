@@ -61,6 +61,17 @@ pub enum UrlStatus {
     Queued,
 }
 
+/// What Tsundoku knows of the links on a page, for Page Restyling.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageCheck {
+    /// The links that are in Tsundoku.
+    pub statuses: HashMap<String, UrlStatus>,
+    /// What each link leads to, the same for every address of one work: for those in Tsundoku, and for those a site
+    /// known here gives an ID to, in Tsundoku or not.
+    pub works: HashMap<String, String>,
+}
+
 #[derive(Debug, Clone)]
 struct Candidate {
     raw: String,
@@ -68,6 +79,17 @@ struct Candidate {
     site_id: Option<(String, String)>,
     exact: Option<String>,
     canonical: Option<String>,
+}
+
+impl Candidate {
+    /// The work a site known here says it is, or the torrent.
+    fn known_work(&self) -> Option<String> {
+        match (&self.site_id, self.hashes.first()) {
+            (Some((site, id)), _) => Some(format!("{site}:{id}")),
+            (None, Some(hash)) => Some(format!("{}:{hash}", torrents::SITE)),
+            (None, None) => None,
+        }
+    }
 }
 
 /// Extracts lowercase v1/v2 hex info-hashes from a `magnet:?` URL.
@@ -316,14 +338,14 @@ pub fn normalize_canonical_url(url: &str) -> Option<String> {
 }
 
 /// Evaluates `urls` (capped at [`MAX_CHECK_URLS`]) against Tsundoku's History, Pending links, Download Queue, and
-/// Torrents. Unmatched URLs are omitted. `Downloaded` always takes precedence over `Queued`.
+/// Torrents. Unmatched URLs have no status. `Downloaded` always takes precedence over `Queued`.
 pub fn resolve_url_statuses(
     urls: &[String],
     history: &History,
     pending: Option<&PendingLinks>,
     queue: Option<&DownloadQueue>,
     torrents: Option<&Torrents>,
-) -> HashMap<String, UrlStatus> {
+) -> PageCheck {
     let pending_list = pending.map(PendingLinks::list).unwrap_or_default();
     let queue_list = queue.map(DownloadQueue::items).unwrap_or_default();
     let torrents_list = torrents.map(Torrents::list).unwrap_or_default();
@@ -336,7 +358,7 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
     pending: &[PendingLink],
     queue: &[QueueItem],
     torrents: &[Torrent],
-) -> HashMap<String, UrlStatus> {
+) -> PageCheck {
     let mut seen_raw = HashSet::new();
     let mut candidates = Vec::new();
     let mut requested_site_ids = Vec::new();
@@ -376,7 +398,7 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         });
     }
     if candidates.is_empty() {
-        return HashMap::new();
+        return PageCheck::default();
     }
 
     // Include hybrid sibling hashes so a magnet naming v1 still matches a finished v2 history record (and vice versa).
@@ -513,8 +535,9 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         }
     }
 
-    let mut result = HashMap::new();
+    let mut result = PageCheck::default();
     for candidate in candidates {
+        let known_work = candidate.known_work();
         let is_downloaded = candidate
             .hashes
             .iter()
@@ -531,28 +554,37 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
                 .canonical
                 .as_ref()
                 .is_some_and(|url| downloaded_canonical.contains(url));
-        if is_downloaded {
-            result.insert(candidate.raw, UrlStatus::Downloaded);
-            continue;
+        let is_queued = !is_downloaded
+            && (candidate
+                .hashes
+                .iter()
+                .any(|hash| queued_hashes.contains(hash))
+                || candidate
+                    .site_id
+                    .as_ref()
+                    .is_some_and(|pair| queued_site_ids.contains(pair))
+                || candidate
+                    .exact
+                    .as_ref()
+                    .is_some_and(|url| queued_exact.contains(url))
+                || candidate
+                    .canonical
+                    .as_ref()
+                    .is_some_and(|url| queued_canonical.contains(url)));
+        let status = match (is_downloaded, is_queued) {
+            (true, _) => Some(UrlStatus::Downloaded),
+            (false, true) => Some(UrlStatus::Queued),
+            (false, false) => None,
+        };
+        let work = known_work.or_else(|| {
+            status?;
+            candidate.canonical.or(candidate.exact)
+        });
+        if let Some(work) = work {
+            result.works.insert(candidate.raw.clone(), work);
         }
-        let is_queued = candidate
-            .hashes
-            .iter()
-            .any(|hash| queued_hashes.contains(hash))
-            || candidate
-                .site_id
-                .as_ref()
-                .is_some_and(|pair| queued_site_ids.contains(pair))
-            || candidate
-                .exact
-                .as_ref()
-                .is_some_and(|url| queued_exact.contains(url))
-            || candidate
-                .canonical
-                .as_ref()
-                .is_some_and(|url| queued_canonical.contains(url));
-        if is_queued {
-            result.insert(candidate.raw, UrlStatus::Queued);
+        if let Some(status) = status {
+            result.statuses.insert(candidate.raw, status);
         }
     }
     result
@@ -1157,8 +1189,9 @@ mod tests {
             "magnet:?xt=urn:btih:B46LUHS6F55D5VVYULY3B5GJ23S2JM6C".to_owned(),
         ];
 
-        let statuses =
+        let check =
             resolve_url_statuses_with_snapshots(&query, &history, &pending, &queue, &torrents);
+        let statuses = &check.statuses;
         assert_eq!(
             statuses.get("https://youtu.be/dQw4w9WgXcQ"),
             Some(&UrlStatus::Downloaded)
@@ -1202,6 +1235,25 @@ mod tests {
         assert_eq!(
             statuses.get("magnet:?xt=urn:btih:B46LUHS6F55D5VVYULY3B5GJ23S2JM6C"),
             Some(&UrlStatus::Queued)
+        );
+
+        // One work has one name, whatever its address, in Tsundoku or not.
+        let work = |url: &str| check.works.get(url).map(String::as_str);
+        assert_eq!(
+            work("https://youtu.be/dQw4w9WgXcQ"),
+            Some("youtube:dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            work("https://www.pixiv.net/en/artworks/111222"),
+            Some("pixiv:111222")
+        );
+        assert_eq!(
+            work("https://cdn.example.com/release/archive.7z?token=new"),
+            Some("https://cdn.example.com/release/archive.7z")
+        );
+        assert_eq!(
+            work("https://example.com/download.php?file=unmatched.zip"),
+            None
         );
     }
 }

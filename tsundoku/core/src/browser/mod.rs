@@ -44,6 +44,6 @@ pub use self::seen::{
     BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList, SeenRuleContext, SeenVerdict,
 };
 pub use self::url_status::{
-    MAX_CHECK_URLS, UrlStatus, extract_site_id, magnet_hashes, normalize_canonical_url,
+    MAX_CHECK_URLS, PageCheck, UrlStatus, extract_site_id, magnet_hashes, normalize_canonical_url,
     normalize_exact_url, resolve_url_statuses,
 };

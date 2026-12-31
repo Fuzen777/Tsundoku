@@ -2,7 +2,6 @@
 //! registers itself as the browser's helper and listens on its pipe; started by a browser as that helper, the exe only
 //! passes messages on (`helper_mode`), before anything of Tauri runs.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -11,8 +10,8 @@ use tsundoku_core::browser::{
     Bridge, BridgeListener, BrowserImageBatch, BrowserStatus, BrowserStream, ExtensionAppearance,
     ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind, ExtensionDownloadState,
     ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, HelperRegistration,
-    Offer, ResolvedTheme, SeenDownload, SeenRuleContext, SentImagesOutcome, SentLinkOutcome,
-    ShippedExtension, TakeSink, UrlStatus, extension, host_name, magnet_display_name,
+    Offer, PageCheck, ResolvedTheme, SeenDownload, SeenRuleContext, SentImagesOutcome,
+    SentLinkOutcome, ShippedExtension, TakeSink, extension, host_name, magnet_display_name,
     resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
@@ -396,9 +395,9 @@ impl TakeSink for QueueTakeSink {
         crate::background::send_images_from_extension(&self.app, batch, browser)
     }
 
-    fn check_urls(&self, urls: &[String]) -> HashMap<String, UrlStatus> {
+    fn check_urls(&self, urls: &[String]) -> PageCheck {
         let Some(history) = self.history.upgrade() else {
-            return HashMap::new();
+            return PageCheck::default();
         };
         let pending = self.pending.upgrade();
         let queue = self.queue.upgrade();

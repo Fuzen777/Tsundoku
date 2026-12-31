@@ -491,6 +491,16 @@
   /** The images and videos too small to be their link's picture for now, watched in case they grow into it.
    * @type {Map<Element, { owner: Element, status: 'downloaded' | 'queued', arriving: boolean }>} */
   const pendingMedia = new Map()
+  /** What each address leads to, as Tsundoku names it: the same for every address of one work.
+   * @type {Map<string, string>} */
+  const workByUrl = new Map()
+  /** The links left without a mark because the picture beside them carries it.
+   * @type {Set<Element>} */
+  const plainLinks = new Set()
+  /** The links whose picture is still on its way.
+   * @type {Set<Element>} */
+  const awaitingPicture = new Set()
+  let restyleStyle = null
   const elementUrl = new WeakMap()
   const originalTitles = new WeakMap()
   const touchedElements = new Set()
@@ -734,6 +744,10 @@
     touchedElements.delete(element)
     unwatchPendingOwner(element)
     overlayManager?.removeOwner(element)
+    plainLinks.delete(element)
+    awaitingPicture.delete(element)
+    // The title beside a picture that lost its marks may get its own back.
+    if (restyleActive) scheduleSettleTitles()
   }
 
   function clearAllStamps() {
@@ -741,6 +755,8 @@
       clearElementStamp(element)
     }
     touchedElements.clear()
+    plainLinks.clear()
+    awaitingPicture.clear()
     stopPendingWatchers()
     overlayManager?.clear()
   }
@@ -798,9 +814,13 @@
     if (inspection.kind === 'skip' || inspection.kind === 'media-pending') {
       if (touchedElements.has(element)) clearElementStamp(element)
       watchPendingOf(element, merged, inspection.smallMedia)
+      if (inspection.kind === 'media-pending') awaitingPicture.add(element)
+      scheduleSettleTitles()
       return
     }
+    awaitingPicture.delete(element)
     watchPendingOf(element, merged, inspection.smallMedia)
+    scheduleSettleTitles()
 
     element.removeAttribute('data-tsundoku-pos')
     element.removeAttribute('data-tsundoku-inline-media')
@@ -820,11 +840,11 @@
         if (!targetSet.has(existingNode)) overlayManager?.removeTarget(existingNode)
       }
       for (const mediaNode of targetMedia) {
-        overlayManager?.setTarget(mediaNode, element, merged, elementUrl.get(element))
+        overlayManager?.setTarget(mediaNode, element, merged, workOf(element))
       }
     } else {
       for (const node of element.querySelectorAll('[data-tsundoku-media="1"]')) overlayManager?.removeTarget(node)
-      overlayManager?.setLink(element, merged, elementUrl.get(element))
+      overlayManager?.setLink(element, merged, workOf(element))
     }
 
     if (!originalTitles.has(element)) {
@@ -843,6 +863,89 @@
     touchedElements.add(element)
   }
 
+  /** What an element leads to: its work's name, or its address when Tsundoku didn't name it. */
+  function workOf(element) {
+    const url = elementUrl.get(element)
+    return url ? (workByUrl.get(url) ?? url.split('#')[0]) : null
+  }
+
+  /** Whether `around` holds a link to another work than `work`: then it's a list of works, not one work's card. A
+   * profile or a tag beside the title isn't a work, so only links Tsundoku names, or with a picture of their own, count. */
+  function holdsOtherWork(around, work) {
+    for (const element of around.querySelectorAll('a[href], area[href]')) {
+      const url = elementUrl.get(element)
+      if (!url || workOf(element) === work) continue
+      if (workByUrl.has(url)) return true
+      for (const image of element.querySelectorAll('img, video')) {
+        const rect = image.getBoundingClientRect()
+        if (rect.width >= 96 && rect.height >= 96) return true
+      }
+    }
+    return false
+  }
+
+  /** The closest element around both. */
+  function sharedParent(a, b) {
+    let around = a.parentElement
+    while (around && !around.contains(b)) around = around.parentElement
+    return around
+  }
+
+  let settleQueued = false
+
+  /** Once the marks of this turn are set, and before the page is drawn. */
+  function scheduleSettleTitles() {
+    if (settleQueued) return
+    settleQueued = true
+    queueMicrotask(() => {
+      settleQueued = false
+      if (restyleActive) settleTitles()
+    })
+  }
+
+  /**
+   * Marks each work once in its card: a title beside its work's marked picture (or one on its way) stays plain, and
+   * gets its own mark back when the picture loses its own.
+   */
+  function settleTitles() {
+    const picturesOf = new Map()
+    if (restyleStyle && (restyleStyle.images !== 'none' || restyleStyle.imagesBadge)) {
+      for (const element of [...touchedElements, ...awaitingPicture]) {
+        if (!element.isConnected || element.getAttribute('data-tsundoku-kind') === 'link') continue
+        const work = workOf(element)
+        if (work) picturesOf.set(work, [...(picturesOf.get(work) ?? []), element])
+      }
+    }
+    const lists = new Map()
+    const isList = (around, work) => {
+      const known = lists.get(around) ?? new Map()
+      lists.set(around, known)
+      if (!known.has(work)) known.set(work, holdsOtherWork(around, work))
+      return known.get(work)
+    }
+    const besidePicture = (link) => {
+      const work = workOf(link)
+      return (picturesOf.get(work) ?? []).some((picture) => {
+        const around = sharedParent(link, picture)
+        return Boolean(around) && around !== document.body && around !== document.documentElement && !isList(around, work)
+      })
+    }
+
+    for (const element of Array.from(touchedElements)) {
+      if (element.getAttribute('data-tsundoku-kind') !== 'link' || !besidePicture(element)) continue
+      clearElementStamp(element)
+      plainLinks.add(element)
+    }
+    for (const element of Array.from(plainLinks)) {
+      if (!element.isConnected) plainLinks.delete(element)
+      else if (!besidePicture(element)) {
+        plainLinks.delete(element)
+        const status = statusCache.get(elementUrl.get(element))
+        if (status) applyStamp(element, status, { replace: true })
+      }
+    }
+  }
+
   function collectElementsFromRoot(root) {
     const collected = []
     if (!(root instanceof Element || root instanceof Document)) return collected
@@ -856,6 +959,10 @@
       collected.push(node)
     }
     return collected
+  }
+
+  function rememberWorks(reply) {
+    for (const [url, work] of Object.entries(reply?.works ?? {})) workByUrl.set(url, work)
   }
 
   async function scanRoots(roots) {
@@ -886,6 +993,7 @@
       if (!restyleActive) return
       const statuses = reply?.statuses ?? {}
       const offline = reply?.offline === true
+      rememberWorks(reply)
       for (const url of chunk) {
         const nextStatus = statuses[url] === 'downloaded' || statuses[url] === 'queued' ? statuses[url] : null
         if (nextStatus) {
@@ -929,6 +1037,7 @@
       if (!node.isConnected || !entry?.owner.isConnected) unwatchPendingMedia(node)
     }
     overlayManager?.pruneDisconnected()
+    scheduleSettleTitles()
   }
 
   function schedulePrune() {
@@ -995,7 +1104,9 @@
     }
     const wasActive = restyleActive
     restyleActive = true
+    restyleStyle = config.style
     overlayManager?.setStyle(config.style)
+    scheduleSettleTitles()
     applyStylesheets(config)
     startObserver()
     if (!wasActive && document.documentElement) {
@@ -1046,6 +1157,7 @@
       const reply = await browser.runtime.sendMessage({ type: 'checkUrls', urls: chunk }).catch(() => null)
       if (!restyleActive || !reply || reply.offline === true) return
       Object.assign(incomingStatuses, reply.statuses ?? {})
+      rememberWorks(reply)
     }
 
     if (!restyleActive || !overlay?.diffCanonicalStatuses) return

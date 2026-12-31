@@ -368,8 +368,8 @@ pub trait TakeSink: Send + Sync {
     ) -> SentImagesOutcome {
         SentImagesOutcome::default()
     }
-    fn check_urls(&self, _urls: &[String]) -> HashMap<String, super::UrlStatus> {
-        HashMap::new()
+    fn check_urls(&self, _urls: &[String]) -> super::PageCheck {
+        super::PageCheck::default()
     }
     fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
         ExtensionDownloadsSnapshot::default()
@@ -1216,8 +1216,8 @@ impl Bridge {
                 let bridge = Arc::clone(self);
                 let connection = Arc::clone(connection);
                 thread::spawn(move || {
-                    let statuses = bridge.sink.check_urls(&urls);
-                    reply(&connection, id, json!({ "statuses": statuses }));
+                    let check = bridge.sink.check_urls(&urls);
+                    reply(&connection, id, json!(check));
                 });
             }
             "downloadsSnapshot" => {
@@ -2533,11 +2533,15 @@ mod tests {
                 package_id: Some(7),
             }
         }
-        fn check_urls(&self, urls: &[String]) -> HashMap<String, super::super::UrlStatus> {
+        fn check_urls(&self, urls: &[String]) -> super::super::PageCheck {
             let map = self.url_statuses.lock().unwrap();
-            urls.iter()
-                .filter_map(|url| map.get(url).map(|status| (url.clone(), *status)))
-                .collect()
+            super::super::PageCheck {
+                statuses: urls
+                    .iter()
+                    .filter_map(|url| map.get(url).map(|status| (url.clone(), *status)))
+                    .collect(),
+                works: HashMap::from([(urls[0].clone(), "example:done".to_owned())]),
+            }
         }
         fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
             self.downloads_snapshot_state.lock().unwrap().clone()
@@ -3119,6 +3123,10 @@ mod tests {
         );
         let checked = answer(&helper);
         assert_eq!(checked["replyTo"], "c1");
+        assert_eq!(
+            checked["works"]["https://example.com/done.zip"],
+            "example:done"
+        );
         assert_eq!(
             checked["statuses"]["https://example.com/done.zip"],
             "downloaded"

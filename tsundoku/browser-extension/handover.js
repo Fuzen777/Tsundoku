@@ -1000,7 +1000,7 @@ async function checkUrlsQuietly(urls) {
     return { statuses: {}, offline: true }
   }
   lastNoLaunchMissAt = 0
-  return { statuses: reply.statuses ?? {}, offline: false }
+  return { statuses: reply.statuses ?? {}, works: reply.works ?? {}, offline: false }
 }
 
 /** Asks on one connection. Null once it's closed or when no answer came in time. */

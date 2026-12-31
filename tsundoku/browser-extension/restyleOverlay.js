@@ -18,9 +18,10 @@
   const UNBOUNDED = 1e9
   /** How far around the window marks are drawn ahead of a scroll, in pixels. */
   const AHEAD = 240
-  /** How often what covers the marks is looked for at most, in milliseconds, and for how long after something changed:
-   * a popup may fade or slide in. */
+  /** How often what covers the marks is looked for at most, in milliseconds (less often on a page where looking takes
+   * long, down to the second), and for how long after something changed: a popup may fade or slide in. */
   const LOOK_EVERY = 100
+  const LOOK_AT_LEAST_EVERY = 400
   const SETTLES_IN = 420
   const DEFAULT_STYLE = { images: 'dim', imagesBadge: true, links: 'dim', linksBadge: true }
   /** Between a link's text and its badge, and after the badge, in pixels. */
@@ -682,7 +683,10 @@
               if (!intersecting) hideItem(entry)
               changed = true
             }
-            if (changed) scheduleLook()
+            if (!changed) return
+            // Drawn at once, with what's already known to cover the others.
+            scheduleSync()
+            scheduleLook()
           },
           { root: null, rootMargin: `${AHEAD}px`, threshold: 0 },
         )
@@ -1161,6 +1165,23 @@
       return shown ? { visible: true, ...rect, window: shown } : { visible: false }
     }
 
+    let seenScroll = { x: 0, y: 0 }
+
+    /** After a scroll too long for what's drawn ahead, says itself what's near the window: the browser may take a few
+     * tenths of a second to. */
+    function noteJump(viewport) {
+      const x = Number(win.scrollX) || 0
+      const y = Number(win.scrollY) || 0
+      const jumped = Math.abs(x - seenScroll.x) > AHEAD / 2 || Math.abs(y - seenScroll.y) > AHEAD / 2
+      seenScroll = { x, y }
+      if (!jumped) return
+      const near = { left: -AHEAD, top: -AHEAD, right: viewport.width + AHEAD, bottom: viewport.height + AHEAD }
+      for (const entry of entries.values()) {
+        const shown = intersectRects(entry.watchedEl.getBoundingClientRect?.(), near)
+        if (shown.width > 0 && shown.height > 0) entry.intersecting = true
+      }
+    }
+
     function syncNow() {
       if (!doc || !win || entries.size === 0) {
         detachListeners()
@@ -1174,6 +1195,7 @@
         if (!entry.el.isConnected || !entry.owner.isConnected) removeTarget(entry.el)
         else if (!entry.watchedEl.isConnected) watch(entry)
       }
+      noteJump(viewport)
       const near = Array.from(entries.values()).filter((entry) => entry.intersecting)
       settleLinks(near.filter((entry) => entry.kind === 'link'))
       const active = near.filter((entry) => entry.itemEl)
@@ -1226,7 +1248,7 @@
       if (looking) {
         lookedAt = now()
         // A page heavy enough for this to take long is looked at less often.
-        lookEvery = Math.max(LOOK_EVERY, (lookedAt - started) * 16)
+        lookEvery = Math.min(LOOK_AT_LEAST_EVERY, Math.max(LOOK_EVERY, (lookedAt - started) * 16))
         lookWanted = lookedAt < settlesAt
       }
       queueLook()
