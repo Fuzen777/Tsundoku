@@ -9,10 +9,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
     Bridge, BridgeListener, BrowserImageBatch, BrowserStatus, BrowserStream, ExtensionAppearance,
     ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind, ExtensionDownloadState,
-    ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, HelperRegistration,
-    Offer, PageCheck, ResolvedTheme, SeenDownload, SeenRuleContext, SentImagesOutcome,
-    SentLinkOutcome, ShippedExtension, TakeSink, extension, host_name, magnet_display_name,
-    resolve_url_statuses,
+    ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, FoundLink,
+    HelperRegistration, LinkAction, LinkToShow, Offer, PageCheck, ResolvedTheme, SeenDownload,
+    SeenRuleContext, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, extension,
+    find_link, host_name, magnet_display_name, resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, QueueState, TakenDirect, video_for_direct,
@@ -155,6 +155,30 @@ struct QueueTakeSink {
     history: Weak<History>,
     settings: Arc<SettingsStore>,
     app: AppHandle,
+}
+
+/// Shows a work in the main window, asked for by the menu of its badge on a page.
+const SHOW_LINK_EVENT: &str = "show-link-from-browser";
+
+impl QueueTakeSink {
+    fn found_link(&self, url: &str) -> Option<FoundLink> {
+        let history = self.history.upgrade()?;
+        let pending = self.pending.upgrade();
+        let queue = self.queue.upgrade();
+        let torrents = self.torrents.upgrade();
+        find_link(
+            url,
+            &history,
+            &pending.map(|pending| pending.list()).unwrap_or_default(),
+            &queue.map(|queue| queue.items()).unwrap_or_default(),
+            &torrents.map(|torrents| torrents.list()).unwrap_or_default(),
+        )
+    }
+
+    fn show_link(&self, shown: &LinkToShow) {
+        crate::focus_main_window(&self.app);
+        let _ = self.app.emit_to("main", SHOW_LINK_EVENT, shown);
+    }
 }
 
 fn torrent_stand_in(url: String, title: String, page: Option<String>) -> VideoInfo {
@@ -417,6 +441,51 @@ impl TakeSink for QueueTakeSink {
             torrents.as_deref(),
             &followed,
         )
+    }
+
+    fn link_actions(&self, url: &str) -> Vec<LinkAction> {
+        self.found_link(url)
+            .map(|found| found.actions())
+            .unwrap_or_default()
+    }
+
+    fn run_link_action(&self, url: &str, action: LinkAction) -> Result<(), String> {
+        let gone = || "It isn't in Tsundoku any more.".to_owned();
+        let found = self.found_link(url).ok_or_else(gone)?;
+        match action {
+            LinkAction::ShowInFolder => {
+                let (download, ..) = found.downloaded.ok_or_else(gone)?;
+                let history = self.history.upgrade().ok_or_else(gone)?;
+                let path = history
+                    .download_path(download.id)
+                    .map_err(|error| error.to_string())?;
+                crate::shell::show_in_folders(&[path]).map_err(|error| error.to_string())
+            }
+            LinkAction::OpenInApp => {
+                self.show_link(&found.shown());
+                Ok(())
+            }
+            LinkAction::DownloadAgain => {
+                self.show_link(&found.again().ok_or_else(gone)?);
+                Ok(())
+            }
+            LinkAction::Pause | LinkAction::Resume | LinkAction::Retry => {
+                let controlled = found
+                    .controlled
+                    .filter(|controlled| controlled.action == action)
+                    .ok_or_else(|| "It changed meanwhile. Open the menu again.".to_owned())?;
+                let name = match action {
+                    LinkAction::Pause => "pause",
+                    LinkAction::Resume => "resume",
+                    _ => "retry",
+                };
+                self.control_download(ExtensionDownloadControl {
+                    action: name.to_owned(),
+                    kind: controlled.is_torrent.then(|| "torrent".to_owned()),
+                    id: Some(controlled.id),
+                })
+            }
+        }
     }
 
     fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {

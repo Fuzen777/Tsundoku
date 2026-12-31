@@ -1,6 +1,8 @@
 // The cases of the Page Restyling test, run in the page itself: each says what it checked and whether it held.
 
 const results = []
+/** For a look at how far it got. */
+window.__checks = results
 const check = (name, ok, detail = '') => results.push({ name, ok: Boolean(ok), detail: String(detail) })
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const $ = (selector) => document.querySelector(selector)
@@ -66,6 +68,15 @@ function showsAt(item, x, y) {
   const [, rule, data] = /path\((?:(evenodd|nonzero),\s*)?"([^"]+)"\)/.exec(clip) ?? []
   return context.isPointInPath(new Path2D(data), x - rect.left, y - rect.top, rule ?? 'nonzero')
 }
+
+/** Has the browser itself click, move or press a key, as a person would (`doAsked` in run.mjs). */
+async function act(what) {
+  window.__asked = what
+  await until(() => !window.__asked, 5000)
+}
+const middleOf = (el) => ({ x: box(el).left + box(el).width / 2, y: box(el).top + box(el).height / 2 })
+const menu = () => document.querySelector('[data-tsundoku-restyle-overlay-host]')?.shadowRoot.querySelector('.menu')
+const menuItems = () => Array.from(menu()?.querySelectorAll('.menu-item') ?? [])
 
 const kindOf = (el) => el.dataset.tsundokuKind ?? null
 
@@ -199,6 +210,76 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   check('Without marks on images, the title has its own', await until(() => kindOf(title) === 'link' && badgeBeside(title)))
   await setStyle({ images: 'outline', imagesBadge: true, links: 'tint', linksBadge: true })
   check('It stays plain again once they are back', await until(() => kindOf(title) === null && !badgeBeside(title)))
+
+  // ---- The menu of a badge
+  const clicks = []
+  const heard = (event) => {
+    clicks.push(event.type + event.button)
+    event.preventDefault()
+  }
+  for (const type of ['click', 'auxclick', 'pointerdown']) document.addEventListener(type, heard)
+  await until(() => markOf(covered) && !markOf(covered).style.clipPath)
+  const badgeSpot = () => middleOf(badgeOf(markOf(covered)))
+  await act(badgeSpot())
+  check('A click on a badge opens its menu', await until(() => menuItems().map((item) => item.textContent).join() === 'Show in Folder,Open in Tsundoku,Download Again'), menu()?.textContent)
+  check('The site never hears of it', clicks.length === 0, clicks.join())
+  const at4 = menu() && box(menu())
+  check('The menu is inside the window, beside its badge', at4 && at4.left >= 0 && at4.bottom <= innerHeight && Math.abs(at4.left - box(badgeOf(markOf(covered))).left) < 2)
+  check('It follows the theme', menu() && getComputedStyle(menu()).backgroundColor === 'rgb(22, 22, 22)', menu() && getComputedStyle(menu()).backgroundColor)
+  await act({ ...middleOf(menuItems()[1]), only: 'move' })
+  check('The entry pointed at is highlighted', menuItems()[1]?.dataset.picked === '1' && menuItems()[0].dataset.picked === '0')
+  await act(middleOf(menuItems()[0]))
+  check('An entry does what it says, then the menu closes', window.__done.join() === 'showInFolder,/work/d-covered' && !menu(), window.__done.join())
+  check('Nor does it hear of that', clicks.length === 0, clicks.join())
+
+  await act(badgeSpot())
+  await until(() => menu())
+  await act({ key: 'Escape' })
+  check('Escape closes it', !menu())
+  await act(badgeSpot())
+  await until(() => menu())
+  await act({ key: 'ArrowDown' })
+  await act({ key: 'ArrowDown' })
+  await act({ key: 'Enter' })
+  check('The arrows and Enter pick an entry', window.__done.at(-1)?.join() === 'openInApp,/work/d-covered', window.__done.join())
+  await act(badgeSpot())
+  await until(() => menu())
+  await act(badgeSpot())
+  await pause(200)
+  check('A second click on its badge closes it', !menu())
+  await act(badgeSpot())
+  await until(() => menu())
+  await act({ x: box(covered).right - 30, y: box(covered).top + 60 })
+  check('A click elsewhere closes it, and is the site\'s', !menu() && clicks.join() === 'pointerdown0,click0', clicks.join())
+  await act(badgeSpot())
+  await until(() => menu())
+  window.scrollBy(0, 30)
+  check('Scrolling closes it', await until(() => !menu(), 1000))
+  window.scrollTo(0, 0)
+  await pause(200)
+
+  clicks.length = 0
+  await act({ ...badgeSpot(), button: 1 })
+  await act({ ...badgeSpot(), hold: 'Control' })
+  check("A middle click or one with a key held is the link's", !menu() && clicks.includes('auxclick1') && clicks.includes('click0'), clicks.join())
+  badgeOf(markOf(covered)).getRootNode().host.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: badgeSpot().x, clientY: badgeSpot().y }))
+  covered.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: badgeSpot().x, clientY: badgeSpot().y }))
+  covered.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: badgeSpot().x, clientY: badgeSpot().y }))
+  await pause(200)
+  check("A site's script can't open it", !menu())
+
+  $('#needs-you-link').scrollIntoView({ block: 'center' })
+  await until(() => badgeBeside($('#needs-you-link')))
+  await act(middleOf(badgeBeside($('#needs-you-link'))))
+  check("A link's badge has its own menu", await until(() => menuItems().map((item) => item.textContent).join() === 'Open in Tsundoku,Retry'), menu()?.textContent)
+  window.__offers = () => ({ ok: false, actions: [], theme: 'light', error: "Tsundoku isn't running" })
+  await act({ key: 'Escape' })
+  await act(middleOf(badgeBeside($('#needs-you-link'))))
+  check('Without Tsundoku, it says so', await until(() => menu()?.textContent === "Tsundoku isn't running") && menuItems().length === 0, menu()?.textContent)
+  await act({ key: 'Escape' })
+  for (const type of ['click', 'auxclick', 'pointerdown']) document.removeEventListener(type, heard)
+  window.scrollTo(0, 0)
+  await until(() => markOf(covered))
 
   // ---- Popups
   const popup = $('#popup')

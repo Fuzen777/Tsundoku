@@ -4,6 +4,8 @@
 (() => {
   if (browser.extension?.inIncognitoContext) return
 
+  /** Shows a message on the page, in its main frame only. */
+  let showPageToast = null
   let enabled = true
   let hold = true
   let bypassing = false
@@ -454,6 +456,7 @@
       return true
     }
 
+    showPageToast = showToast
     browser.runtime.onMessage.addListener((message) => {
       if (message?.type !== 'tsundokuToast' || !message.toast) return undefined
       return Promise.resolve({ shown: showToast(message.toast) })
@@ -537,7 +540,37 @@
       doc: document,
       win: window,
       applyRoomCss: (css) => setSheetText('room', css),
+      menu: {
+        ask: askForMenu,
+        follow: (owner) => window.open(elementUrl.get(owner), '_blank', 'noopener'),
+      },
     }) ?? null
+
+  /** What the menu of a badge says, by the actions Tsundoku offers for the work behind it. */
+  const ACTION_LABELS = {
+    showInFolder: 'Show in Folder',
+    openInApp: 'Open in Tsundoku',
+    pause: 'Pause',
+    resume: 'Resume',
+    retry: 'Retry',
+    downloadAgain: 'Download Again',
+  }
+
+  /** The menu for the badge of an element: what can be done with its work now, which Tsundoku says. */
+  async function askForMenu(owner) {
+    const url = elementUrl.get(owner)
+    const reply = await browser.runtime.sendMessage({ type: 'linkActions', url }).catch(() => null)
+    const actions = (reply?.actions ?? [])
+      .filter((action) => Object.hasOwn(ACTION_LABELS, action))
+      .map((action) => ({ label: ACTION_LABELS[action], run: () => runLinkAction(url, action) }))
+    return { theme: reply?.theme, actions, note: reply?.error ?? "It isn't in Tsundoku any more." }
+  }
+
+  async function runLinkAction(url, action) {
+    const reply = await browser.runtime.sendMessage({ type: 'linkAction', url, action }).catch(() => null)
+    if (reply?.ok) return
+    showPageToast?.({ tone: 'error', title: `Couldn't ${ACTION_LABELS[action]}`, detail: reply?.error ?? "Tsundoku didn't answer." })
+  }
 
   /** The page's stylesheets of ours, in the order they apply: the chosen style, the room badges need, Custom CSS. */
   const SHEETS = ['style', 'room', 'custom']

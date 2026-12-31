@@ -18,6 +18,7 @@ import {
   listingKind,
   onMirrorFolded,
   onNavigateView,
+  onShowLinkFromBrowser,
   onTorrentsOpened,
   pendingLinkPicked,
   queryKeys,
@@ -420,6 +421,15 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
       void foldedListening.then((unlisten) => unlisten())
     }
   }, [showOpened, setView, offerToast])
+  // The menu of a badge on a web page: its link again, as Download Again in the history does, or where it is.
+  useEffect(() => {
+    const listening = onShowLinkFromBrowser(({ link, view: where, search }) => {
+      if (link) return showLink(link)
+      setView(where)
+      if (where === "history" && search) setHistoryTarget({ search: { text: search, askedAt: Date.now() } })
+    })
+    return () => void listening.then((unlisten) => unlisten())
+  }, [showLink, setView])
   // Magnet links go to the torrents, which read their file lists at once, and web links to .torrent files are fetched
   // first: those that are torrents join them, and the others go on as the web links they are. One toast says what
   // was added, with what `before` added (a drop's .torrent files). Answers the web links left, in order.
@@ -1093,7 +1103,7 @@ function CurrentView({ view, settingsPlace, historyTarget, presetsTarget, rulesT
     case "watched":
       return <WatchedView onLeaveAllNew={onLeaveAllNew} />
     case "history":
-      return <HistoryView target={historyTarget} />
+      return <HistoryView key={historyTarget?.search?.askedAt} target={historyTarget} />
     case "presets":
       return <PresetsView target={presetsTarget} />
     case "rules":

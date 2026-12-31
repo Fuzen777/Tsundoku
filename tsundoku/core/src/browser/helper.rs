@@ -127,6 +127,8 @@ fn should_launch_for_first_message(message: &[u8]) -> bool {
         parsed.get("type").and_then(Value::as_str),
         Some(
             "checkUrls"
+                | "linkActions"
+                | "linkAction"
                 | "downloadsSnapshot"
                 | "subscribeDownloads"
                 | "unsubscribeDownloads"

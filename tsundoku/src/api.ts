@@ -72,6 +72,7 @@ import type { MirrorEntry } from "./bindings/MirrorEntry"
 import type { MirrorHost } from "./bindings/MirrorHost"
 import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
+import type { LinkToShow } from "./bindings/LinkToShow"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
 import type { ExactBandwidthOutcome } from "./bindings/ExactBandwidthOutcome"
@@ -3062,6 +3063,12 @@ export function onAppearanceChanged(handler: (options: AppearanceSettings) => vo
 export function onNavigateView(handler: (target: NotificationTarget) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<NotificationTarget>("navigate-to-view", (event) => handler(event.payload))
+}
+
+/** The menu of a badge on a page asks for its work: a view, or its link again. */
+export function onShowLinkFromBrowser(handler: (shown: LinkToShow) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<LinkToShow>("show-link-from-browser", (event) => handler(event.payload))
 }
 
 /** Resolves a `preview://` URL for an opaque preview token (`d-*`, `t-*`, `c-*`, `ad-*`, `at-*`), passing data URIs

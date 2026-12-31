@@ -538,6 +538,7 @@
     minSize = MIN_MEDIA_SIZE,
     style = DEFAULT_STYLE,
     applyRoomCss = null,
+    menu = null,
   } = {}) {
     let current = { ...DEFAULT_STYLE, ...style }
     let host = null
@@ -661,6 +662,57 @@
       .badge[data-turns="1"] .sign {
         animation: turn 1.4s linear infinite;
       }
+      .menu {
+        --surface: light-dark(#fafafa, #161616);
+        --control: light-dark(#f0f0f0, #242424);
+        --border: light-dark(#e5e5e5, #2b2b2b);
+        --words: light-dark(#171717, #f5f5f5);
+        --muted: light-dark(#737373, #737373);
+        color-scheme: light dark;
+        position: absolute;
+        box-sizing: border-box;
+        min-width: 148px;
+        padding: 4px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--words);
+        font: 13px/1.35 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.2);
+        pointer-events: auto;
+        cursor: default;
+        user-select: none;
+      }
+      .menu[data-theme="light"] {
+        color-scheme: light;
+      }
+      .menu[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      .menu[data-open="1"] {
+        animation: open 210ms cubic-bezier(0.34, 1.28, 0.64, 1);
+      }
+      .menu-item,
+      .menu-note {
+        padding: 5px 10px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+      .menu-item {
+        cursor: pointer;
+      }
+      .menu-item[data-picked="1"] {
+        background: var(--control);
+      }
+      .menu-note {
+        color: var(--muted);
+      }
+      @keyframes open {
+        from {
+          opacity: 0;
+          transform: scale(0.93);
+        }
+      }
       @keyframes turn {
         to {
           transform: rotate(360deg);
@@ -670,7 +722,8 @@
         .sign .ring {
           transition: none;
         }
-        .badge[data-turns="1"] .sign {
+        .badge[data-turns="1"] .sign,
+        .menu[data-open="1"] {
           animation: none;
         }
       }
@@ -700,6 +753,7 @@
     }
 
     function teardownHost() {
+      closeMenu()
       host?.remove?.()
       host = null
       layer = null
@@ -782,7 +836,10 @@
       changeObserver = null
     }
 
-    const onScroll = () => scheduleSync()
+    const onScroll = () => {
+      closeMenu()
+      scheduleSync()
+    }
     const onChange = () => scheduleLook()
     /** What may open, move or close something over the page without changing its HTML, such as a menu CSS shows. */
     const CHANGE_EVENTS = ['pointerover', 'focusin', 'focusout', 'transitionend', 'animationend', 'toggle', 'fullscreenchange']
@@ -1374,7 +1431,8 @@
       for (const entry of shown) {
         // Behind the site's own dialog, a mark raised over it would show through.
         const behind = alone && !top.contains(entry.el)
-        entry.clip = behind ? 'hidden' : buildCoverClip(entry.window, holesOf(entry, pass, viewport))
+        entry.holes = behind ? [] : holesOf(entry, pass, viewport)
+        entry.clip = behind ? 'hidden' : buildCoverClip(entry.window, entry.holes)
       }
 
       raiseOver(top)
@@ -1390,6 +1448,178 @@
         lookWanted = lookedAt < settlesAt
       }
       queueLook()
+    }
+
+    // ---- The menu of a badge ---------------------------------------------------------------------------------------
+
+    /** The badge at a point of the window, unless something covers it there. */
+    function badgeAt(x, y) {
+      const inside = (rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+      for (const entry of entries.values()) {
+        if (!entry.itemEl?.isConnected || entry.itemEl.getAttribute('data-visible') !== '1') continue
+        if (entry.mark.state === 'following' || !showsBadge(entry) || !inside(entry.window)) continue
+        if (inside(entry.badgeEl.getBoundingClientRect()) && !(entry.holes ?? []).some(inside)) return entry
+      }
+      return null
+    }
+
+    /** The menu that's open, if any: its element, its entries' buttons, and the one picked. */
+    let opened = null
+    let asked = 0
+    let pressed = null
+
+    function closeMenu() {
+      asked += 1
+      if (!opened) return
+      opened.el.remove()
+      opened = null
+    }
+
+    async function openMenu(entry) {
+      closeMenu()
+      const request = asked
+      const answer = await menu.ask(entry.owner)
+      if (request !== asked || !layer || !entry.itemEl?.isConnected) return
+      const el = doc.createElement('div')
+      el.className = 'menu'
+      el.setAttribute('role', 'menu')
+      if (answer?.theme) el.setAttribute('data-theme', answer.theme)
+      const actions = answer?.actions ?? []
+      const items = actions.map(({ label, run }) => {
+        const item = doc.createElement('div')
+        item.className = 'menu-item'
+        item.setAttribute('role', 'menuitem')
+        item.textContent = label
+        el.append(item)
+        return { el: item, run }
+      })
+      if (items.length === 0) {
+        const note = doc.createElement('div')
+        note.className = 'menu-note'
+        note.textContent = answer?.note ?? ''
+        el.append(note)
+      }
+      layer.append(el)
+      placeMenu(el, entry.badgeEl.getBoundingClientRect())
+      opened = { el, items, picked: -1 }
+    }
+
+    /** Under its badge, or over it when there's no room below, and inside the window. */
+    function placeMenu(el, badge) {
+      const origin = host.getBoundingClientRect()
+      const width = el.offsetWidth
+      const height = el.offsetHeight
+      const above = badge.bottom + 4 + height > win.innerHeight - 8 && badge.top - 4 - height > 8
+      const top = above ? badge.top - 4 - height : Math.min(badge.bottom + 4, win.innerHeight - 8 - height)
+      const left = Math.max(8, Math.min(badge.left, win.innerWidth - 8 - width))
+      el.style.left = `${roundPx(left - origin.left)}px`
+      el.style.top = `${roundPx(Math.max(8, top) - origin.top)}px`
+      el.style.transformOrigin = `left ${above ? 'bottom' : 'top'}`
+      el.setAttribute('data-open', '1')
+    }
+
+    function pickItem(index) {
+      if (!opened) return
+      opened.picked = index
+      opened.items.forEach((item, at) => setAttr(item.el, 'data-picked', at === index ? '1' : '0'))
+    }
+
+    function itemAt(x, y) {
+      return opened.items.findIndex(({ el }) => {
+        const rect = el.getBoundingClientRect()
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+      })
+    }
+
+    function inMenu(x, y) {
+      if (!opened) return false
+      const rect = opened.el.getBoundingClientRect()
+      return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+    }
+
+    function runItem(index) {
+      const item = opened?.items[index]
+      if (!item) return
+      closeMenu()
+      void item.run()
+    }
+
+    /** Keeps an event from the site: it's the badge's, or the menu's. */
+    function take(event) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+
+    const PRESSES = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+
+    /**
+     * A plain click on a badge opens its menu instead of the work. The badges let every event through to the page, so
+     * the click is told by where it is, before the site hears of it: with a key held or another button, it's the
+     * link's as anywhere else on it.
+     */
+    function onPress(event) {
+      // A site's own script never opens the menu or picks from it.
+      if (!event.isTrusted) return
+      const { clientX: x, clientY: y, type } = event
+      const plain = event.button === 0 && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
+      if (inMenu(x, y)) {
+        take(event)
+        if (type === 'click' && plain) runItem(itemAt(x, y))
+        return
+      }
+      if (type === 'pointerdown') {
+        pressed = plain ? badgeAt(x, y) : null
+        // A click elsewhere closes the menu, and so does one on its own badge.
+        const own = opened?.of === pressed
+        if (opened) closeMenu()
+        if (pressed && own) pressed = { again: true }
+      }
+      if (!pressed) return
+      take(event)
+      // Let go of elsewhere, it isn't a click.
+      if (type === 'mouseup') setTimeout(() => (pressed = null), 0)
+      if (type !== 'click') return
+      const entry = pressed
+      pressed = null
+      if (!entry.again) void openMenu(entry).then(() => opened && (opened.of = entry))
+    }
+
+    /** A middle click, or one with a key held, on a badge beside its link rather than over it. */
+    function onOtherPress(event) {
+      const held = event.type === 'auxclick' ? event.button === 1 : event.ctrlKey || event.shiftKey || event.metaKey
+      if (!event.isTrusted || !held) return
+      const entry = badgeAt(event.clientX, event.clientY)
+      if (!entry || entry.owner.contains(event.target)) return
+      take(event)
+      menu.follow(entry.owner)
+    }
+
+    function onPoint(event) {
+      if (opened) pickItem(itemAt(event.clientX, event.clientY))
+    }
+
+    function onMenuKey(event) {
+      if (!opened || !event.isTrusted) return
+      const last = opened.items.length - 1
+      const to = {
+        ArrowDown: opened.picked >= last ? 0 : opened.picked + 1,
+        ArrowUp: opened.picked <= 0 ? last : opened.picked - 1,
+        Home: 0,
+        End: last,
+      }[event.key]
+      if (event.key === 'Escape') closeMenu()
+      else if (event.key === 'Enter' || event.key === ' ') runItem(opened.picked)
+      else if (to !== undefined) pickItem(to)
+      else return
+      take(event)
+    }
+
+    if (menu && win) {
+      for (const name of PRESSES) win.addEventListener(name, onPress, true)
+      for (const name of ['click', 'auxclick']) win.addEventListener(name, onOtherPress, true)
+      win.addEventListener('pointermove', onPoint, { capture: true, passive: true })
+      win.addEventListener('keydown', onMenuKey, true)
+      win.addEventListener('blur', closeMenu)
     }
 
     function setAttr(el, name, value) {
@@ -1588,6 +1818,7 @@
     }
 
     function clear() {
+      closeMenu()
       cancelScheduled()
       for (const entry of Array.from(entries.values())) forget(entry)
       entries.clear()

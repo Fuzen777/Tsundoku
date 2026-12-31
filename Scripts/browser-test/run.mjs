@@ -1499,6 +1499,78 @@ async function main() {
       const whole = await waitForMarks((read) => read.states.post !== null)
       check('27g. Once a second download took the rest, it has the green check', whole?.states.post === 'downloaded' && whole.count === null, JSON.stringify([whole?.states, whole?.count]))
 
+      // 28. The menu of a badge, opened with a real click, and what it does in the app
+      const clickAt = async ({ x, y }) => {
+        const actions = [{ type: 'pointerMove', x: Math.round(x), y: Math.round(y) }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]
+        await remote.send('WebDriver:PerformActions', { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions }] })
+        await remote.send('WebDriver:ReleaseActions')
+      }
+      const inLayer = async (script, args = []) =>
+        (
+          await remote.send('WebDriver:ExecuteScript', {
+            sandbox: 'system',
+            script: `
+              const layer = document.querySelector('[data-tsundoku-restyle-overlay-host]')?.openOrClosedShadowRoot;
+              const middle = (el) => { const rect = el.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } };
+              ${script}`,
+            args,
+          })
+        ).value
+      const openMenuOf = async (id) => {
+        const spot = await inLayer(
+          `const link = document.getElementById(arguments[0]);
+          link.scrollIntoView({ block: 'center' });
+          const rect = link.getBoundingClientRect();
+          const badge = [...layer.querySelectorAll('.item[data-kind="link"][data-visible="1"]')].find((item) => { const own = item.getBoundingClientRect(); return own.top < rect.bottom && own.bottom > rect.top && Math.abs(own.right - rect.right) < 12 });
+          return badge ? middle(badge) : null`,
+          [id],
+        )
+        if (spot) await clickAt(spot)
+        let entries = []
+        for (const until = Date.now() + 5_000; Date.now() < until && entries.length === 0; await pause(150)) {
+          entries = await inLayer(`return [...(layer?.querySelectorAll('.menu-item') ?? [])].map((item) => ({ says: item.textContent, ...middle(item) }))`)
+        }
+        return entries
+      }
+      const pick = async (entries, says) => {
+        const entry = entries.find((candidate) => candidate.says === says)
+        if (entry) await clickAt(entry)
+        return Boolean(entry)
+      }
+      const inApp = async (expression, holds) => {
+        let value = null
+        for (const until = Date.now() + 10_000; Date.now() < until; await pause(250)) {
+          value = await cdpEvaluate(expression)
+          if (holds(value)) break
+        }
+        return value
+      }
+      await pause(500)
+      const offered = await openMenuOf('done')
+      check(
+        "28a. A click on a downloaded file's badge offers its folder, the app and another download",
+        offered.map((entry) => entry.says).join() === 'Show in Folder,Open in Tsundoku,Download Again',
+        JSON.stringify(offered),
+      )
+      await pick(offered, 'Open in Tsundoku')
+      const searched = await inApp(`document.querySelector('main input[type="search"]')?.value ?? null`, (value) => value === 'pasted-direct.zip')
+      const rows = await inApp(`document.querySelector('main')?.innerText ?? ''`, (value) => value.includes('pasted-direct'))
+      check('28b. Open in Tsundoku shows it in the history', searched === 'pasted-direct.zip' && rows.includes('pasted-direct'), JSON.stringify([searched, rows.slice(0, 300)]))
+      await pick(await openMenuOf('done'), 'Download Again')
+      const previewed = await inApp(
+        `[...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Download Again') && document.body.innerText.includes('pasted-direct')`,
+        (value) => value === true,
+      )
+      check("28c. Download Again opens its preview in the app, as History's own does", previewed === true, String(previewed))
+      const pausedMenu = await openMenuOf('slow')
+      await pick(pausedMenu, 'Resume')
+      const resumed = await waitForMarks((read) => read.states.slow === 'downloading')
+      check(
+        "28d. A paused download's badge resumes it",
+        pausedMenu.map((entry) => entry.says).join() === 'Open in Tsundoku,Resume' && resumed?.states.slow === 'downloading',
+        JSON.stringify([pausedMenu.map((entry) => entry.says), resumed?.states.slow]),
+      )
+
       // 27h. A creator followed, then unfollowed, while the page is open
       const added = await invoke('add_watched_source', {
         source: {

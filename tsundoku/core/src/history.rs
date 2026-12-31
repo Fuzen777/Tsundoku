@@ -777,6 +777,21 @@ impl History {
         Ok(download.map(PastDownload::with_file_checked))
     }
 
+    /// The title and the address the history has for a video or a post.
+    pub fn title_and_link(
+        &self,
+        site: &str,
+        video_id: &str,
+    ) -> Result<Option<(String, String)>, HistoryError> {
+        let connection = self.database.lock();
+        Ok(connection
+            .prepare_cached("SELECT title, url FROM videos WHERE site = ?1 AND video_id = ?2")?
+            .query_row(params![site, video_id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?)
+    }
+
     /// Alias- and mirror-aware duplicate lookup across:
     /// 1. Primary `(site, video_id)`
     /// 2. Saved `(site, video_id)` in `download_aliases` and `videos` for `video` + `mirrors`

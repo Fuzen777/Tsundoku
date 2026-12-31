@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::downloads::{DownloadQueue, Hold, QueueItem, QueueState};
 use crate::history::{History, PartlyTaken};
 use crate::listing;
+use crate::metadata::VideoInfo;
 use crate::pending::{PendingLink, PendingLinks, PendingState};
 use crate::sites;
 use crate::torrents::links::MagnetLink;
@@ -177,11 +178,14 @@ pub struct PageCheck {
     pub creators: HashMap<String, String>,
     /// Those of these creators that are in Feeds.
     pub followed: HashSet<String>,
+    /// The site and ID the history knows each downloaded link by.
+    #[serde(skip)]
+    pub(super) known_by: HashMap<String, (String, String)>,
 }
 
 /// What's in Pending, Downloads and Torrents, by each way a link can name it.
 #[derive(Default)]
-struct Queued {
+pub(super) struct Queued {
     hashes: HashMap<String, LinkMark>,
     site_ids: HashMap<(String, String), LinkMark>,
     exact: HashMap<String, LinkMark>,
@@ -237,7 +241,50 @@ impl Queued {
         }
     }
 
-    fn mark_of(&self, candidate: &Candidate) -> Option<LinkMark> {
+    pub(super) fn add_pending(&mut self, item: &PendingLink) {
+        let mark = LinkMark::of_pending(item.state);
+        self.add_url(&item.link, mark);
+        if let Some(preview) = &item.preview {
+            self.add_video(&preview.video, mark);
+        }
+    }
+
+    pub(super) fn add_download(&mut self, item: &QueueItem) {
+        let Some(mark) = LinkMark::of_download(item) else {
+            return;
+        };
+        self.add_video(&item.video, mark);
+        if let Some(direct) = &item.direct {
+            self.add_file_url(&direct.download_url, mark);
+        }
+    }
+
+    fn add_video(&mut self, video: &VideoInfo, mark: LinkMark) {
+        self.add_site_id(&video.site, &video.video_id, mark);
+        self.add_url(&video.url, mark);
+        if let Some(thumbnail) = &video.thumbnail_url {
+            self.add_file_url(thumbnail, mark);
+        }
+    }
+
+    pub(super) fn add_torrent(&mut self, torrent: &Torrent) {
+        let Some(mark) = LinkMark::of_torrent(torrent) else {
+            return;
+        };
+        for hash in torrent
+            .info_hash
+            .iter()
+            .chain(torrent.v1_hash.iter())
+            .chain(torrent.v2_hash.iter())
+        {
+            self.add_hash(hash, mark);
+        }
+        for hash in torrent.link.iter().flat_map(|link| magnet_hashes(link)) {
+            self.add_hash(&hash, mark);
+        }
+    }
+
+    pub(super) fn mark_of(&self, candidate: &Candidate) -> Option<LinkMark> {
         candidate
             .hashes
             .iter()
@@ -261,7 +308,7 @@ impl Queued {
 }
 
 #[derive(Debug, Clone)]
-struct Candidate {
+pub(super) struct Candidate {
     raw: String,
     hashes: Vec<String>,
     site_id: Option<(String, String)>,
@@ -270,6 +317,22 @@ struct Candidate {
 }
 
 impl Candidate {
+    /// `None` for an address nothing can be known by.
+    pub(super) fn of(raw: &str) -> Option<Self> {
+        let candidate = Self {
+            raw: raw.to_owned(),
+            hashes: magnet_hashes(raw),
+            site_id: extract_site_id(raw),
+            exact: normalize_exact_url(raw),
+            canonical: normalize_canonical_url(raw),
+        };
+        let known = !candidate.hashes.is_empty()
+            || candidate.site_id.is_some()
+            || candidate.exact.is_some()
+            || candidate.canonical.is_some();
+        known.then_some(candidate)
+    }
+
     /// The work a site known here says it is, or the torrent.
     fn known_work(&self) -> Option<String> {
         match (&self.site_id, self.hashes.first()) {
@@ -581,30 +644,16 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         if raw.trim().is_empty() || !seen_raw.insert(raw.as_str()) {
             continue;
         }
-        let hashes = magnet_hashes(raw);
-        let site_id = extract_site_id(raw);
-        let exact = normalize_exact_url(raw);
-        let canonical = normalize_canonical_url(raw);
-        for hash in &hashes {
+        let Some(candidate) = Candidate::of(raw) else {
+            continue;
+        };
+        for hash in &candidate.hashes {
             candidate_hashes.insert(hash.clone());
             requested_site_ids.push((torrents::SITE.to_owned(), hash.clone()));
         }
-        if let Some(pair) = &site_id {
-            requested_site_ids.push(pair.clone());
-        }
-        if let Some(host) = bare_host(raw) {
-            candidate_hosts.insert(host);
-        }
-        if hashes.is_empty() && site_id.is_none() && exact.is_none() && canonical.is_none() {
-            continue;
-        }
-        candidates.push(Candidate {
-            raw: raw.clone(),
-            hashes,
-            site_id,
-            exact,
-            canonical,
-        });
+        requested_site_ids.extend(candidate.site_id.clone());
+        candidate_hosts.extend(bare_host(raw));
+        candidates.push(candidate);
     }
     if candidates.is_empty() {
         return PageCheck::default();
@@ -680,61 +729,24 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
     let partly_taken = history.partly_taken(&known).unwrap_or_default();
 
     let mut queued = Queued::default();
-    for item in pending {
-        let mark = LinkMark::of_pending(item.state);
-        queued.add_url(&item.link, mark);
-        if let Some(preview) = &item.preview {
-            let video = &preview.video;
-            queued.add_site_id(&video.site, &video.video_id, mark);
-            queued.add_url(&video.url, mark);
-            if let Some(thumbnail) = &video.thumbnail_url {
-                queued.add_file_url(thumbnail, mark);
-            }
-        }
-    }
-    for item in queue {
-        let Some(mark) = LinkMark::of_download(item) else {
-            continue;
-        };
-        let video = &item.video;
-        queued.add_site_id(&video.site, &video.video_id, mark);
-        queued.add_url(&video.url, mark);
-        if let Some(thumbnail) = &video.thumbnail_url {
-            queued.add_file_url(thumbnail, mark);
-        }
-        if let Some(direct) = &item.direct {
-            queued.add_file_url(&direct.download_url, mark);
-        }
-    }
-    for torrent in torrents {
-        let Some(mark) = LinkMark::of_torrent(torrent) else {
-            continue;
-        };
-        for hash in torrent
-            .info_hash
-            .iter()
-            .chain(torrent.v1_hash.iter())
-            .chain(torrent.v2_hash.iter())
-        {
-            queued.add_hash(hash, mark);
-        }
-        if let Some(link) = &torrent.link {
-            for hash in magnet_hashes(link) {
-                queued.add_hash(&hash, mark);
-            }
-        }
-    }
+    pending.iter().for_each(|item| queued.add_pending(item));
+    queue.iter().for_each(|item| queued.add_download(item));
+    torrents
+        .iter()
+        .for_each(|torrent| queued.add_torrent(torrent));
 
     let mut result = PageCheck::default();
     for candidate in candidates {
         let known_work = candidate.known_work();
-        let known_by = downloaded_as(&candidate);
-        let is_downloaded = known_by.is_some()
-            || candidate
+        let known_by = downloaded_as(&candidate).cloned().or_else(|| {
+            let hash = candidate
                 .hashes
                 .iter()
-                .any(|hash| downloaded_hashes.contains(hash));
-        let mark = match known_by.and_then(|pair| partly_taken.get(pair)) {
+                .find(|hash| downloaded_hashes.contains(*hash))?;
+            Some((torrents::SITE.to_owned(), hash.clone()))
+        });
+        let is_downloaded = known_by.is_some();
+        let mark = match known_by.as_ref().and_then(|pair| partly_taken.get(pair)) {
             // The rest may be on its way.
             Some(partly) => std::iter::once(LinkMark {
                 partly: Some(*partly),
@@ -751,6 +763,9 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         });
         if let Some(work) = work {
             result.works.insert(candidate.raw.clone(), work);
+        }
+        if let Some(known_by) = known_by {
+            result.known_by.insert(candidate.raw.clone(), known_by);
         }
         if let Some(mark) = mark {
             let status = if is_downloaded {
@@ -867,19 +882,19 @@ fn is_niconico_id(text: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use super::*;
     use crate::database::Database;
     use crate::downloads::{DirectFile, DownloadProgress, DownloadStage, FolderFrom};
     use crate::history::{NewDownload, SavedFile};
-    use crate::metadata::{DirectDetails, FileContents, PostContents, PostFile, VideoInfo};
+    use crate::metadata::{DirectDetails, FileContents, PostContents, PostFile};
     use crate::presets::built_in_presets;
     use crate::preview::VideoPreview;
     use crate::rules::DownloadKind;
 
-    fn sample_video(site: &str, video_id: &str, url: &str) -> VideoInfo {
+    pub(crate) fn sample_video(site: &str, video_id: &str, url: &str) -> VideoInfo {
         VideoInfo {
             site: site.to_owned(),
             site_name: site.to_owned(),
@@ -907,7 +922,7 @@ mod tests {
         }
     }
 
-    fn sample_pending(id: i64, link: &str) -> PendingLink {
+    pub(crate) fn sample_pending(id: i64, link: &str) -> PendingLink {
         PendingLink {
             id,
             link: link.to_owned(),
@@ -939,7 +954,7 @@ mod tests {
         }
     }
 
-    fn sample_queue_item(id: i64, video: VideoInfo) -> QueueItem {
+    pub(crate) fn sample_queue_item(id: i64, video: VideoInfo) -> QueueItem {
         QueueItem {
             id,
             video,
@@ -975,7 +990,7 @@ mod tests {
         }
     }
 
-    fn sample_torrent(id: i64, state: TorrentState) -> Torrent {
+    pub(crate) fn sample_torrent(id: i64, state: TorrentState) -> Torrent {
         Torrent {
             id,
             info_hash: None,

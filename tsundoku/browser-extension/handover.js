@@ -45,7 +45,13 @@ import {
   saveDomainPlacement,
   toggleHiddenSite,
 } from './videoButton.js'
-import { APPEARANCE_STORAGE_KEY, THEME_OVERRIDE_STORAGE_KEY, normalizeAppearance, normalizeThemeOverride } from './theme.js'
+import {
+  APPEARANCE_STORAGE_KEY,
+  THEME_OVERRIDE_STORAGE_KEY,
+  effectiveThemeFor,
+  normalizeAppearance,
+  normalizeThemeOverride,
+} from './theme.js'
 import {
   MAX_MANIFEST_INSPECT_BYTES,
   classifyStreamResponse,
@@ -2257,6 +2263,19 @@ browser.runtime.onMessage.addListener((message, sender) => {
       return Promise.resolve({ statuses: {}, offline: false })
     }
     return checkUrlsQuietly(Array.isArray(message.urls) ? message.urls : [])
+  }
+  if (message?.type === 'linkActions' || message?.type === 'linkAction') {
+    if (sender?.tab?.incognito) return Promise.resolve({ ok: false, actions: [] })
+    return (async () => {
+      const stored = await browser.storage.local.get([APPEARANCE_STORAGE_KEY, THEME_OVERRIDE_STORAGE_KEY])
+      const theme = effectiveThemeFor(stored?.[APPEARANCE_STORAGE_KEY], stored?.[THEME_OVERRIDE_STORAGE_KEY])
+      const reached = await reachQuietly()
+      if (!reached || !port) return { ok: false, actions: [], theme, error: "Tsundoku isn't running" }
+      const { type, url, action } = message
+      const reply = await askOn(port, type, type === 'linkAction' ? { url, action } : { url }, 5_000)
+      if (!reply) return { ok: false, actions: [], theme, error: "Tsundoku didn't answer." }
+      return { ok: true, actions: [], ...reply, theme }
+    })()
   }
   if (message?.type === 'controlDownload') {
     return (async () => {

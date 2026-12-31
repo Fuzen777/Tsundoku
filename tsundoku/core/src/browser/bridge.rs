@@ -371,6 +371,13 @@ pub trait TakeSink: Send + Sync {
     fn check_urls(&self, _urls: &[String]) -> super::PageCheck {
         super::PageCheck::default()
     }
+    /// What the menu of a badge offers for the link behind it: nothing once it isn't in Tsundoku.
+    fn link_actions(&self, _url: &str) -> Vec<super::LinkAction> {
+        Vec::new()
+    }
+    fn run_link_action(&self, _url: &str, _action: super::LinkAction) -> Result<(), String> {
+        Err("Tsundoku isn't ready".to_owned())
+    }
     fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
         ExtensionDownloadsSnapshot::default()
     }
@@ -1218,6 +1225,29 @@ impl Bridge {
                 thread::spawn(move || {
                     let check = bridge.sink.check_urls(&urls);
                     reply(&connection, id, json!(check));
+                });
+            }
+            "linkActions" | "linkAction" => {
+                let url = message
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let action = message
+                    .get("action")
+                    .cloned()
+                    .and_then(|action| serde_json::from_value(action).ok());
+                let bridge = Arc::clone(self);
+                let connection = Arc::clone(connection);
+                thread::spawn(move || {
+                    let answer = match action {
+                        None => json!({ "actions": bridge.sink.link_actions(&url) }),
+                        Some(action) => match bridge.sink.run_link_action(&url, action) {
+                            Ok(()) => json!({ "ok": true }),
+                            Err(error) => json!({ "ok": false, "error": error }),
+                        },
+                    };
+                    reply(&connection, id, answer);
                 });
             }
             "downloadsSnapshot" => {
@@ -2533,6 +2563,22 @@ mod tests {
                 package_id: Some(7),
             }
         }
+        fn link_actions(&self, _url: &str) -> Vec<super::super::LinkAction> {
+            vec![
+                super::super::LinkAction::ShowInFolder,
+                super::super::LinkAction::OpenInApp,
+            ]
+        }
+        fn run_link_action(
+            &self,
+            _url: &str,
+            action: super::super::LinkAction,
+        ) -> Result<(), String> {
+            match action {
+                super::super::LinkAction::OpenInApp => Ok(()),
+                _ => Err("Not running".to_owned()),
+            }
+        }
         fn check_urls(&self, urls: &[String]) -> super::super::PageCheck {
             let map = self.url_statuses.lock().unwrap();
             super::super::PageCheck {
@@ -2551,6 +2597,7 @@ mod tests {
                 )]),
                 creators: HashMap::new(),
                 followed: HashSet::from(["someone".to_owned()]),
+                ..super::super::PageCheck::default()
             }
         }
         fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
@@ -3142,6 +3189,30 @@ mod tests {
             json!({ "state": "needs-you" })
         );
         assert_eq!(checked["followed"], json!(["someone"]));
+
+        // 7. A badge's menu: what it offers, then what was picked.
+        send(
+            &helper,
+            json!({ "id": "m1", "type": "linkActions", "url": "https://example.com/done.zip" }),
+        );
+        assert_eq!(
+            answer(&helper),
+            json!({ "replyTo": "m1", "actions": ["showInFolder", "openInApp"] })
+        );
+        for (id, action, expected) in [
+            ("m2", "openInApp", json!({ "replyTo": "m2", "ok": true })),
+            (
+                "m3",
+                "pause",
+                json!({ "replyTo": "m3", "ok": false, "error": "Not running" }),
+            ),
+        ] {
+            send(
+                &helper,
+                json!({ "id": id, "type": "linkAction", "url": "https://example.com/done.zip", "action": action }),
+            );
+            assert_eq!(answer(&helper), expected);
+        }
         assert_eq!(
             checked["statuses"]["https://example.com/done.zip"],
             "downloaded"

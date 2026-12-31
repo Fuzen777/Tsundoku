@@ -36,6 +36,8 @@ const HEAD = `<script>
   window.__changed = []
   window.__heard = []
   window.__sent = {}
+  window.__done = []
+  window.__offers = (url) => ({ ok: true, theme: 'dark', actions: url.includes('/n-') ? ['openInApp', 'retry'] : ['showInFolder', 'openInApp', 'downloadAgain'] })
   window.__followed = new Set(['aoi'])
   window.__running = 0
   window.__style = { images: 'outline', imagesBadge: true, links: 'tint', linksBadge: true }
@@ -46,6 +48,11 @@ const HEAD = `<script>
     runtime: {
       sendMessage: async (message) => {
         if (message.type === 'restyleConfig') return window.__config()
+        if (message.type === 'linkActions') return window.__offers(message.url)
+        if (message.type === 'linkAction') {
+          window.__done.push([message.action, new URL(message.url).pathname])
+          return { ok: message.action !== 'retry', error: 'It failed.' }
+        }
         if (message.type !== 'checkUrls') return null
         await window.__ready
         const statuses = {}
@@ -156,12 +163,21 @@ function endTree(pid) {
   if (pid) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000 })
 }
 
-async function resultsOf(evaluate) {
+/** What a case asks the browser itself to do, as the page can't click for real (`act` in cases.js). */
+async function doAsked(evaluate, input) {
+  const asked = await evaluate('return window.__asked ? JSON.stringify(window.__asked) : null').catch(() => null)
+  if (!asked) return
+  await input(JSON.parse(asked))
+  await evaluate('window.__asked = null; return null')
+}
+
+async function resultsOf(evaluate, input) {
   const until = Date.now() + LIMIT
   while (Date.now() < until) {
+    await doAsked(evaluate, input)
     const results = await evaluate('return window.__results ? JSON.stringify(window.__results) : null').catch(() => null)
     if (results) return JSON.parse(results)
-    await pause(250)
+    await pause(100)
   }
   throw new Error('The page never finished its cases.')
 }
@@ -188,8 +204,29 @@ async function inZen(exe, address, folder) {
   try {
     const remote = await control(port, 60_000)
     await remote.send('WebDriver:NewSession', { capabilities: { alwaysMatch: { pageLoadStrategy: 'none' } } })
-    await remote.send('WebDriver:Navigate', { url: address })
-    const results = await resultsOf(async (script) => (await remote.send('WebDriver:ExecuteScript', { script, args: [] })).value)
+    // Answered once the page is whole, which waits for a picture the cases ask for themselves.
+    void remote.send('WebDriver:Navigate', { url: address }, LIMIT).catch(() => null)
+    const input = async ({ x, y, key, button = 0, hold = null, only = null }) => {
+      const pressKey = (value) => [{ type: 'keyDown', value }, { type: 'keyUp', value }]
+      const actions = key
+        ? [{ type: 'key', id: 'keys', actions: pressKey({ Escape: '\uE00C', ArrowDown: '\uE015', Enter: '\uE007' }[key]) }]
+        : [
+            ...(hold ? [{ type: 'key', id: 'keys', actions: [{ type: 'keyDown', value: '\uE009' }, { type: 'pause' }, { type: 'pause' }, { type: 'keyUp', value: '\uE009' }] }] : []),
+            {
+              type: 'pointer',
+              id: 'mouse',
+              parameters: { pointerType: 'mouse' },
+              actions: [
+                ...(hold ? [{ type: 'pause' }] : []),
+                { type: 'pointerMove', x: Math.round(x), y: Math.round(y) },
+                ...(only === 'move' ? [] : [{ type: 'pointerDown', button }, { type: 'pointerUp', button }]),
+              ],
+            },
+          ]
+      await remote.send('WebDriver:PerformActions', { actions })
+      await remote.send('WebDriver:ReleaseActions')
+    }
+    const results = await resultsOf(async (script) => (await remote.send('WebDriver:ExecuteScript', { script, args: [] })).value, input)
     remote.close()
     return results
   } finally {
@@ -219,19 +256,36 @@ async function inEdge(exe, address, folder) {
       socket.onerror = reject
     })
     let nextId = 0
-    const evaluate = (script) =>
+    const command = (method, params) =>
       new Promise((resolve) => {
         const id = (nextId += 1)
         const listen = ({ data }) => {
           const message = JSON.parse(data)
           if (message.id !== id) return
           socket.removeEventListener('message', listen)
-          resolve(message.result?.result?.value ?? null)
+          resolve(message.result ?? null)
         }
         socket.addEventListener('message', listen)
-        socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: `(() => { ${script} })()`, returnByValue: true } }))
+        socket.send(JSON.stringify({ id, method, params }))
       })
-    const results = await resultsOf(evaluate)
+    const evaluate = async (script) => {
+      const answer = await command('Runtime.evaluate', { expression: `(() => { ${script} })()`, returnByValue: true })
+      return answer?.result?.value ?? null
+    }
+    const input = async ({ x, y, key, button = 0, hold = null, only = null }) => {
+      if (key) {
+        const code = { Escape: 27, ArrowDown: 40, Enter: 13 }[key]
+        for (const type of ['keyDown', 'keyUp']) await command('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code })
+        return
+      }
+      const mouse = (type, more = {}) => command('Input.dispatchMouseEvent', { type, x, y, modifiers: hold ? 2 : 0, ...more })
+      await mouse('mouseMoved')
+      if (only === 'move') return
+      const pressed = { button: button === 1 ? 'middle' : 'left', clickCount: 1 }
+      await mouse('mousePressed', pressed)
+      await mouse('mouseReleased', pressed)
+    }
+    const results = await resultsOf(evaluate, input)
     socket.close()
     return results
   } finally {

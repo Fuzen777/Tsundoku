@@ -12,6 +12,7 @@ pub mod extension;
 mod frames;
 #[cfg(windows)]
 pub mod helper;
+mod link_actions;
 pub(crate) mod look;
 pub(crate) mod offer;
 mod picked_folder;
@@ -28,13 +29,14 @@ pub use self::bridge::{
     ResolvedTheme, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink,
     magnet_display_name,
 };
+#[cfg(windows)]
+pub use self::link_actions::{Controlled, FoundLink, LinkAction, LinkToShow, LinkView, find_link};
 pub use self::look::{HOLD, LeftReason, Look, LookAnswer, REDIRECT_HOLD, client, look};
 pub(crate) use self::offer::host_of;
 pub use self::offer::{
     BrowserImage, BrowserImageBatch, BrowserStream, MAX_SEND_IMAGES, Offer, OfferVia, SentHeader,
     StreamKind,
 };
-#[cfg(windows)]
 pub use self::pipe::pipe_name;
 pub use self::registration::{
     DEV_EXTENSION_ID, EXTENSION_ID, HelperRegistration, extension_id, host_name, inspect,

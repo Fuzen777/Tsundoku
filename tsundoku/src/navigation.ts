@@ -143,7 +143,9 @@ export interface AppActions {
 /** What the history opens showing, when another view sends the user there: a new object each time, so the history
  * starts again from it. */
 export interface HistoryTarget {
-  watchedSource: number
+  watchedSource?: number
+  /** What it's searched for, and when that was asked, so that asking again starts it again. */
+  search?: { text: string; askedAt: number }
 }
 
 /** What Rules opens filtered to or editing, when another view sends the user there: a new object each time. */

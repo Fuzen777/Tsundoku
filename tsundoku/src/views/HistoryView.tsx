@@ -179,7 +179,7 @@ const TILES_PADDING = 8
  * scrolls, grouped and sorted by the core, and only what's on screen is drawn, so a history of thousands stays quick.
  * Grouped, the sidebar lists the groups as chapters, and going to one reads the history up to it. Which rows are
  * expanded is kept here, so a row scrolled away and back keeps its lists open. Opened from a watched source (`target`),
- * it shows only that source's items.
+ * it shows only that source's items, and from a badge on a web page, only what its search finds.
  */
 export function HistoryView({ target = null }: { target?: HistoryTarget | null }) {
   const queryClient = useQueryClient()
@@ -188,7 +188,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   const [watchedSource, setWatchedSource] = useState<number | null>(target?.watchedSource ?? null)
   const [renaming, setRenaming] = useState<HistoryVideo | null>(null)
   const [origin, setOrigin] = useState<HistoryOrigin | null>(null)
-  const [search, setSearch] = useState("")
+  const [search, setSearch] = useState(target?.search?.text ?? "")
   const [site, setSite] = useState<string | null>(null)
   const [preset, setPreset] = useState<string | null>(null)
   const [kind, setKind] = useState<DownloadKind | null>(null)
