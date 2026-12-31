@@ -3870,11 +3870,10 @@ fn what_windows_opens_with_tsundoku_is_added_as_pasted_and_junk_is_left_alone() 
     assert_eq!(added.added, 1);
     let read = test.wait_for_state(test.only().id, TorrentState::Ready);
     assert!(!read.copied);
-    assert_eq!(
-        lock(&test.listener.announced).as_slice(),
-        ["Holiday"],
-        "genuine opened magnets announce via normal background notification"
-    );
+    // It's announced once it's Ready, just after.
+    wait_until("the opened magnet link is announced", || {
+        lock(&test.listener.announced).as_slice() == ["Holiday"]
+    });
     assert_eq!(
         test.torrents
             .add_opened(&Opened::Magnet(magnet(UBUNTU)))
@@ -3898,11 +3897,9 @@ fn what_windows_opens_with_tsundoku_is_added_as_pasted_and_junk_is_left_alone() 
             .added,
         1
     );
-    assert_eq!(
-        lock(&test.listener.announced).as_slice(),
-        ["Holiday", "Holiday"],
-        "genuine opened .torrent files announce too"
-    );
+    wait_until("the opened .torrent file is announced too", || {
+        lock(&test.listener.announced).as_slice() == ["Holiday", "Holiday"]
+    });
     assert!(file.exists(), "the file opened stays where it is");
 
     let page = folder.join("page.torrent");
