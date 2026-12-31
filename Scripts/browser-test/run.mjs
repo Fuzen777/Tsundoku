@@ -455,7 +455,8 @@ function startTestServer() {
           <a id="title" href="/file/pasted-direct.zip?from=title">Its title</a></div>
           <p><a id="waiting" href="/file/take-plain.bin">One waiting in Pending</a></p>
           <p><a id="unread" href="/page/send-me.html">A page that couldn't be read</a></p>
-          <p><a id="slow" href="/file/marks-slow.bin">A slow one</a></p>`)
+          <p><a id="slow" href="/file/marks-slow.bin">A slow one</a></p>
+          <p><a id="post" href="https://www.pixiv.net/en/artworks/424242">A post of 12 images</a></p>`)
       case '/page/pic.svg':
         res.writeHead(200, { 'content-type': 'image/svg+xml' })
         return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#f7b27a"/></svg>')
@@ -1417,7 +1418,8 @@ async function main() {
               around: Boolean(mark) && Math.abs(mark.getBoundingClientRect().left - image.left) < 1 && Math.abs(mark.getBoundingClientRect().bottom - image.bottom) < 1,
               none: document.getElementById('none').hasAttribute('data-tsundoku-status'),
               title: document.getElementById('title').hasAttribute('data-tsundoku-status'),
-              states: Object.fromEntries(['done', 'waiting', 'unread', 'slow'].map((id) => [id, document.getElementById(id).getAttribute('data-tsundoku-state')])),
+              states: Object.fromEntries(['done', 'waiting', 'unread', 'slow', 'post'].map((id) => [id, document.getElementById(id).getAttribute('data-tsundoku-state')])),
+              count: items.find((item) => item.dataset.state === 'partly')?.querySelector('.badge').textContent ?? null,
               ring: Number.parseFloat(items.find((item) => item.dataset.state === 'downloading')?.querySelector('.ring')?.getAttribute('stroke-dasharray') ?? 'NaN'),
               tint: getComputedStyle(document.getElementById('done')).backgroundImage,
             };
@@ -1466,6 +1468,34 @@ async function main() {
       if (slowItem) await invoke('stop_download', { id: slowItem.id })
       const paused = await waitForMarks((read) => read.states.slow === 'needs-you')
       check('27e. Paused, it needs you', paused?.states.slow === 'needs-you', JSON.stringify(paused?.states))
+
+      // 27f. A post in part. Only a site makes one, so its downloads are put in this copy's History by hand.
+      const { DatabaseSync } = await import('node:sqlite')
+      const recordImages = (download, numbers) => {
+        const database = new DatabaseSync(path.join(dataFolder, 'tsundoku.db'))
+        try {
+          database.exec('PRAGMA busy_timeout = 5000')
+          database
+            .prepare(
+              `INSERT OR IGNORE INTO videos (id, site, site_name, video_id, url, title, first_downloaded_at, post_images, post_videos)
+              VALUES (900, 'pixiv', 'Pixiv', '424242', 'https://www.pixiv.net/artworks/424242', 'A Post', 1, 12, 0)`,
+            )
+            .run()
+          database.prepare("INSERT INTO downloads (id, video, preset, file_path, downloaded_at) VALUES (?, 900, '', 'a.jpg', 1)").run(download)
+          const file = database.prepare('INSERT INTO download_files (download, position, file_path, post_number) VALUES (?, ?, ?, ?)')
+          numbers.forEach((number, at) => file.run(download, at, `${number}.jpg`, number))
+        } finally {
+          database.close()
+        }
+      }
+      recordImages(900, [1, 2, 5])
+      await go(`${testServer.base}/page/marks.html`)
+      const partly = await waitForMarks((read) => read.count !== null)
+      check('27f. A post in part shows how many of its images were taken', partly?.states.post === 'partly' && partly.count === '3 / 12', JSON.stringify([partly?.states, partly?.count]))
+      recordImages(901, [3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+      await go(`${testServer.base}/page/marks.html`)
+      const whole = await waitForMarks((read) => read.states.post !== null)
+      check('27g. Once a second download took the rest, it has the green check', whole?.states.post === 'downloaded' && whole.count === null, JSON.stringify([whole?.states, whole?.count]))
     }
 
     // 19. Check zero .torrent entries leaked into History

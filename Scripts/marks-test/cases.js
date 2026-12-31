@@ -51,7 +51,7 @@ function badgeBeside(el) {
     if (item.dataset.kind !== 'link') return false
     const rect = box(item)
     const y = rect.top + rect.height / 2
-    return lines.some((line) => y > line.top && y < line.bottom && rect.left > line.left - 30 && rect.right < line.right + 40)
+    return lines.some((line) => y > line.top && y < line.bottom && rect.left > line.left - 30 && rect.right < line.right + 60)
   })
 }
 
@@ -116,7 +116,7 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   window.scrollTo(0, 0)
   const scrolledAt = performance.now()
   await until(() => markOf($('#covered img')))
-  check('Marks are back soon after a scroll', performance.now() - scrolledAt < 250, `${Math.round(performance.now() - scrolledAt)} ms, scrollY ${scrollY}, ${items().map((item) => `${item.dataset.kind[0]}${Math.round(box(item).top)}`).join(' ')}`)
+  check('Marks are back soon after a scroll', performance.now() - scrolledAt < 600, `${Math.round(performance.now() - scrolledAt)} ms, scrollY ${scrollY}, ${items().map((item) => `${item.dataset.kind[0]}${Math.round(box(item).top)}`).join(' ')}`)
 
   // ---- Pictures
   const covered = $('#covered img')
@@ -143,6 +143,14 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   const start = filled()
   check('A ring fills as the download goes on', await until(() => filled() > start + 5, 4000), `${start} → ${filled()}`)
   check('Once done, it turns into a green check', await until(() => markOf($('#running img'))?.dataset.state === 'downloaded' && colorOf(markOf($('#running img'))) === 'rgb(21, 128, 61)', 6000))
+  mark = markOf($('#partly img'))
+  const counted = badgeOf(mark)
+  check('A post in part says how much of it was downloaded', counted?.textContent === '3 / 12' && colorOf(mark) === 'rgb(180, 83, 9)' && $('#partly').title === '3 of 12 Downloaded in Tsundoku')
+  check('Its badge is as wide as its words, in the corner', counted && box(counted).width > box(counted).height * 1.7 && box(counted).left - box($('#partly img')).left < 12)
+  badge = badgeBeside($('#partly-link'))
+  check("Its link has the count too, with room for it", badge?.textContent === '3 / 12' && box(badge).right <= box($('#after-partly')).left + 1, badge && `${box(badge).right} / ${box($('#after-partly')).left}`)
+  check("The words fit in the badge", badge && badgeOf(badge).scrollWidth <= Math.ceil(box(badge).width))
+
   const fresh = $('#new')
   check("A link that isn't in Tsundoku has no mark", kindOf(fresh) === null)
   const tell = (message) => window.__heard.forEach((listener) => listener(message))

@@ -427,6 +427,8 @@
       ['circle', { cx: 17, cy: 17, r: 10, class: 'line track', 'stroke-width': 3.6 }],
       ['circle', { cx: 17, cy: 17, r: 10, class: 'line ring', 'stroke-width': 3.6, transform: 'rotate(-90 17 17)' }],
     ],
+    // A post in part has its count instead, such as "3 / 12".
+    partly: [],
     'needs-you': [
       ['path', { d: 'M17 9.4v8.8', class: 'line', 'stroke-width': 3.4 }],
       ['circle', { cx: 17, cy: 24.2, r: 2.1, class: 'fill' }],
@@ -445,9 +447,16 @@
     return svg
   }
 
-  /** The color a mark has: green once downloaded, amber when it needs the person, blue otherwise. */
-  function toneOf(mark) {
-    return mark.state === 'needs-you' ? 'needs-you' : mark.status
+  /** The color a mark has: green once downloaded, amber when some of it is missing or it needs the person, blue
+   * otherwise. */
+  function toneOf({ state }) {
+    if (state === 'downloaded') return 'downloaded'
+    return state === 'needs-you' || state === 'partly' ? 'attention' : 'queued'
+  }
+
+  /** What a badge says in words, instead of its sign. */
+  function badgeText({ state, taken, total }) {
+    return state === 'partly' ? `${taken} / ${total}` : ''
   }
 
   /** What one pass over the page measured, so that nothing is measured twice in it. */
@@ -575,7 +584,7 @@
       .item[data-tone="downloaded"] {
         --tone: #15803d;
       }
-      .item[data-tone="needs-you"] {
+      .item[data-tone="attention"] {
         --tone: #b45309;
       }
       .item[data-highlight="outline"] .frame {
@@ -590,6 +599,9 @@
         border-radius: 9999px;
         background: var(--tone);
         color: #ffffff;
+        font: 600 11px/1 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
       .item[data-badge="0"] .badge {
         display: none;
@@ -607,8 +619,13 @@
         width: 17px;
         height: 17px;
       }
+      .item[data-kind="media"] .badge[data-words="1"] {
+        width: auto;
+        padding: 0 7px;
+      }
       .item[data-kind="link"] .badge {
         inset: 0;
+        font-size: var(--words, 11px);
       }
       .sign {
         width: 100%;
@@ -826,17 +843,36 @@
 
     // ---- Text links ----------------------------------------------------------------------------------------------
 
-    const ellipses = new Map()
+    const widths = new Map()
+
+    /** How wide a text is in a font. */
+    function textWidth(text, font, fontSize) {
+      const key = `${font}|${text}`
+      if (!widths.has(key)) {
+        const context = doc.createElement('canvas').getContext?.('2d')
+        if (context) context.font = font
+        widths.set(key, context?.measureText(text).width ?? text.length * fontSize * 0.6)
+      }
+      return widths.get(key)
+    }
 
     /** How wide the "…" a site cuts its text with is. */
     function ellipsisWidth(style) {
-      const font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-      if (!ellipses.has(font)) {
-        const context = doc.createElement('canvas').getContext?.('2d')
-        if (context) context.font = font
-        ellipses.set(font, context?.measureText('\u2026').width ?? px(style.fontSize))
-      }
-      return ellipses.get(font)
+      return textWidth('\u2026', `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`, px(style.fontSize))
+    }
+
+    /** The size of the words in a text link's badge. */
+    function wordsSize(size) {
+      return Math.max(9.5, Math.round(size * 6.6) / 10)
+    }
+
+    /** A text link's badge's width: round, unless it says something. */
+    function badgeWidth(mark, size) {
+      const words = badgeText(mark)
+      if (!words) return size
+      const fontSize = wordsSize(size)
+      const font = `600 ${fontSize}px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif`
+      return Math.ceil(textWidth(words, font, fontSize) + size * 0.7)
     }
 
     /** Whether the end of `text` lies past the end of the box that cuts it. */
@@ -922,8 +958,9 @@
     function linkChanged(entry) {
       const { place } = entry
       if (!place) return true
+      if (place.words !== badgeText(entry.mark)) return true
       if (!place.text.isConnected || place.text.data !== place.data || !entry.el.contains(place.text)) return true
-      return Math.abs(place.block.clientWidth - place.width) > 0.5
+      return Math.abs(place.block.clientWidth - place.blockWidth) > 0.5
     }
 
     /** Works out where a text link's badge goes and who leaves room for it, from the page without that room. */
@@ -957,7 +994,8 @@
         const cut = clamped || (clipsX && block.scrollWidth > block.clientWidth + 1 && endsPast(range, text, box, rtl))
         const line = lines[lines.length - 1]
         const size = Math.round(Math.min(18, Math.max(13, px(pass.styleOf(around).fontSize) * 1.12)))
-        const need = BADGE_GAP + size + BADGE_AFTER
+        const width = badgeWidth(entry.mark, size)
+        const need = BADGE_GAP + width + BADGE_AFTER
         const inline = block !== link && !link.contains(block)
         const plan = planLinkBadge({
           line,
@@ -976,6 +1014,8 @@
           text,
           block,
           size,
+          width,
+          words: badgeText(entry.mark),
           fontSize: px(pass.styleOf(around).fontSize),
           rtl,
           cut,
@@ -1025,7 +1065,7 @@
       for (const entry of changed) applyRoom(entry)
       for (const entry of changed) {
         const { plan } = entry
-        if (plan) entry.place = { ...plan, data: plan.text.data, width: plan.block.clientWidth }
+        if (plan) entry.place = { ...plan, data: plan.text.data, blockWidth: plan.block.clientWidth }
       }
     }
 
@@ -1037,20 +1077,20 @@
       const lines = visibleLines(entry.range, place.text, place.bottomClips ? block.bottom : UNBOUNDED)
       const line = lines[lines.length - 1]
       if (!line) return null
-      const { size } = place
+      const { size, width } = place
       let left
       if (place.cut) {
         // After the "…", which a browser may leave out of the text's own box, or not past the block's end.
         const past = BADGE_GAP + place.ellipsis
         left = place.rtl
-          ? Math.max(block.left + px(style.borderLeftWidth) + place.padding + BADGE_AFTER, line.left - past - size)
-          : Math.min(block.right - px(style.borderRightWidth) - place.padding - BADGE_AFTER - size, line.right + past)
+          ? Math.max(block.left + px(style.borderLeftWidth) + place.padding + BADGE_AFTER, line.left - past - width)
+          : Math.min(block.right - px(style.borderRightWidth) - place.padding - BADGE_AFTER - width, line.right + past)
       } else {
-        left = place.rtl ? line.left - BADGE_GAP - size : line.right + BADGE_GAP
+        left = place.rtl ? line.left - BADGE_GAP - width : line.right + BADGE_GAP
       }
       // Centered on the letters, which sit a little low in their line.
       const top = line.top + (line.height - size) / 2 + place.fontSize * 0.055
-      return normalizeRect({ left, top, width: size, height: size })
+      return normalizeRect({ left, top, width, height: size })
     }
 
     // ---- What covers the marks -----------------------------------------------------------------------------------
@@ -1306,10 +1346,15 @@
       setAttr(itemEl, 'data-badge', (media ? current.imagesBadge : current.linksBadge) ? '1' : '0')
       setAttr(itemEl, 'data-compact', layout.compact ? '1' : '0')
       setAttr(itemEl, 'data-visible', '1')
-      if (entry.drawn !== entry.mark.state) {
-        entry.badgeEl.replaceChildren(drawSign(doc, entry.mark.state))
-        entry.drawn = entry.mark.state
+      const words = badgeText(entry.mark)
+      const drawn = words || entry.mark.state
+      if (entry.drawn !== drawn) {
+        if (words) entry.badgeEl.textContent = words
+        else entry.badgeEl.replaceChildren(drawSign(doc, entry.mark.state))
+        setAttr(entry.badgeEl, 'data-words', words ? '1' : '0')
+        entry.drawn = drawn
       }
+      if (words && !media) entry.badgeEl.style.setProperty('--words', `${wordsSize(entry.place?.size ?? 16)}px`)
       drawProgress(entry)
       const place = (el, left, top, width, height) => {
         el.style.left = `${roundPx(left)}px`

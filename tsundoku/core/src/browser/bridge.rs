@@ -2546,6 +2546,7 @@ mod tests {
                     super::super::LinkMark {
                         state: super::super::LinkState::NeedsYou,
                         progress: None,
+                        partly: None,
                     },
                 )]),
             }

@@ -56,14 +56,16 @@ const HEAD = `<script>
             marks[url] = window.__sent[url]
             continue
           }
-          const [, known] = /\\/work\\/([dqrna])-/.exec(url) ?? []
+          const [, known] = /\\/work\\/([dqrnap])-/.exec(url) ?? []
           if (!known) continue
-          statuses[url] = known === 'd' ? 'downloaded' : 'queued'
+          statuses[url] = known === 'd' || known === 'p' ? 'downloaded' : 'queued'
           if (known === 'r') {
             // A download that goes on each time it's asked about, then is done.
             window.__running = Math.min(1, window.__running + 0.2)
             if (window.__running === 1) statuses[url] = 'downloaded'
             else marks[url] = { state: 'downloading', progress: window.__running }
+          } else if (known === 'p') {
+            marks[url] = { state: 'partly', taken: 3, total: 12 }
           } else if (known === 'a') {
             marks[url] = { state: 'downloading' }
           } else {

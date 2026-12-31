@@ -479,6 +479,12 @@
     downloading: 'Downloading in Tsundoku',
     'needs-you': 'Needs You in Tsundoku',
   }
+
+  /** What a marked element's tooltip says.
+   * @param {Mark} mark */
+  function titleOf(mark) {
+    return mark.state === 'partly' ? `${mark.taken} of ${mark.total} Downloaded in Tsundoku` : STATE_TITLES[mark.state]
+  }
   const SCAN_DEBOUNCE_MS = 250
   const CHECK_CHUNK_SIZE = 200
 
@@ -490,9 +496,9 @@
   let loadListenerAttached = false
   const pendingRoots = new Set()
   /**
-   * What Tsundoku knows of a link: `status` as Custom CSS finds it, `state` in full, and how far its download is (0 to
-   * 1), when that's known.
-   * @typedef {{ status: 'downloaded' | 'queued', state: 'downloaded' | 'pending' | 'downloading' | 'needs-you', progress: number | null }} Mark
+   * What Tsundoku knows of a link: `status` as Custom CSS finds it, `state` in full, how far its download is (0 to 1)
+   * when that's known, and how many of a post's `total` images were `taken` when only some were.
+   * @typedef {{ status: 'downloaded' | 'queued', state: 'downloaded' | 'partly' | 'pending' | 'downloading' | 'needs-you', progress: number | null, taken: number | null, total: number | null }} Mark
    */
   /** Each address asked about, `null` for one that isn't in Tsundoku.
    * @type {Map<string, Mark | null>} */
@@ -582,8 +588,7 @@
     for (const kind of SHEETS) setSheetText(kind, '')
   }
 
-  /** The states in the order they win when a link has several, as the core has them. */
-  const STATES = ['pending', 'needs-you', 'downloading', 'downloaded']
+  const STATES = ['pending', 'needs-you', 'partly', 'downloading', 'downloaded']
 
   /** An address's mark in an answer of Tsundoku's, or `null` when it isn't in Tsundoku.
    * @returns {Mark | null} */
@@ -592,7 +597,14 @@
     if (status !== 'downloaded' && status !== 'queued') return null
     const details = reply.marks?.[url]
     const state = STATES.includes(details?.state) ? details.state : status === 'downloaded' ? 'downloaded' : 'pending'
-    return { status, state, progress: typeof details?.progress === 'number' ? details.progress : null }
+    const number = (value) => (typeof value === 'number' ? value : null)
+    return {
+      status,
+      state,
+      progress: number(details?.progress),
+      taken: number(details?.taken),
+      total: number(details?.total),
+    }
   }
 
   function markOf(element) {
@@ -600,7 +612,7 @@
   }
 
   function sameMark(a, b) {
-    return a?.state === b?.state && a?.status === b?.status
+    return a?.state === b?.state && a?.status === b?.status && a?.taken === b?.taken && a?.total === b?.total
   }
 
   /** Keeps an address's mark and shows it on every element that leads there. */
@@ -936,7 +948,7 @@
       })
     }
     const base = originalTitles.get(element)
-    const label = STATE_TITLES[mark.state]
+    const label = titleOf(mark)
     if (base.hasTitle && base.value.trim()) {
       element.setAttribute('title', `${base.value.trim()} — ${label}`)
     } else {

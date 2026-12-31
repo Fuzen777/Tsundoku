@@ -132,7 +132,7 @@
       }
 
       .preview-thumb {
-        flex: 1 1 120px;
+        flex: 1 1 100px;
         max-width: 148px;
         height: 80px;
         border-radius: 6px;
@@ -147,6 +147,7 @@
         width: 100%;
         height: 100%;
         object-fit: cover;
+        object-position: left center;
       }
 
       .preview-links-row {
@@ -431,6 +432,9 @@
                   <a class="preview-thumb" href="#preview" data-state="downloaded" data-tsundoku-status="downloaded" data-tsundoku-kind="media" title="Downloaded in Tsundoku">
                     <img alt="Downloaded" />
                   </a>
+                  <a class="preview-thumb" href="#preview" data-state="partly" data-tsundoku-status="downloaded" data-tsundoku-kind="media" title="3 of 12 Downloaded in Tsundoku">
+                    <img alt="Partly" />
+                  </a>
                   <a class="preview-thumb" href="#preview" data-state="pending" data-tsundoku-status="queued" data-tsundoku-kind="media" title="Pending in Tsundoku">
                     <img alt="Pending" />
                   </a>
@@ -443,6 +447,7 @@
                 </div>
                 <div class="preview-links-row">
                   <a href="#preview" data-state="downloaded" data-tsundoku-status="downloaded" data-tsundoku-kind="link" title="Downloaded in Tsundoku">Downloaded Link</a>
+                  <a href="#preview" data-state="partly" data-tsundoku-status="downloaded" data-tsundoku-kind="link" title="3 of 12 Downloaded in Tsundoku">Partly Downloaded Link</a>
                   <a href="#preview" data-state="pending" data-tsundoku-status="queued" data-tsundoku-kind="link" title="Pending in Tsundoku">Pending Link</a>
                   <a href="#preview" data-state="downloading" data-tsundoku-status="queued" data-tsundoku-kind="link" title="Downloading in Tsundoku">Downloading Link</a>
                   <a href="#preview" data-state="needs-you" data-tsundoku-status="queued" data-tsundoku-kind="link" title="Needs You in Tsundoku">Needs You Link</a>

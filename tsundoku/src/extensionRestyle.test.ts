@@ -46,8 +46,10 @@ interface Box {
 
 interface Mark {
   status: "downloaded" | "queued"
-  state: "downloaded" | "pending" | "downloading" | "needs-you"
+  state: "downloaded" | "partly" | "pending" | "downloading" | "needs-you"
   progress?: number | null
+  taken?: number
+  total?: number
 }
 
 interface OverlayManager {
@@ -750,8 +752,14 @@ describe("extension restyle overlay geometry and lifecycle", () => {
 
       manager.setTarget(img, owner, { status: "queued", state: "needs-you" })
       manager.syncNow()
-      expect(downloading.getAttribute("data-tone")).toBe("needs-you")
+      expect(downloading.getAttribute("data-tone")).toBe("attention")
       expect(badge.getAttribute("data-turns")).toBe("0")
+
+      manager.setTarget(img, owner, { status: "downloaded", state: "partly", taken: 3, total: 12 })
+      manager.syncNow()
+      expect(downloading.getAttribute("data-tone")).toBe("attention")
+      expect(badge.textContent).toBe("3 / 12")
+      expect(badge.getAttribute("data-words")).toBe("1")
       manager.clear()
       expect(manager.size()).toBe(0)
       expect(img.getAttribute(overlayApi.MEDIA_MARKER_ATTR)).toBeNull()

@@ -8,7 +8,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use crate::downloads::{DownloadQueue, Hold, QueueItem, QueueState};
-use crate::history::History;
+use crate::history::{History, PartlyTaken};
 use crate::pending::{PendingLink, PendingLinks, PendingState};
 use crate::sites;
 use crate::torrents::links::MagnetLink;
@@ -70,6 +70,8 @@ pub enum LinkState {
     Pending,
     /// It's paused, it failed, or it waits for something only the person can give, such as a password.
     NeedsYou,
+    /// Only some of a post's images and videos were downloaded.
+    Partly,
     Downloading,
     Downloaded,
 }
@@ -82,6 +84,9 @@ pub struct LinkMark {
     /// From 0 to 1 while it downloads, when it's known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<f64>,
+    /// How much of it was downloaded, for a post in part.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub partly: Option<PartlyTaken>,
 }
 
 impl LinkMark {
@@ -89,15 +94,16 @@ impl LinkMark {
         Self {
             state,
             progress: None,
+            partly: None,
         }
     }
 
     fn downloading(progress: Option<f64>) -> Self {
         Self {
-            state: LinkState::Downloading,
             progress: progress
                 .filter(|fraction| fraction.is_finite())
                 .map(|fraction| fraction.clamp(0.0, 1.0)),
+            ..Self::new(LinkState::Downloading)
         }
     }
 
@@ -596,13 +602,14 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         .match_urls(&requested_site_ids, &bare_hosts, full_url_scan)
         .unwrap_or_default();
 
-    let mut downloaded_site_ids = HashSet::new();
+    // Each way a link can name what's downloaded, with the site and ID the history knows it by.
+    let mut downloaded_site_ids: HashMap<(String, String), (String, String)> = HashMap::new();
     let mut downloaded_hashes = HashSet::new();
     for (site, id) in history_matches.site_ids {
         if site == torrents::SITE {
             downloaded_hashes.insert(id.to_ascii_lowercase());
         } else {
-            downloaded_site_ids.insert((site, id));
+            downloaded_site_ids.insert((site.clone(), id.clone()), (site, id));
         }
     }
     for torrent in torrents {
@@ -616,19 +623,35 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         }
     }
 
-    let mut downloaded_exact = HashSet::new();
-    let mut downloaded_canonical = HashSet::new();
-    for (url, thumbnail_url) in history_matches.urls {
-        index_http_or_site(
-            &url,
-            &mut downloaded_site_ids,
-            &mut downloaded_exact,
-            &mut downloaded_canonical,
-        );
-        if let Some(thumb) = thumbnail_url {
-            index_http_only(&thumb, &mut downloaded_exact, &mut downloaded_canonical);
+    let mut downloaded_exact = HashMap::new();
+    let mut downloaded_canonical = HashMap::new();
+    for row in history_matches.urls {
+        let known_by = (row.site, row.video_id);
+        if let Some(pair) = extract_site_id(&row.url) {
+            downloaded_site_ids.insert(pair, known_by.clone());
+        }
+        for url in std::iter::once(&row.url).chain(&row.thumbnail_url) {
+            if let Some(exact) = normalize_exact_url(url) {
+                downloaded_exact.insert(exact, known_by.clone());
+            }
+            if let Some(canonical) = normalize_canonical_url(url) {
+                downloaded_canonical.insert(canonical, known_by.clone());
+            }
         }
     }
+    let downloaded_as = |candidate: &Candidate| {
+        candidate
+            .site_id
+            .as_ref()
+            .and_then(|pair| downloaded_site_ids.get(pair))
+            .or_else(|| downloaded_exact.get(candidate.exact.as_ref()?))
+            .or_else(|| downloaded_canonical.get(candidate.canonical.as_ref()?))
+    };
+    let known: Vec<(String, String)> = candidates
+        .iter()
+        .filter_map(|candidate| downloaded_as(candidate).cloned())
+        .collect();
+    let partly_taken = history.partly_taken(&known).unwrap_or_default();
 
     let mut queued = Queued::default();
     for item in pending {
@@ -679,26 +702,22 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
     let mut result = PageCheck::default();
     for candidate in candidates {
         let known_work = candidate.known_work();
-        let is_downloaded = candidate
-            .hashes
-            .iter()
-            .any(|hash| downloaded_hashes.contains(hash))
+        let known_by = downloaded_as(&candidate);
+        let is_downloaded = known_by.is_some()
             || candidate
-                .site_id
-                .as_ref()
-                .is_some_and(|pair| downloaded_site_ids.contains(pair))
-            || candidate
-                .exact
-                .as_ref()
-                .is_some_and(|url| downloaded_exact.contains(url))
-            || candidate
-                .canonical
-                .as_ref()
-                .is_some_and(|url| downloaded_canonical.contains(url));
-        let mark = if is_downloaded {
-            Some(LinkMark::new(LinkState::Downloaded))
-        } else {
-            queued.mark_of(&candidate)
+                .hashes
+                .iter()
+                .any(|hash| downloaded_hashes.contains(hash));
+        let mark = match known_by.and_then(|pair| partly_taken.get(pair)) {
+            // The rest may be on its way.
+            Some(partly) => std::iter::once(LinkMark {
+                partly: Some(*partly),
+                ..LinkMark::new(LinkState::Partly)
+            })
+            .chain(queued.mark_of(&candidate))
+            .max_by_key(|mark| mark.state),
+            None if is_downloaded => Some(LinkMark::new(LinkState::Downloaded)),
+            None => queued.mark_of(&candidate),
         };
         let work = known_work.or_else(|| {
             mark?;
@@ -718,27 +737,6 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         }
     }
     result
-}
-
-fn index_http_or_site(
-    url: &str,
-    site_ids: &mut HashSet<(String, String)>,
-    exact: &mut HashSet<String>,
-    canonical: &mut HashSet<String>,
-) {
-    if let Some(pair) = extract_site_id(url) {
-        site_ids.insert(pair);
-    }
-    index_http_only(url, exact, canonical);
-}
-
-fn index_http_only(url: &str, exact: &mut HashSet<String>, canonical: &mut HashSet<String>) {
-    if let Some(norm) = normalize_exact_url(url) {
-        exact.insert(norm);
-    }
-    if let Some(canon) = normalize_canonical_url(url) {
-        canonical.insert(canon);
-    }
 }
 
 fn parse_normalized_http(url: &str, strip_query: bool) -> Option<Url> {
@@ -849,8 +847,8 @@ mod tests {
     use super::*;
     use crate::database::Database;
     use crate::downloads::{DirectFile, DownloadProgress, DownloadStage, FolderFrom};
-    use crate::history::NewDownload;
-    use crate::metadata::{DirectDetails, FileContents, VideoInfo};
+    use crate::history::{NewDownload, SavedFile};
+    use crate::metadata::{DirectDetails, FileContents, PostContents, PostFile, VideoInfo};
     use crate::presets::built_in_presets;
     use crate::preview::VideoPreview;
     use crate::rules::DownloadKind;
@@ -1418,6 +1416,62 @@ mod tests {
         assert_eq!(mark(magnet('c')), Some((LinkState::NeedsYou, None)));
         assert_eq!(mark(magnet('d')), Some((LinkState::NeedsYou, None)));
         assert_eq!(mark(magnet('e')), None);
+
+        // A post in part, the rest of another on its way, and a third whole.
+        let post = |id: u32, picked: &[u32]| VideoInfo {
+            post: Some(PostContents {
+                images: 3,
+                videos: 0,
+                others: 0,
+            }),
+            post_files: (1..=3)
+                .map(|number| PostFile {
+                    number,
+                    video: false,
+                    thumbnail_url: None,
+                    picked: picked.contains(&number),
+                    name: None,
+                    size: None,
+                })
+                .collect(),
+            ..video(id)
+        };
+        for (id, picked) in [(17, vec![1]), (12, vec![1, 2]), (18, vec![1, 2, 3])] {
+            let files: Vec<SavedFile> = picked
+                .iter()
+                .map(|number| SavedFile {
+                    path: format!("{id} {number}.jpg"),
+                    size: Some(1),
+                })
+                .collect();
+            history
+                .record(
+                    &post(id, &picked),
+                    &NewDownload {
+                        preset: String::new(),
+                        file_path: files[0].path.clone(),
+                        files,
+                        file_size: None,
+                        format: None,
+                        downloaded_at: 1,
+                        origin: Default::default(),
+                        kind: DownloadKind::Post,
+                        share_paths: Vec::new(),
+                        rule_details: Default::default(),
+                    },
+                )
+                .unwrap();
+        }
+        let posts =
+            resolve_url_statuses_with_snapshots(&query, &history, &pending, &queue, &torrents);
+        let partly = posts.marks[&link(17)];
+        assert_eq!(
+            serde_json::json!(partly),
+            serde_json::json!({ "state": "partly", "taken": 1, "total": 3 })
+        );
+        assert_eq!(posts.statuses[&link(17)], UrlStatus::Downloaded);
+        assert_eq!(posts.marks[&link(12)].state, LinkState::Downloading);
+        assert_eq!(posts.marks[&link(18)].state, LinkState::Downloaded);
 
         // Every one of them keeps the two states Custom CSS knows.
         assert_eq!(check.statuses.len(), check.marks.len());

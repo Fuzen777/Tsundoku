@@ -1,7 +1,7 @@
 //! The history of every download: its tables in `tsundoku.db` (database.rs) are its source of truth, and yt-dlp's `archive.txt` is
 //! rewritten from it after every change, one `<site> <id>` line per video, so yt-dlp can use it too.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -964,6 +964,63 @@ impl History {
             .filter(|number| !taken.contains(&Some(*number)))
             .collect();
         Ok((!left_out.is_empty()).then_some(left_out))
+    }
+
+    /// Of these posts, by site and ID, those whose downloads took only some of their images and videos, and how many.
+    /// Left out: a post taken whole, and one whose downloads can't say, made before its files' numbers were kept or
+    /// with files that didn't match its list.
+    pub fn partly_taken(
+        &self,
+        posts: &[(String, String)],
+    ) -> Result<HashMap<(String, String), PartlyTaken>, HistoryError> {
+        let mut by_site: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (site, video_id) in posts {
+            by_site.entry(site).or_default().push(video_id);
+        }
+        let connection = self.database.lock();
+        /// The numbers of the files taken, `None` once a download can't say which it took.
+        type Taken = Option<HashSet<u32>>;
+        let mut found: HashMap<(String, String), (u32, Taken)> = HashMap::new();
+        for (site, mut ids) in by_site {
+            ids.sort_unstable();
+            ids.dedup();
+            for chunk in ids.chunks(400) {
+                let places: Vec<String> =
+                    (0..chunk.len()).map(|at| format!("?{}", at + 2)).collect();
+                let mut statement = connection.prepare(&format!(
+                    "SELECT v.video_id, v.post_images + coalesce(v.post_videos, 0), f.post_number, f.file_path
+                    FROM videos v JOIN downloads d ON d.video = v.id LEFT JOIN download_files f ON f.download = d.id
+                    WHERE v.site = ?1 AND v.video_id IN ({}) AND v.post_images IS NOT NULL",
+                    places.join(", ")
+                ))?;
+                let values = std::iter::once(site).chain(chunk.iter().copied());
+                let mut rows = statement.query(params_from_iter(values))?;
+                while let Some(row) = rows.next()? {
+                    let total: u32 = row.get(1)?;
+                    let number: Option<u32> = row.get(2)?;
+                    let path: Option<String> = row.get(3)?;
+                    let (_, taken) = found
+                        .entry((site.to_owned(), row.get(0)?))
+                        .or_insert_with(|| (total, Some(HashSet::new())));
+                    match (number, taken.as_mut()) {
+                        (None, _) => *taken = None,
+                        (Some(number), Some(numbers))
+                            if path.is_none_or(|path| counts_in_post(&path)) =>
+                        {
+                            numbers.insert(number);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok(found
+            .into_iter()
+            .filter_map(|(post, (total, taken))| {
+                let taken = u32::try_from(taken?.len()).ok()?;
+                (taken < total).then_some((post, PartlyTaken { taken, total }))
+            })
+            .collect())
     }
 
     /// The files of a shared folder that its downloads so far didn't take, by their place in `video.shared_files`
@@ -2276,8 +2333,6 @@ impl History {
         bare_hosts: &[String],
         full_url_scan: bool,
     ) -> Result<HistoryUrlMatches, HistoryError> {
-        use std::collections::BTreeMap;
-
         let connection = self.database.lock();
         let mut matched_site_ids = HashSet::new();
         let mut by_site: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -2318,12 +2373,10 @@ impl History {
         let mut urls = Vec::new();
         if full_url_scan {
             let mut statement = connection.prepare(
-                "SELECT v.url, v.thumbnail_url FROM videos v
+                "SELECT v.url, v.thumbnail_url, v.site, v.video_id FROM videos v
                 WHERE EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)",
             )?;
-            let rows = statement.query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })?;
+            let rows = statement.query_map([], HistoryUrl::from_row)?;
             for row in rows {
                 urls.push(row?);
             }
@@ -2342,14 +2395,12 @@ impl History {
             }
             if !conditions.is_empty() {
                 let sql = format!(
-                    "SELECT v.url, v.thumbnail_url FROM videos v
+                    "SELECT v.url, v.thumbnail_url, v.site, v.video_id FROM videos v
                     WHERE ({}) AND EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)",
                     conditions.join(" OR ")
                 );
                 let mut statement = connection.prepare(&sql)?;
-                let rows = statement.query_map(params_from_iter(&values), |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-                })?;
+                let rows = statement.query_map(params_from_iter(&values), HistoryUrl::from_row)?;
                 for row in rows {
                     urls.push(row?);
                 }
@@ -2411,11 +2462,50 @@ fn backfill_canonical_sites(connection: &mut rusqlite::Connection) -> Result<(),
     Ok(())
 }
 
+/// Whether a post's file is one of its images and videos, which is what its count holds: not a .zip or a .pdf beside
+/// them. A file of a type Tsundoku doesn't know counts.
+fn counts_in_post(path: &str) -> bool {
+    let types = crate::file_types::defaults();
+    matches!(
+        crate::file_types::type_of_file(types, path),
+        "images" | "videos" | "other"
+    )
+}
+
 /// Matched History records returned by [`History::match_urls`].
 #[derive(Debug, Default)]
 pub struct HistoryUrlMatches {
     pub site_ids: HashSet<(String, String)>,
-    pub urls: Vec<(String, Option<String>)>,
+    pub urls: Vec<HistoryUrl>,
+}
+
+/// A downloaded video's or post's addresses, with what the history knows it by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryUrl {
+    pub url: String,
+    pub thumbnail_url: Option<String>,
+    pub site: String,
+    pub video_id: String,
+}
+
+impl HistoryUrl {
+    fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            url: row.get(0)?,
+            thumbnail_url: row.get(1)?,
+            site: row.get(2)?,
+            video_id: row.get(3)?,
+        })
+    }
+}
+
+/// How much of a post its downloads took, all together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartlyTaken {
+    pub taken: u32,
+    /// Its images and videos when it was last read.
+    pub total: u32,
 }
 
 fn video_from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
@@ -4491,6 +4581,76 @@ mod tests {
             file.picked = numbers.contains(&file.number);
         }
         picked
+    }
+
+    #[test]
+    fn adds_up_what_downloads_took_of_a_post() {
+        let test = TestHistory::new();
+        let post = carousel();
+        let id = |video: &VideoInfo| (video.site.clone(), video.video_id.clone());
+        let taken = |video: &VideoInfo| {
+            test.history
+                .partly_taken(&[id(video)])
+                .unwrap()
+                .get(&id(video))
+                .map(|partly| (partly.taken, partly.total))
+        };
+        assert_eq!(taken(&post), None, "never downloaded");
+
+        test.history
+            .record(&picking(&post, &[1]), &saved(&[r"C:\a 1.jpg"]))
+            .unwrap();
+        assert_eq!(taken(&post), Some((1, 4)));
+        // Two more, one of them again.
+        test.history
+            .record(
+                &picking(&post, &[1, 3]),
+                &saved(&[r"C:\a 1 (2).jpg", r"C:\a 3.mp4"]),
+            )
+            .unwrap();
+        assert_eq!(taken(&post), Some((2, 4)));
+        test.history
+            .record(
+                &picking(&post, &[2, 4]),
+                &saved(&[r"C:\a 2.jpg", r"C:\a 4.mp4"]),
+            )
+            .unwrap();
+        assert_eq!(taken(&post), None, "every one is there now");
+
+        // A .zip beside the images isn't one of them, whether it was taken or not.
+        let with_zip = VideoInfo {
+            video_id: "Zip".to_owned(),
+            post: Some(PostContents {
+                images: 3,
+                videos: 0,
+                others: 1,
+            }),
+            ..carousel()
+        };
+        test.history
+            .record(
+                &picking(&with_zip, &[1, 4]),
+                &saved(&[r"C:\z 1.jpg", r"C:\z 4.zip"]),
+            )
+            .unwrap();
+        assert_eq!(taken(&with_zip), Some((1, 3)));
+
+        // Taken before numbers were kept, or with files that don't match its list: nobody knows which.
+        let older = VideoInfo {
+            video_id: "Old".to_owned(),
+            ..carousel()
+        };
+        test.history
+            .record(&picking(&older, &[1, 2, 3]), &saved(&[r"C:\o 1.jpg"]))
+            .unwrap();
+        assert_eq!(taken(&older), None);
+
+        // Many at once.
+        let both = test
+            .history
+            .partly_taken(&[id(&post), id(&with_zip), id(&older), id(&with_zip)])
+            .unwrap();
+        assert_eq!(both.len(), 1);
     }
 
     #[test]

@@ -48,10 +48,16 @@ function makePreviewSvgUrl(accent, label) {
 }
 
 /** One of each state, each a picture and a link. */
-const PREVIEW_COLORS = { downloaded: '#15803d', pending: '#165e83', downloading: '#165e83', 'needs-you': '#b45309' }
+const PREVIEW_COLORS = {
+  downloaded: '#15803d',
+  partly: '#b45309',
+  pending: '#165e83',
+  downloading: '#165e83',
+  'needs-you': '#b45309',
+}
 for (const el of document.querySelectorAll('.preview-card [data-state]')) {
   const { state, tsundokuStatus: status } = el.dataset
-  const mark = { status, state, progress: state === 'downloading' ? 0.65 : null }
+  const mark = { status, state, progress: state === 'downloading' ? 0.65 : null, taken: 3, total: 12 }
   const image = el.querySelector('img')
   if (!image) {
     previewOverlay?.setLink(el, mark)

@@ -284,7 +284,7 @@ ${link}${active} {
 [data-tsundoku-tint="downloaded"] {
   --tsundoku-tint: color-mix(in srgb, #15803d 13%, transparent);
 }
-[data-tsundoku-tint="needs-you"] {
+[data-tsundoku-tint="attention"] {
   --tsundoku-tint: color-mix(in srgb, #b45309 15%, transparent);
 }
 `
