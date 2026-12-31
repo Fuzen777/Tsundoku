@@ -47,6 +47,13 @@ pub fn show_in_folders(paths: &[PathBuf]) -> io::Result<()> {
     }
 }
 
+/// Starts a program as File Explorer would, so it's outside the package of the app that asks (`helper::AppStart`):
+/// File Explorer itself runs it, asked through the desktop, which it owns. Fails when File Explorer isn't running.
+#[cfg(windows)]
+pub fn start_through_explorer(program: &Path, args: &str) -> io::Result<()> {
+    folder_app::run_by_explorer(program, args).map_err(io::Error::other)
+}
+
 /// Opens a folder in the default folder app, or in File Explorer when that fails (`folder_app::open`).
 pub fn open_folder(folder: &Path) -> io::Result<()> {
     check_exists(folder)?;
@@ -189,17 +196,21 @@ mod folder_app {
     use std::path::{Path, PathBuf};
 
     use windows::Win32::System::Com::{
-        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+        CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider,
     };
+    use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
         ASSOCF_NONE, ASSOCSTR, ASSOCSTR_DELEGATEEXECUTE, ASSOCSTR_EXECUTABLE,
-        BHID_AssociationArray, ILCreateFromPathW, ILFree, IQueryAssociations, IShellItem,
+        BHID_AssociationArray, CSIDL_DESKTOP, ILCreateFromPathW, ILFree, IQueryAssociations,
+        IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellItem, IShellWindows,
         SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW,
-        SHOpenFolderAndSelectItems, ShellExecuteExW,
+        SHOpenFolderAndSelectItems, SID_STopLevelBrowser, SVGIO_BACKGROUND, SWC_DESKTOP,
+        SWFO_NEEDDISPATCH, ShellExecuteExW, ShellWindows,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{HSTRING, PCWSTR, PWSTR};
+    use windows::core::{BSTR, HSTRING, Interface, PCWSTR, PWSTR};
 
     /// Opens the folder with its default verb, as a double-click would. `SEE_MASK_FLAG_NO_UI` makes a missing program
     /// fail (`CO_E_APPNOTFOUND`) instead of showing "Application not found"; `SEE_MASK_NOASYNC` waits for the verb to
@@ -217,6 +228,42 @@ mod folder_app {
         // SAFETY: `request` is a whole SHELLEXECUTEINFOW whose string (`file`) outlives the call.
         unsafe { ShellExecuteExW(&mut request) }
             .map_err(|error| format!("didn't open it ({error})"))
+    }
+
+    /// Has File Explorer run the program (`super::start_through_explorer`).
+    pub fn run_by_explorer(program: &Path, args: &str) -> windows::core::Result<()> {
+        let _com = Com::start();
+        // SAFETY: plain COM calls, on a thread whose COM started above, with values that outlive each call.
+        unsafe {
+            let windows: IShellWindows =
+                CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+            let mut window = 0i32;
+            let desktop = windows.FindWindowSW(
+                &VARIANT::from(CSIDL_DESKTOP as i32),
+                &VARIANT::default(),
+                SWC_DESKTOP,
+                &mut window,
+                SWFO_NEEDDISPATCH,
+            )?;
+            let browser: IShellBrowser = desktop
+                .cast::<IServiceProvider>()?
+                .QueryService(&SID_STopLevelBrowser)?;
+            let desktop_view: IDispatch = browser
+                .QueryActiveShellView()?
+                .GetItemObject(SVGIO_BACKGROUND)?;
+            let explorer: IShellDispatch2 = desktop_view
+                .cast::<IShellFolderViewDual>()?
+                .Application()?
+                .cast()?;
+            let folder = program.parent().unwrap_or(program);
+            explorer.ShellExecute(
+                &BSTR::from(program.to_string_lossy().as_ref()),
+                &VARIANT::from(BSTR::from(args)),
+                &VARIANT::from(BSTR::from(folder.to_string_lossy().as_ref())),
+                &VARIANT::from(BSTR::from("open")),
+                &VARIANT::from(SW_SHOWNORMAL.0),
+            )
+        }
     }
 
     /// Opens the folder in the default folder app with the files selected. `SHOpenFolderAndSelectItems` shows

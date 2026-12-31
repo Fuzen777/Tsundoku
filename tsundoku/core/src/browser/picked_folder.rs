@@ -46,7 +46,12 @@ fn load_config(browser: Option<&str>) -> BrowserDownloadConfig {
     if let Ok(profile_dir) = std::env::var("TSUNDOKU_BROWSER_PROFILE")
         && !profile_dir.trim().is_empty()
     {
-        return firefox_profile_config(Path::new(profile_dir.trim()));
+        let profile = Path::new(profile_dir.trim());
+        return if profile.join("Preferences").is_file() {
+            chromium_profile_config(profile)
+        } else {
+            firefox_profile_config(profile)
+        };
     }
 
     let wanted = browser.and_then(browsers::browser_named);

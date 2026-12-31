@@ -1,11 +1,11 @@
-//! The helper's registration, which Firefox-based browsers (Zen among them) read to start it: a manifest in the data
-//! folder naming this exe, and `HKEY_CURRENT_USER\Software\Mozilla\NativeMessagingHosts\<name>` naming the manifest.
-//! Written at each start, so it follows the copy that ran last, installed or portable. The helper's name comes from
+//! The helper's registration, which browsers read to start it: a manifest in the data folder naming this exe, and a
+//! registry entry naming the manifest. Firefox-based browsers (Zen among them) and Chromium-based ones (Dia, Chrome,
+//! Edge…) each have their own of both (`Family`). Written at each start, so it follows the copy that ran last, installed or portable. The helper's name comes from
 //! the app's identifier, so a test copy with its own never takes over the registration of the person's copy.
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -17,8 +17,69 @@ use fuzen_launch::Registry;
 pub const EXTENSION_ID: &str = "tsundoku@fuzen777";
 /// Tsundoku Dev's, so both extensions can be in one browser.
 pub const DEV_EXTENSION_ID: &str = "tsundoku-dev@fuzen777";
-/// Where Firefox-based browsers look for helpers, under `HKEY_CURRENT_USER`.
-const HOSTS_KEY: &str = r"Software\Mozilla\NativeMessagingHosts";
+/// The ID Chromium gives the extension from the public key in its manifest (`CHROMIUM_KEY`), wherever its folder is.
+const CHROMIUM_EXTENSION_ID: &str = "kkbhlfofkpfjocfcpmfbbogdpoealplg";
+/// Tsundoku Dev's.
+const DEV_CHROMIUM_EXTENSION_ID: &str = "lfkinibhmbmmpmjplfgopfdjnnhbakfk";
+
+/// The browsers that find the helper the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Firefox,
+    Chromium,
+}
+
+impl Family {
+    const ALL: [Self; 2] = [Self::Firefox, Self::Chromium];
+
+    /// Where its browsers look for helpers, under `HKEY_CURRENT_USER`. Every Chromium-based browser reads Chrome's,
+    /// besides its own if it has one.
+    const fn hosts_key(self) -> &'static str {
+        match self {
+            Self::Firefox => r"Software\Mozilla\NativeMessagingHosts",
+            Self::Chromium => r"Software\Google\Chrome\NativeMessagingHosts",
+        }
+    }
+
+    fn key(self, host: &str) -> String {
+        format!(r"{}\{host}", self.hosts_key())
+    }
+
+    /// Its manifest's file. Each family has one of its own, as neither knows the other's field for who may start it.
+    fn manifest_file(self, host: &str) -> String {
+        match self {
+            Self::Firefox => format!("{host}.json"),
+            Self::Chromium => format!("{host}.chromium.json"),
+        }
+    }
+
+    /// The manifest for `exe`, with the only extension the browser lets start it.
+    fn manifest<'a>(self, host: &'a str, exe: &'a str) -> Manifest<'a> {
+        let (extensions, origins) = match self {
+            Self::Firefox => (Some([extension_id(host)]), None),
+            Self::Chromium => (None, Some([chromium_origin(host)])),
+        };
+        Manifest {
+            name: host,
+            description: "Tsundoku: passes the browser's downloads on to the running app",
+            path: exe,
+            kind: "stdio",
+            allowed_extensions: extensions,
+            allowed_origins: origins,
+        }
+    }
+
+    /// Whether `manifest` lets this app's extension start the helper.
+    fn allows(self, manifest: &StoredManifest, host: &str) -> bool {
+        match self {
+            Self::Firefox => manifest
+                .allowed_extensions
+                .iter()
+                .any(|allowed| allowed == extension_id(host)),
+            Self::Chromium => manifest.allowed_origins.contains(&chromium_origin(host)),
+        }
+    }
+}
 
 /// Whether a helper's name is Tsundoku Dev's.
 pub fn is_dev_host(host: &str) -> bool {
@@ -32,6 +93,17 @@ pub fn extension_id(host: &str) -> &'static str {
     } else {
         EXTENSION_ID
     }
+}
+
+/// The address Chromium-based browsers know the extension that may start the helper named `host` by, which they pass to
+/// the helper as they start it.
+pub(super) fn chromium_origin(host: &str) -> String {
+    let id = if is_dev_host(host) {
+        DEV_CHROMIUM_EXTENSION_ID
+    } else {
+        CHROMIUM_EXTENSION_ID
+    };
+    format!("chrome-extension://{id}/")
 }
 
 /// The helper's name for an app identifier: Firefox takes lowercase letters, digits, underscores and dots, a dot never
@@ -78,7 +150,10 @@ struct Manifest<'a> {
     path: &'a str,
     #[serde(rename = "type")]
     kind: &'a str,
-    allowed_extensions: [&'a str; 1],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allowed_extensions: Option<[&'a str; 1]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allowed_origins: Option<[String; 1]>,
 }
 
 #[derive(Deserialize)]
@@ -87,9 +162,12 @@ struct StoredManifest {
     path: Option<String>,
     #[serde(default)]
     allowed_extensions: Vec<String>,
+    #[serde(default)]
+    allowed_origins: Vec<String>,
 }
 
-/// Checks whether Firefox/Zen is currently registered to start *this* executable as the native host.
+/// Checks whether browsers of both families are currently registered to start *this* executable as the native host:
+/// answers the first that isn't.
 pub fn inspect(
     registry: &dyn Registry,
     folder: &Path,
@@ -100,10 +178,23 @@ pub fn inspect(
         return HelperRegistration::Unsupported;
     }
     let host = host_name(identifier);
-    let expected_manifest = folder.join(format!("{host}.json"));
-    let key = format!(r"{HOSTS_KEY}\{host}");
+    Family::ALL
+        .into_iter()
+        .map(|family| inspect_family(family, registry, folder, &host, exe))
+        .find(|registration| *registration != HelperRegistration::Registered)
+        .unwrap_or(HelperRegistration::Registered)
+}
+
+fn inspect_family(
+    family: Family,
+    registry: &dyn Registry,
+    folder: &Path,
+    host: &str,
+    exe: &Path,
+) -> HelperRegistration {
+    let expected_manifest = folder.join(family.manifest_file(host));
     let Some(registered_manifest) = registry
-        .get(&key, "")
+        .get(&family.key(host), "")
         .filter(|value| !value.trim().is_empty())
     else {
         return HelperRegistration::Missing;
@@ -127,12 +218,7 @@ pub fn inspect(
     let Ok(manifest) = serde_json::from_slice::<StoredManifest>(&raw) else {
         return HelperRegistration::Missing;
     };
-    if manifest.name.as_deref() != Some(host.as_str())
-        || !manifest
-            .allowed_extensions
-            .iter()
-            .any(|allowed| allowed == extension_id(&host))
-    {
+    if manifest.name.as_deref() != Some(host) || !family.allows(&manifest, host) {
         return HelperRegistration::Missing;
     }
     let Some(registered_exe) = manifest.path.filter(|path| !path.trim().is_empty()) else {
@@ -150,35 +236,31 @@ fn same_path_str(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
-/// Writes the manifest into `folder` naming `exe`, then the registry's entry naming the manifest (only when it names
-/// another). Answers the manifest's path.
+/// Writes each family's manifest into `folder` naming `exe`, then the registry's entry naming the manifest (only when
+/// it names another).
 pub fn register(
     registry: &dyn Registry,
     folder: &Path,
     identifier: &str,
     exe: &Path,
-) -> io::Result<PathBuf> {
+) -> io::Result<()> {
     let host = host_name(identifier);
-    fs::create_dir_all(folder)?;
-    let manifest = folder.join(format!("{host}.json"));
     let exe = exe.to_string_lossy();
-    let written = serde_json::to_vec_pretty(&Manifest {
-        name: &host,
-        description: "Tsundoku: passes the browser's downloads on to the running app",
-        path: &exe,
-        kind: "stdio",
-        allowed_extensions: [extension_id(&host)],
-    })
-    .map_err(io::Error::other)?;
-    if fs::read(&manifest).ok().as_deref() != Some(written.as_slice()) {
-        write_atomically(&manifest, &written)?;
+    fs::create_dir_all(folder)?;
+    for family in Family::ALL {
+        let manifest = folder.join(family.manifest_file(&host));
+        let written =
+            serde_json::to_vec_pretty(&family.manifest(&host, &exe)).map_err(io::Error::other)?;
+        if fs::read(&manifest).ok().as_deref() != Some(written.as_slice()) {
+            write_atomically(&manifest, &written)?;
+        }
+        let key = family.key(&host);
+        let named = manifest.to_string_lossy();
+        if registry.get(&key, "").as_deref() != Some(named.as_ref()) {
+            registry.set(&key, "", &named)?;
+        }
     }
-    let key = format!(r"{HOSTS_KEY}\{host}");
-    let named = manifest.to_string_lossy();
-    if registry.get(&key, "").as_deref() != Some(named.as_ref()) {
-        registry.set(&key, "", &named)?;
-    }
-    Ok(manifest)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -203,25 +285,24 @@ mod tests {
     fn registers_this_exe_and_follows_it_when_it_moves() {
         let folder = tempfile::tempdir().unwrap();
         let registry = FakeRegistry::default();
-        let manifest = register(
+        let hosts_key = Family::Firefox.hosts_key();
+        register(
             &registry,
             folder.path(),
             "io.github.fuzen777.tsundoku",
             Path::new(r"D:\Apps\Tsundoku\tsundoku.exe"),
         )
         .unwrap();
-        assert_eq!(
-            manifest,
-            folder.path().join("io.github.fuzen777.tsundoku.json")
-        );
+        let manifest = folder.path().join("io.github.fuzen777.tsundoku.json");
         let written: serde_json::Value =
             serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
         assert_eq!(written["name"], "io.github.fuzen777.tsundoku");
         assert_eq!(written["path"], r"D:\Apps\Tsundoku\tsundoku.exe");
         assert_eq!(written["type"], "stdio");
         assert_eq!(written["allowed_extensions"][0], EXTENSION_ID);
+        assert_eq!(written.get("allowed_origins"), None);
         assert_eq!(
-            registry.get(&format!(r"{HOSTS_KEY}\io.github.fuzen777.tsundoku"), ""),
+            registry.get(&format!(r"{hosts_key}\io.github.fuzen777.tsundoku"), ""),
             Some(manifest.display().to_string())
         );
 
@@ -248,11 +329,52 @@ mod tests {
             Path::new(r"D:\Dev\test\tsundoku.exe"),
         )
         .unwrap();
-        assert_eq!(registry.subkeys(HOSTS_KEY).len(), 2);
+        assert_eq!(registry.subkeys(hosts_key).len(), 2);
         assert_eq!(
-            registry.get(&format!(r"{HOSTS_KEY}\io.github.fuzen777.tsundoku"), ""),
+            registry.get(&format!(r"{hosts_key}\io.github.fuzen777.tsundoku"), ""),
             Some(manifest.display().to_string())
         );
+    }
+
+    #[test]
+    fn registers_for_chromium_browsers_beside_firefox_ones() {
+        let folder = tempfile::tempdir().unwrap();
+        let registry = FakeRegistry::default();
+        let exe = Path::new(r"D:\Apps\Tsundoku\tsundoku.exe");
+        for (id, extension) in [
+            ("io.github.fuzen777.tsundoku", CHROMIUM_EXTENSION_ID),
+            ("io.github.fuzen777.tsundoku.dev", DEV_CHROMIUM_EXTENSION_ID),
+        ] {
+            register(&registry, folder.path(), id, exe).unwrap();
+            let manifest = folder.path().join(format!("{id}.chromium.json"));
+            let written: serde_json::Value =
+                serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+            assert_eq!(written["name"], id);
+            assert_eq!(written["path"], r"D:\Apps\Tsundoku\tsundoku.exe");
+            assert_eq!(
+                written["allowed_origins"][0],
+                format!("chrome-extension://{extension}/")
+            );
+            assert_eq!(written.get("allowed_extensions"), None);
+            let key = Family::Chromium.key(id);
+            assert_eq!(registry.get(&key, ""), Some(manifest.display().to_string()));
+            assert_eq!(
+                inspect(&registry, folder.path(), id, exe),
+                HelperRegistration::Registered
+            );
+
+            // Only the Chromium one is gone: said all the same, and put back by Repair Connection.
+            fs::remove_file(&manifest).unwrap();
+            assert_eq!(
+                inspect(&registry, folder.path(), id, exe),
+                HelperRegistration::Missing
+            );
+            register(&registry, folder.path(), id, exe).unwrap();
+            assert_eq!(
+                inspect(&registry, folder.path(), id, exe),
+                HelperRegistration::Registered
+            );
+        }
     }
 
     #[test]
@@ -268,7 +390,8 @@ mod tests {
             HelperRegistration::Missing
         );
 
-        let manifest = register(&registry, folder.path(), id, exe_a).unwrap();
+        register(&registry, folder.path(), id, exe_a).unwrap();
+        let manifest = folder.path().join(format!("{id}.json"));
         assert_eq!(
             inspect(&registry, folder.path(), id, exe_a),
             HelperRegistration::Registered
@@ -282,7 +405,7 @@ mod tests {
         );
 
         // Registry points at another folder's manifest -> OtherCopy naming that manifest path.
-        let key = format!(r"{HOSTS_KEY}\{}", host_name(id));
+        let key = Family::Firefox.key(&host_name(id));
         registry
             .set(&key, "", r"Z:\Other\io.github.fuzen777.tsundoku.json")
             .unwrap();

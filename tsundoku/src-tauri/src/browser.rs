@@ -46,8 +46,11 @@ pub fn helper_mode(identifier: &str) -> Option<i32> {
     let exe = std::env::current_exe().ok()?;
     Some(helper::run(
         identifier,
-        &exe,
-        crate::background::IN_TRAY_ARG,
+        &helper::AppStart {
+            exe: &exe,
+            args: crate::background::IN_TRAY_ARG,
+            through_explorer: crate::shell::start_through_explorer,
+        },
     ))
 }
 
@@ -895,11 +898,23 @@ pub fn start(
 }
 
 fn pack_extension(folder: &std::path::Path, identifier: &str) -> ShippedExtension {
-    let packed = extension::write(folder, &host_name(identifier));
+    let host = host_name(identifier);
+    let packed = extension::write(folder, &host);
+    let unpacked = extension::write_unpacked(folder, &host);
+    let path = |written: &std::io::Result<PathBuf>| {
+        written
+            .as_ref()
+            .ok()
+            .map(|written| written.display().to_string())
+    };
     ShippedExtension {
         version: extension::version(),
-        file: packed.as_ref().ok().map(|file| file.display().to_string()),
-        error: packed.err().map(|error| error.to_string()),
+        file: path(&packed),
+        folder: path(&unpacked),
+        error: packed
+            .err()
+            .or(unpacked.err())
+            .map(|error| error.to_string()),
     }
 }
 

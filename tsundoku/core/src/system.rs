@@ -299,6 +299,29 @@ pub(crate) fn processes() -> Vec<RunningProcess> {
     processes
 }
 
+/// Whether a process is a packaged app's (from the Microsoft Store or an MSIX installer).
+#[cfg(windows)]
+pub(crate) fn is_packaged(process: u32) -> bool {
+    use std::ptr;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER};
+    use windows_sys::Win32::Storage::Packaging::Appx::GetPackageFullName;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    // SAFETY: the handle is closed below; without a buffer, only the package name's length is asked for, which fails
+    // for a process that has none.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return false;
+        }
+        let mut length = 0u32;
+        let asked = GetPackageFullName(handle, &raw mut length, ptr::null_mut());
+        CloseHandle(handle);
+        asked == ERROR_INSUFFICIENT_BUFFER
+    }
+}
+
 /// Whether Windows apps use dark mode (`AppsUseLightTheme == 0`), or `None` when unreadable or not on Windows.
 #[cfg(windows)]
 pub fn windows_prefers_dark() -> Option<bool> {

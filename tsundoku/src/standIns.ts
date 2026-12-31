@@ -946,6 +946,7 @@ export const standIns = {
     extension: {
       version: "0.5.5",
       file: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Tsundoku Extension 0.5.5.xpi`,
+      folder: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Chromium`,
       error: null,
     },
     extensionOutdated: false,

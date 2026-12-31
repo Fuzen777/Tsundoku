@@ -1,0 +1,428 @@
+// The browser hand-over's end-to-end test in a Chromium-based browser (Scripts\Test-Browser-Chromium.cmd): the debug test
+// copy with headless Edge, which loads the folder the app wrote for such browsers (`extension::write_unpacked`) into a new
+// profile. What only Zen does (containers, an answer held at its headers) is `run.mjs`'s.
+//
+// Usage: node chromium.mjs [--exe <path>] [--browser <path>] [--dir <workDir>] [--keep]
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import {
+  browserDownloads,
+  check,
+  clearRegistry,
+  exe,
+  expectedExtensionVersion,
+  firstExisting,
+  flag,
+  keepFiles,
+  killPidTree,
+  pause,
+  pickedDownloads,
+  prepareApp,
+  results,
+  runFolder,
+  say,
+  sha256,
+  startTestServer,
+  stopApp,
+  tsundokuDownloads,
+  workRoot,
+} from './kit.mjs'
+
+const browserExe =
+  flag('--browser') ??
+  firstExisting([
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  ])
+if (!browserExe) throw new Error('Could not find Edge. Pass --browser <path>.')
+
+/** Tsundoku Dev's ID in Chromium-based browsers (`DEV_CHROMIUM_EXTENSION_ID`), as a debug build ships its extension. */
+const extensionId = 'lfkinibhmbmmpmjplfgopfdjnnhbakfk'
+const profile = path.join(runFolder, 'chromium-profile')
+let browserPid = null
+
+/** The browser, told what to do through its DevTools pipe: the one way that may load an extension's folder. */
+async function openBrowser(env) {
+  fs.mkdirSync(path.join(profile, 'Default'), { recursive: true })
+  fs.writeFileSync(
+    path.join(profile, 'Default', 'Preferences'),
+    JSON.stringify({
+      download: { default_directory: browserDownloads, prompt_for_download: false },
+      // Several downloads from one page, which nobody clicks for real here.
+      profile: { default_content_setting_values: { automatic_downloads: 1 } },
+    }),
+  )
+  const browser = spawn(
+    browserExe,
+    [
+      '--headless=new',
+      '--remote-debugging-pipe',
+      '--enable-unsafe-extension-debugging',
+      `--user-data-dir=${profile}`,
+      '--window-size=1280,900',
+      '--no-first-run',
+      'about:blank',
+    ],
+    { env, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] },
+  )
+  browserPid = browser.pid
+  const [, , , toBrowser, fromBrowser] = browser.stdio
+  const waiting = new Map()
+  let nextId = 0
+  let read = ''
+  fromBrowser.setEncoding('utf8')
+  fromBrowser.on('data', (part) => {
+    const messages = (read + part).split('\0')
+    read = messages.pop()
+    for (const text of messages) {
+      const message = JSON.parse(text)
+      const asked = waiting.get(message.id)
+      waiting.delete(message.id)
+      if (message.error) asked?.reject(new Error(message.error.message))
+      else asked?.resolve(message.result)
+    }
+  })
+  const command = (method, params = {}, sessionId = undefined, ms = 30_000) =>
+    new Promise((resolve, reject) => {
+      const id = (nextId += 1)
+      const timer = setTimeout(() => reject(new Error(`No answer from the browser to ${method}`)), ms)
+      const done = (settle) => (value) => {
+        clearTimeout(timer)
+        settle(value)
+      }
+      waiting.set(id, { resolve: done(resolve), reject: done(reject) })
+      toBrowser.write(`${JSON.stringify({ id, method, params, sessionId })}\0`)
+    })
+
+  /** A page or worker, to run scripts in. */
+  const attach = async (targetId) => {
+    const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true })
+    const send = (method, params, ms) => command(method, params, sessionId, ms)
+    const evaluate = async (expression, ms) => {
+      const answer = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }, ms)
+      if (answer.exceptionDetails) {
+        throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text)
+      }
+      return answer.result.value
+    }
+    return { targetId, send, evaluate }
+  }
+  const targets = async () => (await command('Target.getTargets')).targetInfos
+  const open = async (url) => attach((await command('Target.createTarget', { url })).targetId)
+  /** The extension's background, started if it sleeps. */
+  const background = async () => {
+    const until = Date.now() + 15_000
+    while (Date.now() < until) {
+      const worker = (await targets()).find(({ type, url }) => type === 'service_worker' && url.includes(extensionId))
+      if (worker) return attach(worker.targetId)
+      await pause(200)
+    }
+    throw new Error("The extension's background never started.")
+  }
+  return { command, targets, open, background }
+}
+
+async function main() {
+  const hardTimer = setTimeout(() => {
+    console.error('HARD TIMEOUT EXCEEDED (5 min)')
+    cleanUp()
+    process.exit(3)
+  }, 5 * 60_000)
+  hardTimer.unref()
+
+  stopApp()
+  clearRegistry()
+  fs.mkdirSync(browserDownloads, { recursive: true })
+  fs.mkdirSync(pickedDownloads, { recursive: true })
+  const app = await prepareApp({ TSUNDOKU_BROWSER_PROFILE: path.join(profile, 'Default') })
+  const { invoke, seen, status, queueItems, historyPage, browserFile, waitForSeen, waitForQueue, waitForTorrent } = app
+  const started = await app.start()
+  check('1a. The helper is registered and the folder is written', started.helper.kind === 'registered' && fs.existsSync(path.join(started.extension.folder ?? '', 'manifest.json')), JSON.stringify(started.helper))
+
+  const { server, base, files } = await startTestServer()
+  const browser = await openBrowser(app.appEnv)
+  const loaded = await browser.command('Extensions.loadUnpacked', { path: started.extension.folder })
+  check('1b. It loads with the ID the helper knows', loaded.id === extensionId, loaded.id)
+  const settings = await browser.open('chrome://extensions/')
+  await pause(500)
+  await settings.evaluate('chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true })')
+  const problems = () =>
+    settings.evaluate(`chrome.developerPrivate.getExtensionInfo('${extensionId}').then((info) => JSON.stringify([...info.manifestErrors, ...info.runtimeErrors].map(({ message }) => message)))`)
+
+  const page = await browser.open(`${base}/page/plain.html`)
+  await pause(800)
+  const go = async (url) => {
+    await page.send('Page.navigate', { url })
+    await pause(500)
+  }
+  const click = (url) =>
+    page.evaluate(`(() => { const link = document.createElement('a'); link.href = ${JSON.stringify(url)}; document.body.append(link); link.click() })()`)
+  const inBackground = async (script) => (await browser.background()).evaluate(script)
+  const browserList = async () => JSON.parse(await inBackground(`chrome.downloads.search({}).then((list) => JSON.stringify(list.map(({ filename, state }) => [filename.split('\\\\').pop(), state])))`))
+  const saved = (name) => path.join(tsundokuDownloads, '127.0.0.1', name)
+  const isSaved = (name) => fs.existsSync(saved(name)) && sha256(fs.readFileSync(saved(name))) === sha256(files[name])
+  /** What became of a download, once Tsundoku and the browser are done with it. */
+  const outcome = async (name, verdict, state = 'done') => {
+    const entry = await waitForSeen(name, (candidate) => candidate.verdict.kind === verdict)
+    const item = state ? await waitForQueue(name, (candidate) => candidate.state === state) : null
+    return { verdict: entry?.verdict, browser: entry?.browser, state: item?.state ?? null }
+  }
+  /** Runs a script in the open page beside the extension's own, which can see into its closed layer. */
+  const besidePage = (script) =>
+    inBackground(`chrome.tabs.query({ url: '${base}/*' }).then(([tab]) =>
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => { ${script} } })).then(([{ result }]) => result)`)
+
+  // Taking downloads -------------------------------------------------------------------------------------------------
+
+  await click(`${base}/file/take-plain.bin`)
+  const plain = await outcome('take-plain.bin', 'taken')
+  const connected = await status()
+  check('2a. The browser is connected, by its own name', connected.connected && connected.last?.browser === 'Edge' && /^Chromium \d+$/.test(connected.last.engine) && connected.last.extension === expectedExtensionVersion, JSON.stringify(connected.last))
+  check('2b. A download is taken whole', plain.state === 'done' && isSaved('take-plain.bin'), JSON.stringify(plain))
+  check("2c. The browser's own is gone, from its folder and its list", (await browserFile('take-plain.bin', false, 3000)) && (await browserList()).length === 0, JSON.stringify(await browserList()))
+  const tabStays = await page.evaluate('location.href')
+  check('2d. The page stays where it was', tabStays === `${base}/page/plain.html`, tabStays)
+
+  await go(`${base}/set-cookie?value=s3cr3t-session`)
+  await click(`${base}/file/take-cookie.bin?expect=s3cr3t-session`)
+  const cookie = await outcome('take-cookie.bin', 'taken')
+  check("3a. One that needs the browser's sign-in", cookie.state === 'done' && isSaved('take-cookie.bin'), JSON.stringify(cookie))
+
+  await click(`${base}/redirect/slow`)
+  const redirected = await outcome('take-redirect.bin', 'taken')
+  check('3b. One the site answers late, after a redirect, while the browser holds it', redirected.state === 'done' && isSaved('take-redirect.bin') && !fs.existsSync(path.join(browserDownloads, 'take-redirect.bin')), JSON.stringify(redirected))
+  await click(`${base}/file/slow-direct.bin`)
+  const late = await outcome('slow-direct.bin', 'taken')
+  check('3c. One answered later still, taken from the browser as it downloads', late.state === 'done' && isSaved('slow-direct.bin') && (await browserFile('slow-direct.bin', false, 3000)), JSON.stringify(late))
+
+  await go(`${base}/page/tiny-download.html`)
+  const tiny = await outcome('tiny-race.txt', 'adopted')
+  check('3d. A link with the download attribute, over before Tsundoku answers, is adopted', tiny.state === 'done' && isSaved('tiny-race.txt') && !fs.existsSync(path.join(browserDownloads, 'tiny-race.txt')), JSON.stringify(tiny))
+  await go(`${base}/page/plain.html`)
+  await click(`${base}/file/once.bin?once=only-once`)
+  const once = await outcome('once.bin', 'adopted')
+  check('3e. A link that works once is finished by the browser, then adopted', once.state === 'done' && isSaved('once.bin') && !fs.existsSync(path.join(browserDownloads, 'once.bin')), JSON.stringify(once))
+  await click(`${base}/file/swap.zip`)
+  const swap = await outcome('swap.zip', 'adopted')
+  check('3f. So is one the site shows Tsundoku a check for', swap.state === 'done' && isSaved('swap.zip'), JSON.stringify(swap))
+
+  await browser.command('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: pickedDownloads })
+  await page.evaluate(`(() => { const link = document.createElement('a'); link.href = '/file/picked-attr.txt'; link.download = ''; document.body.append(link); link.click() })()`)
+  const picked = await outcome('picked-attr.txt', 'left', null)
+  await pause(500)
+  check('3g. One saved to a folder picked by hand stays there', picked.verdict?.reason?.kind === 'pickedFolder' && fs.existsSync(path.join(pickedDownloads, 'picked-attr.txt')), JSON.stringify(picked))
+  await browser.command('Browser.setDownloadBehavior', { behavior: 'default' })
+
+  await go(`${base}/page/post.html`)
+  const post = await outcome('post.bin', 'left', null)
+  check('3h. A form is left to the browser', post.verdict?.reason?.kind === 'form' && (await browserFile('post.bin')), JSON.stringify(post))
+
+  // A waiting download asks for the sign-in again when it starts
+  const options = await invoke('download_options')
+  await invoke('save_download_options', { options: { ...options, atOnce: 1 } })
+  await go(`${base}/set-cookie?value=initial-secret`)
+  await click(`${base}/file/slow-slot.bin`)
+  await pause(400)
+  await click(`${base}/file/wait-cookie.bin`)
+  await waitForSeen('wait-cookie.bin', (entry) => entry.verdict.kind === 'taken')
+  await go(`${base}/set-cookie?value=fresh-rotated`)
+  const waited = await outcome('wait-cookie.bin', 'taken')
+  check('3i. A waiting one starts with the sign-in as it is then', waited.state === 'done' && isSaved('wait-cookie.bin'), JSON.stringify(waited))
+  await invoke('save_download_options', { options })
+
+  // Torrents ---------------------------------------------------------------------------------------------------------
+
+  await click(`${base}/download.php?id=42&expect=fresh-rotated`)
+  check('4a. A torrent goes to Torrents', Boolean(await waitForTorrent(({ name }) => name === 'Tracker Chunked Release')))
+  await click(`${base}/file/once.torrent?once=torrent-once`)
+  check('4b. One the browser had to finish too, and its file is gone', Boolean(await waitForTorrent(({ name }) => name === 'Adopted OneTime Torrent')) && (await browserFile('once.torrent', false)))
+  await go(`${base}/page/magnet.html`)
+  await page.evaluate(`document.getElementById('mag').click()`)
+  check('4c. A magnet link too', Boolean(await waitForTorrent(({ name }) => name === 'Clicked Magnet')))
+
+  // Rules, Leave and Alt+click ---------------------------------------------------------------------------------------
+
+  const rules = await invoke('folder_rules')
+  const pageRule = (name, takeBrowser) => ({
+    id: '',
+    name: `${name} Test Page`,
+    enabled: true,
+    manual: false,
+    conditions: [{ field: 'page', operator: 'contains', value: `/page/${name}-by-rule.html`, caseSensitive: false, join: 'all' }],
+    folder: '',
+    fileName: '',
+    missingValues: 'standIn',
+    presetId: null,
+    downloadRightAway: null,
+    unpack: null,
+    takeBrowser,
+  })
+  await invoke('save_folder_rules', { rules: [...rules, pageRule('leave', false)] })
+  await go(`${base}/page/leave-by-rule.html`)
+  await click(`${base}/file/leave-me.bin`)
+  const left = await outcome('leave-me.bin', 'left', null)
+  check('5a. A rule on the page it came from leaves it to the browser', left.verdict?.reason?.kind === 'rule' && (await browserFile('leave-me.bin')), JSON.stringify(left))
+  await page.evaluate(`(() => { const link = document.createElement('a'); link.href = '/file/rule-take.bin'; link.target = '_blank'; document.body.append(link); link.click() })()`)
+  const newTab = await outcome('rule-take.bin', 'left', null)
+  check('5b. So does it when the link opens a tab of its own', newTab.verdict?.reason?.kind === 'rule' && (await browserFile('rule-take.bin')), JSON.stringify(newTab))
+  await invoke('save_folder_rules', { rules })
+
+  await go(`${base}/page/plain.html`)
+  const altClick = (url, shiftKey) =>
+    page.evaluate(`(() => {
+      const link = document.createElement('a')
+      link.href = ${JSON.stringify(url)}
+      document.body.append(link)
+      link.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, altKey: true, shiftKey: ${shiftKey} }))
+      link.click()
+    })()`)
+  await altClick(`${base}/file/alt-bypass.bin`, false)
+  const bypassed = await outcome('alt-bypass.bin', 'left', null)
+  check('5c. Alt+click leaves one to the browser', bypassed.verdict?.reason?.kind === 'bypassed' && (await browserFile('alt-bypass.bin')), JSON.stringify(bypassed))
+  await click(`${base}/file/take-plain.bin`)
+  const again = await outcome('take-plain.bin', 'duplicate', null)
+  check('5d. One downloaded before waits in Pending', again.verdict?.kind === 'duplicate', JSON.stringify(again))
+
+  const chooseTake = async (label) => {
+    for (const button of ['Close', 'Settings', 'Browser & Capture']) {
+      await app.cdpEvaluate(`[...document.querySelectorAll('button')].find((candidate) => candidate.textContent.trim() === ${JSON.stringify(button)})?.click()`)
+      await pause(400)
+    }
+    await app.cdpEvaluate(`[...document.querySelectorAll('#settings-browser label')].find((row) => row.querySelector('.font-medium')?.textContent === ${JSON.stringify(label)})?.querySelector('input[type="radio"]').click()`)
+    await pause(500)
+  }
+  await chooseTake('Leave')
+  await click(`${base}/file/plain.bin`)
+  const looked = await outcome('plain.bin', 'wouldTake', null)
+  check('5e. With Leave chosen, it only looks', (await status()).take === 'leave' && looked.verdict?.kind === 'wouldTake' && (await browserFile('plain.bin')), JSON.stringify(looked))
+  await chooseTake('Take')
+
+  // Sending and marks ------------------------------------------------------------------------------------------------
+
+  await go(`${base}/page/send-me.html`)
+  /** The extension's popup in a tab of its own, with the page still the one in front. */
+  const openPopup = async () => {
+    const popup = await browser.open(`chrome-extension://${extensionId}/popup.html`)
+    await pause(1500)
+    await browser.command('Target.activateTarget', { targetId: page.targetId })
+    return popup
+  }
+  const popup = await openPopup()
+  const popupShows = await popup.evaluate(`document.body.innerText`)
+  check('6a. The popup opens and is connected', !/isn't running|didn't answer/i.test(popupShows) && popupShows.length > 40, JSON.stringify(popupShows.slice(0, 160)))
+  const sent = await popup.evaluate(`browser.runtime.sendMessage({ type: 'sendPage' })`)
+  await waitForSeen('send-me.html', (entry) => entry.verdict.kind === 'sent')
+  const listed = await invoke('look_for_page_files', { link: `${base}/page/send-me.html` }).catch(String)
+  check('6b. Send This Page brings what the page shows', sent?.outcome === 'pending' && listed?.fromBrowser === true && listed.items.map(({ name }) => name).join() === 'listed.zip,late.7z', JSON.stringify([sent, listed?.items]))
+  await browser.command('Target.closeTarget', { targetId: popup.targetId })
+
+  const optionsPage = await browser.open(`chrome-extension://${extensionId}/options.html`)
+  await pause(600)
+  await optionsPage.evaluate(`(async () => {
+    document.getElementById('restyle-enabled').click()
+    document.querySelector('input[name="restyleLinks"][value="tint"]').click()
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  })()`)
+  await browser.command('Target.closeTarget', { targetId: optionsPage.targetId })
+  await go(`${base}/page/marks.html`)
+  const marksOnPage = () =>
+    besidePage(`
+      const layer = chrome.dom.openOrClosedShadowRoot(document.querySelector('[data-tsundoku-restyle-overlay-host]') ?? document.body)
+      return {
+        layers: document.querySelectorAll('[data-tsundoku-restyle-overlay-host]').length,
+        shown: layer ? layer.querySelectorAll('.item[data-visible="1"]').length : 0,
+        added: document.getElementById('added')?.getAttribute('data-tsundoku-state') ?? null,
+        states: Object.fromEntries(['done', 'waiting', 'none'].map((id) => [id, document.getElementById(id).getAttribute('data-tsundoku-state')])),
+      }`)
+  const waitForMarks = async (holds) => {
+    let read = null
+    for (const until = Date.now() + 15_000; Date.now() < until; await pause(300)) {
+      read = await marksOnPage().catch(String)
+      if (holds(read)) break
+    }
+    return read
+  }
+  const marked = await waitForMarks((read) => read.states?.waiting === 'pending' && read.shown > 0)
+  check('6c. The page marks what Tsundoku has', marked.states?.waiting === 'pending' && marked.shown > 0 && marked.states.none === null, JSON.stringify(marked))
+
+  // Videos -----------------------------------------------------------------------------------------------------------
+
+  await go(`${base}/page/plain.html`)
+  await page.evaluate(`fetch('/video/master.m3u8').then((answer) => answer.text())`)
+  await pause(1200)
+  const popupAgain = await openPopup()
+  const videos = async () => (await popupAgain.evaluate(`browser.runtime.sendMessage({ type: 'state' })`)).streams
+  const found = await videos()
+  check('7a. A video of the page is found, with its best quality', found.length === 1 && found[0].kind === 'hls' && found[0].resolution === '1080p', JSON.stringify(found))
+  await browser.command('Target.closeTarget', { targetId: popupAgain.targetId })
+
+  // The background asleep, then a newer version ----------------------------------------------------------------------
+
+  const sleep = async () => {
+    const worker = (await browser.targets()).find(({ type, url }) => type === 'service_worker' && url.includes(extensionId))
+    if (worker) await browser.command('Target.closeTarget', { targetId: worker.targetId })
+    await pause(1000)
+  }
+  await sleep()
+  const asleep = !(await browser.targets()).some(({ type, url }) => type === 'service_worker' && url.includes(extensionId))
+  await click(`${base}/file/small-rule.bin`)
+  const woken = await outcome('small-rule.bin', 'taken')
+  check('8a. A download wakes it', asleep && woken.state === 'done' && isSaved('small-rule.bin'), JSON.stringify([asleep, woken]))
+  await sleep()
+  const popupLast = await openPopup()
+  const kept = (await popupLast.evaluate(`browser.runtime.sendMessage({ type: 'state' })`)).streams
+  check('8b. It still knows the videos it found before', kept.length === 1 && kept[0].resolution === '1080p', JSON.stringify(kept))
+  await browser.command('Target.closeTarget', { targetId: popupLast.targetId })
+
+  // An older one is loaded, then the folder has the newer: as when Tsundoku is updated while the browser is open.
+  const manifestFile = path.join(started.extension.folder, 'manifest.json')
+  const newer = fs.readFileSync(manifestFile, 'utf8')
+  await go('about:blank')
+  fs.writeFileSync(manifestFile, newer.replace(`"version": "${expectedExtensionVersion}"`, '"version": "0.0.1"'))
+  await inBackground('chrome.runtime.reload()').catch(() => null)
+  await pause(2000)
+  const version = () => inBackground('chrome.runtime.getManifest().version').catch(() => null)
+  const older = await version()
+  fs.writeFileSync(manifestFile, newer)
+  await go(`${base}/page/marks.html`)
+  let now = older
+  for (const until = Date.now() + 20_000; Date.now() < until && now !== expectedExtensionVersion; await pause(300)) now = await version()
+  await waitForMarks((read) => read.shown > 0)
+  await page.evaluate(`document.body.insertAdjacentHTML('beforeend', '<p><a id="added" href="/file/take-plain.bin">Added since</a></p>')`)
+  const goesOn = await waitForMarks((read) => read.added === 'pending')
+  check('8c. Once its folder has a newer version it loads it, and the open pages go on', older === '0.0.1' && now === expectedExtensionVersion && goesOn.added === 'pending' && goesOn.layers === 1, JSON.stringify([older, now, goesOn]))
+
+  stopApp()
+  await pause(1500)
+  await go(`${base}/page/plain.html`)
+  await click(`${base}/file/bundle.zip`)
+  const restarted = await outcome('bundle.zip', 'taken')
+  check('8d. With Tsundoku closed, a download starts it', restarted.state === 'done' && fs.existsSync(saved('hello-from-zip.txt')), JSON.stringify(restarted))
+
+  say(`   (${(await queueItems()).length} downloads, ${(await historyPage()).videos.length} in History, ${(await seen()).length} seen)`)
+  check('9a. The extension has nothing to report', (await problems()) === '[]', await problems())
+  server.close()
+}
+
+function cleanUp() {
+  killPidTree(browserPid)
+  stopApp()
+  clearRegistry()
+  if (!keepFiles) fs.rmSync(workRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 })
+}
+
+say(`Testing ${path.basename(exe)} with ${path.basename(browserExe)}.`)
+main()
+  .catch((error) => {
+    console.error(error)
+    process.exitCode = 2
+  })
+  .finally(() => {
+    cleanUp()
+    const failed = results.filter(({ ok }) => !ok)
+    say(`\n${results.length - failed.length} of ${results.length} passed.`)
+    process.exitCode ||= failed.length ? 1 : 0
+    process.exit()
+  })

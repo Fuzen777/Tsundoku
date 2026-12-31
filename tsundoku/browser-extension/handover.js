@@ -7,6 +7,9 @@
 // after a redirect), and the browser's copy is cancelled only when Tsundoku got strictly the file. Anything else stays
 // with the browser, and Tsundoku adopts finished files (moving by Rules, unpacking, recording in History) except
 // manual Save As folders, POST forms, and private windows.
+//
+// Chromium-based browsers (`inChromium`) let no extension hold an answer at its headers. There, the download made of it
+// is held as the browser is about to name it (`holdUntilNamed`), and cancelled then if Tsundoku takes it.
 
 import {
   BADGE_COLORS,
@@ -84,6 +87,8 @@ export { HOLD_MS, LATE_TAKE_MS, REDIRECT_HOLD_MS }
 
 /** The helper's name: the app's identifier (Tsundoku writes the one of the copy that packs this file in its place). */
 export const HOST = 'io.github.fuzen777.tsundoku'
+/** Whether this is a Chromium-based browser (`chromium.js`): only those ask extensions for a download's name. */
+const inChromium = Boolean(browser.downloads.onDeterminingFilename)
 const CAUGHT_FRAMES = ['main_frame', 'sub_frame']
 const KEPT_RECORDS = 60
 const KEPT_HOSTS = 200
@@ -146,7 +151,7 @@ function updateToolbarProgressIcon() {
   }
   if (toolbarIconShowingProgress) {
     toolbarIconShowingProgress = false
-    void browser.action.setIcon({ path: 'icon.svg' }).catch(() => null)
+    void browser.action.setIcon({ path: browser.runtime.getManifest().action.default_icon }).catch(() => null)
   }
 }
 
@@ -219,6 +224,10 @@ const headerDownloads = createHeaderDownloadTracker({ maxEntries: KEPT_REQUESTS 
 const offerContext = new Map()
 /** Offers that already emitted a success/duplicate toast (avoid double success toasts if `adopted` also arrives). */
 const notifiedSuccessOffers = new Set()
+/** In Chromium, whether Tsundoku takes a download held until it has a name, by its offer's ID. */
+const heldOffers = new Map()
+/** In Chromium, downloads that have no name yet, each with what it was once finished if it was that quick. */
+const unnamedDownloads = new Map()
 /** Offers already confirmed as adopted by Tsundoku before Phase 2 settled. */
 const adoptedOffers = new Set()
 /** The sites a download was offered from: the only ones Tsundoku is given cookies for. */
@@ -264,6 +273,36 @@ const hostsReady = browser.storage.local.get('offeredHosts').then((stored) => {
 browser.storage.session.get('records').then((stored) => {
   if (Array.isArray(stored.records)) records = [...stored.records, ...records].slice(-KEPT_RECORDS)
 })
+
+// The browser puts this page to sleep when nothing happens: the videos found in the open tabs are kept beside it, in the
+// browser's memory only, and without what signs the person in (`sendStream` asks for that again).
+const streamsReady = browser.storage.session
+  .get('tabStreams')
+  .then((stored) => {
+    for (const [tabId, entry] of stored.tabStreams ?? []) {
+      if (!tabStreams.has(tabId)) tabStreams.set(tabId, entry)
+      for (const { id } of entry.streams) nextStreamId = Math.max(nextStreamId, Number(id.slice(1)) + 1 || 0)
+    }
+  })
+  .catch(() => null)
+let keepStreamsTimer = null
+function keepStreams() {
+  keepStreamsTimer ??= setTimeout(async () => {
+    keepStreamsTimer = null
+    await streamsReady
+    const kept = [...tabStreams].map(([tabId, entry]) => [
+      tabId,
+      {
+        ...entry,
+        streams: entry.streams.map((stream) => ({
+          ...stream,
+          headers: stream.headers.filter(({ name }) => !/^(cookie|authorization)$/i.test(name)),
+        })),
+      },
+    ])
+    browser.storage.session.set({ tabStreams: kept }).catch(() => null)
+  }, 300)
+}
 
 export async function isEnabled() {
   if (enabled === null) {
@@ -688,7 +727,13 @@ async function pushSentUrlRestyle(tabId, address, reply) {
   }
 }
 
-async function registerMenus() {
+/** One after the other: made twice at once, each menu item would be there already the second time. */
+let menusMade = Promise.resolve()
+function registerMenus() {
+  menusMade = menusMade.then(makeMenus)
+}
+
+async function makeMenus() {
   if (!browser.contextMenus) return
   try {
     await browser.contextMenus.removeAll()
@@ -712,10 +757,58 @@ async function registerMenus() {
   }
 }
 
-void registerMenus()
-browser.runtime.onInstalled?.addListener(() => {
-  void registerMenus()
+registerMenus()
+browser.runtime.onInstalled?.addListener(({ reason }) => {
+  registerMenus()
+  if (inChromium && (reason === 'install' || reason === 'update')) void runInOpenTabs(reason)
 })
+
+/** Chromium starts an extension's scripts only in pages opened after it: they're started here in those open already. */
+async function runInOpenTabs(reason) {
+  const scripts = browser.runtime
+    .getManifest()
+    .content_scripts // The page's own world still has what an earlier version put there.
+    .filter(({ world }) => reason === 'install' || world !== 'MAIN')
+  const tabs = await browser.tabs.query({ url: ['http://*/*', 'https://*/*'] })
+  for (const tab of tabs) {
+    if (tab.discarded || tab.status === 'unloaded') continue
+    for (const { js, world } of scripts) {
+      await browser.scripting
+        .executeScript({
+          target: { tabId: tab.id, allFrames: true },
+          files: js,
+          injectImmediately: true,
+          ...(world ? { world } : {}),
+        })
+        .catch(() => null) // A page no extension may touch, or closed meanwhile.
+    }
+  }
+}
+
+/**
+ * In Chromium, the extension is a folder that Tsundoku keeps up to date (`extension::write_unpacked`): once it holds a
+ * newer version than this one, it's loaded, as soon as nothing is under way. Answers whether it will.
+ */
+async function loadNewerVersion() {
+  if (!inChromium) return false
+  // Read from the folder each time, unlike `getManifest`.
+  const inFolder = await fetch(browser.runtime.getURL('manifest.json'), { cache: 'no-store' })
+    .then((answer) => answer.json())
+    .catch(() => null)
+  if (!isOlderVersion(browser.runtime.getManifest().version, inFolder?.version)) return false
+  const busy = () =>
+    waiting.size > 0 ||
+    heldOffers.size > 0 ||
+    offerByDownloadId.size > 0 ||
+    unnamedDownloads.size > 0 ||
+    popupPorts.size > 0
+  const load = () => {
+    if (busy()) setTimeout(load, 1000)
+    else browser.runtime.reload()
+  }
+  setTimeout(load, 1000)
+  return true
+}
 browser.contextMenus?.onClicked.addListener((info, tab) => {
   if (tab?.incognito) return
   if (info.menuItemId === 'tsundoku-send-media') {
@@ -869,7 +962,7 @@ function connect({ launch = true } = {}) {
   portNoLaunch = !launch
   opened.onMessage.addListener((message) => fromApp(opened, message))
   opened.onDisconnect.addListener(() => {
-    const error = opened.error?.message ?? null
+    const error = opened.error?.message ?? browser.runtime.lastError?.message ?? null
     if (port === opened) {
       port = null
       app = null
@@ -909,7 +1002,8 @@ async function greet(opened, { noLaunch = false } = {}) {
     take = answer.take === true
     hold = typeof answer.hold === 'boolean' ? answer.hold : take
     customNotifications = answer.customNotifications === true
-    extensionUpdateAvailable = isOlderVersion(payload.extension, answer.extension)
+    extensionUpdateAvailable =
+      isOlderVersion(payload.extension, answer.extension) && !(await loadNewerVersion())
     applyIdleGlobalBadge()
     void refreshActiveStreamBadge()
     const updates = { lastTake: take, lastHold: hold }
@@ -1201,7 +1295,9 @@ function getOrCreateTabEntry(tabId) {
         if (!tab || tab.incognito) return
         if (!entry.pageUrl && /^https?:/i.test(tab.url ?? '')) entry.pageUrl = tab.url
         if (!entry.pageTitle && tab.title) entry.pageTitle = tab.title
+        for (const stream of entry.streams) stream.pageUrl ??= entry.pageUrl || null
         updateTabStreamBadge(tabId, tab.url)
+        keepStreams()
       })
       .catch(() => null)
   }
@@ -1212,10 +1308,45 @@ function recordDetectedStream(tabId, candidate) {
   const entry = getOrCreateTabEntry(tabId)
   entry.streams = upsertTabStream(entry.streams, candidate)
   updateTabStreamBadge(tabId, entry.pageUrl)
+  keepStreams()
+}
+
+/** Adds what a stream's manifest says of it (its best quality, its parts, whether it's protected). */
+function recordManifest(tabId, candidate, text) {
+  const info = candidate.kind === 'hls' ? inspectHlsManifest(text, candidate.url) : inspectDashManifest(text)
+  recordDetectedStream(tabId, {
+    ...candidate,
+    resolution: info.resolution ?? candidate.resolution,
+    isMaster: candidate.kind === 'hls' ? info.isMaster : false,
+    variants: info.variants ?? candidate.variants,
+    drm: Boolean(candidate.drm || info.drm),
+    drmSystem: info.drmSystem ?? candidate.drmSystem,
+  })
+}
+
+/** Manifests asked for already in Chromium, by tab and address: a live one is fetched by its page every few seconds. */
+const askedManifests = new Set()
+
+/** Chromium shows no extension what a page receives, so the manifest is asked for again. */
+async function askForManifest(tabId, candidate) {
+  const key = `${tabId} ${normalizeStreamKey(candidate.url)}`
+  if (askedManifests.has(key)) return
+  addBounded(askedManifests, key)
+  try {
+    const answer = await fetch(candidate.url, { credentials: 'include' })
+    if (!answer.ok || Number(answer.headers.get('content-length')) >= MAX_MANIFEST_INSPECT_BYTES) return
+    const text = await answer.text()
+    if (text.length < MAX_MANIFEST_INSPECT_BYTES && tabStreams.has(tabId)) recordManifest(tabId, candidate, text)
+  } catch {
+    // The site answers its own pages only: the stream is listed without its quality.
+  }
 }
 
 function inspectManifestResponse(details, candidate) {
-  if (typeof browser.webRequest.filterResponseData !== 'function') return
+  if (typeof browser.webRequest.filterResponseData !== 'function') {
+    void askForManifest(details.tabId, candidate)
+    return
+  }
   let filter
   try {
     filter = browser.webRequest.filterResponseData(details.requestId)
@@ -1244,17 +1375,7 @@ function inspectManifestResponse(details, candidate) {
       // Already closed.
     }
     if (total >= MAX_MANIFEST_INSPECT_BYTES) return
-    const text = chunks.join('') + decoder.decode()
-    const info =
-      candidate.kind === 'hls' ? inspectHlsManifest(text, candidate.url) : inspectDashManifest(text)
-    recordDetectedStream(details.tabId, {
-      ...candidate,
-      resolution: info.resolution ?? candidate.resolution,
-      isMaster: candidate.kind === 'hls' ? info.isMaster : false,
-      variants: info.variants ?? candidate.variants,
-      drm: Boolean(candidate.drm || info.drm),
-      drmSystem: info.drmSystem ?? candidate.drmSystem,
-    })
+    recordManifest(details.tabId, candidate, chunks.join('') + decoder.decode())
   }
   filter.onerror = () => {
     try {
@@ -1345,7 +1466,7 @@ browser.webRequest.onHeadersReceived.addListener(
 )
 
 browser.tabs?.onRemoved.addListener((tabId) => {
-  tabStreams.delete(tabId)
+  if (tabStreams.delete(tabId)) keepStreams()
 })
 
 browser.tabs?.onActivated.addListener((activeInfo) => {
@@ -1365,6 +1486,8 @@ browser.tabs?.onUpdated.addListener((tabId, changeInfo, tab) => {
         revealSuppressed: false,
       })
       updateTabStreamBadge(tabId, changeInfo.url)
+      for (const key of askedManifests) if (key.startsWith(`${tabId} `)) askedManifests.delete(key)
+      if (prev?.streams.length) keepStreams()
     } else if (prev && !prev.pageUrl) {
       prev.pageUrl = changeInfo.url
     }
@@ -1631,8 +1754,51 @@ function offerAtHeaders(details, found, skipDuplicate = false) {
   return offer
 }
 
+/**
+ * The page a download was started from, in Chromium, which names only its site: the one its tab shows, or the one that
+ * opened its tab. `null` when no page asked for it, as with an address typed in.
+ */
+async function pageBehind(details) {
+  if (!details.initiator || details.initiator === 'null' || details.tabId < 0) return null
+  const isPage = (address) => /^https?:/i.test(address ?? '') && address !== details.url
+  try {
+    const tab = await browser.tabs.get(details.tabId)
+    if (isPage(tab.url)) return tab.url
+    const opener = tab.openerTabId === undefined ? null : await browser.tabs.get(tab.openerTabId)
+    if (isPage(opener?.url)) return opener.url
+  } catch {
+    // The tab is gone already.
+  }
+  return `${details.initiator}/`
+}
+
+/** What the browser would send for an address, when its request came before this page was put to sleep. */
+async function headersFor(address, page) {
+  const cookies = await browser.cookies.getAll({ url: address }).catch(() => [])
+  const pairs = cookies.filter(({ name }) => name).map(({ name, value }) => `${name}=${value}`)
+  return [
+    { name: 'User-Agent', value: navigator.userAgent },
+    ...(page ? [{ name: 'Referer', value: page }] : []),
+    ...(pairs.length > 0 ? [{ name: 'Cookie', value: pairs.join('; ') }] : []),
+  ]
+}
+
+/** In Chromium, keeps a download waiting for its name until `handled` says whether Tsundoku takes it. */
+function holdUntilNamed(offer, handled) {
+  heldOffers.set(
+    offer.id,
+    handled.then(({ cancel }) => cancel === true).catch(() => false),
+  )
+  // Not every answer becomes a download: another extension may have cancelled it.
+  setTimeout(() => heldOffers.delete(offer.id), RECENT_HEADER_MS)
+}
+
 async function handleHeaders(details, offer) {
   if (!(await isEnabled())) return {}
+  if (inChromium) {
+    offer.page ??= await pageBehind(details)
+    if (offer.headers.length === 0) offer.headers = await headersFor(offer.url, offer.page)
+  }
   if (!(await currentHold())) {
     void settleLook(offer)
     return {}
@@ -1773,7 +1939,8 @@ browser.webRequest.onHeadersReceived.addListener(
   (details) => {
     const request = sent.get(details.requestId)
     const candidateUrls = [details.url, request?.firstUrl]
-    const magnetUrl = magnetLocationIn(details)
+    // Chromium asks the person about the magnet's app in any case, so it's left to that.
+    const magnetUrl = inChromium ? null : magnetLocationIn(details)
     if (magnetUrl && !details.incognito && enabled !== false) {
       if (isRecentBypassed(candidateUrls)) return
       const modifier = consumeClickModifier({
@@ -1819,6 +1986,10 @@ browser.webRequest.onHeadersReceived.addListener(
       return
     }
     const offer = offerAtHeaders(details, found, modifier === 'skipDuplicate')
+    if (inChromium) {
+      holdUntilNamed(offer, handleHeaders(details, offer))
+      return
+    }
     if (enabled === true && hold === false) {
       void settleLook(offer)
       return
@@ -1851,6 +2022,28 @@ async function cancelBrowserDownload(id, { checkPickedFolder = false } = {}) {
   return decision.outcome
 }
 
+// The browser asks for a name only once it has the download's headers, and goes on when it has an answer. The file is
+// already coming in meanwhile, out of the person's sight.
+browser.downloads.onDeterminingFilename?.addListener((item, suggest) => {
+  const offerId = offerByDownloadId.get(item.id)
+  const taken = offerId && heldOffers.get(offerId)
+  if (!taken) return false
+  void taken
+    .then(async (cancel) => {
+      heldOffers.delete(offerId)
+      if (!cancel) return false
+      offerByDownloadId.delete(item.id)
+      await browser.downloads.cancel(item.id)
+      await browser.downloads.erase({ id: item.id })
+      return true
+    })
+    .catch(() => false)
+    .then((cancelled) => {
+      if (!cancelled) suggest()
+    })
+  return true
+})
+
 async function created(item) {
   if (isExtensionInitiatedDownload(item)) return
   if (item.incognito || !/^https?:/i.test(item.url)) return
@@ -1863,7 +2056,16 @@ async function created(item) {
     headerDownloads.noteCreated(headerOfferId, item)
     return
   }
-  if (!(await isEnabled())) return
+  // Chromium names a download only later, once the person picked its place when it asks for one (`changed`).
+  if (inChromium && !item.filename) {
+    unnamedDownloads.set(item.id, null)
+    trim(unnamedDownloads, KEPT_REQUESTS)
+    return
+  }
+  if (!(await isEnabled())) {
+    unnamedDownloads.delete(item.id)
+    return
+  }
 
   // It never passed the headers: a link with the download attribute, Save Link As… The browser is downloading it.
   const known = sentByAddress.get(item.url)
@@ -1904,29 +2106,45 @@ async function created(item) {
   })
   offerByDownloadId.set(item.id, offer.id)
   trim(offerByDownloadId, KEPT_REQUESTS)
-  if (await currentHold()) {
-    await settleTake(offer, ANSWER_MS, () => cancelBrowserDownload(item.id), { tabId: -1 })
-  } else {
-    await settleLook(offer)
-  }
+  const settled = (await currentHold())
+    ? settleTake(offer, ANSWER_MS, () => cancelBrowserDownload(item.id), { tabId: -1 })
+    : settleLook(offer)
+  const finished = unnamedDownloads.get(item.id)
+  unnamedDownloads.delete(item.id)
+  if (finished && (await reach())) finishedInBrowser(offer.id, finished)
+  await settled
+}
+
+/** Tells Tsundoku the browser has a download's whole file. */
+function finishedInBrowser(offerId, item) {
+  offerByDownloadId.delete(item.id)
+  tell('browserFinished', {
+    offerId,
+    downloadId: item.id,
+    path: item.filename || null,
+    bytes: item.fileSize ?? null,
+  })
 }
 
 async function changed(delta) {
-  if (!delta.state) return
+  const named = Boolean(delta.filename?.current) && unnamedDownloads.has(delta.id)
+  if (!delta.state && !named) return
   const [item] = await browser.downloads.search({ id: delta.id })
   if (isExtensionInitiatedDownload(item)) return
+  if (named && item) void created(item)
+  if (!delta.state) return
+  if (unnamedDownloads.has(delta.id)) {
+    // Over before it was offered: `created` says so once it is.
+    if (delta.state.current === 'complete' && item) unnamedDownloads.set(delta.id, item)
+    else if (delta.state.current === 'interrupted') unnamedDownloads.delete(delta.id)
+    return
+  }
   const offerId =
     offerByDownloadId.get(delta.id) ?? (item ? takeRecentHeaderOffer(item.url) : null)
   if (!offerId) return
   headerDownloads.noteChanged(offerId, delta, item)
   if (delta.state.current === 'complete') {
-    offerByDownloadId.delete(delta.id)
-    tell('browserFinished', {
-      offerId,
-      downloadId: item?.id ?? delta.id,
-      path: item?.filename || null,
-      bytes: item?.fileSize ?? null,
-    })
+    finishedInBrowser(offerId, item ?? { id: delta.id })
   } else if (delta.state.current === 'interrupted') {
     offerByDownloadId.delete(delta.id)
     tell('event', { name: 'browserInterrupted', data: { offerId, error: item?.error ?? null } })
@@ -2007,6 +2225,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       const pageUrl = sender?.tab?.url || message.pageUrl || ''
       const frameUrl = message.frameUrl || sender?.url || ''
       const storeId = sender?.tab?.cookieStoreId ?? null
+      await streamsReady
       const tabState = tabStreamState(tabId)
       const resolved = resolveFloatingVideoTarget({
         pageUrl,
@@ -2078,6 +2297,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
         const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
         tabId = tab?.id ?? -1
       }
+      await streamsReady
       const entry = tabStreamState(tabId)
       const stream = entry?.streams.find((candidate) => candidate.id === message.streamId)
       if (!stream) return { ok: false, error: 'Stream expired — reload the page and try again.' }
@@ -2322,6 +2542,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
     const tabId = tab?.id ?? -1
     const canSendPage = Boolean(tab && !tab.incognito && /^https?:/i.test(tab.url ?? ''))
     const currentHost = tab && !tab.incognito && /^https?:/i.test(tab.url ?? '') ? normalizeHost(tab.url) : ''
+    await streamsReady
     const tabEntry = !tab?.incognito ? tabStreamState(tabId) : null
     const suppressed =
       on && streamDetecting && isSuppressedPageHost(tab?.url || currentHost) && !tabEntry?.revealSuppressed

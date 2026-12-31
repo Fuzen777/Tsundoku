@@ -5,10 +5,14 @@
  */
 export type ShippedExtension = { version: string, 
 /**
- * The packed file's path, unless writing it failed.
+ * The packed file's path, for Firefox-based browsers, unless writing it failed.
  */
 file: string | null, 
 /**
- * Why writing it failed.
+ * The folder Chromium-based browsers load, unless writing it failed.
+ */
+folder: string | null, 
+/**
+ * Why writing one of them failed.
  */
 error: string | null, };

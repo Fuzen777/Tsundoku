@@ -1,5 +1,4 @@
-//! The helper: Tsundoku's own exe, started by a Firefox-based browser through native messaging when the extension
-//! asks for it. It only passes messages between the browser (its standard input and output) and the running app (the
+//! The helper: Tsundoku's own exe, started by a browser through native messaging when the extension asks for it. It only passes messages between the browser (its standard input and output) and the running app (the
 //! pipe), and never downloads: the browser ends it whenever its connection closes. When the app isn't running, it
 //! starts it in the tray and tries again for a few seconds, then answers every question with "noApp".
 
@@ -13,6 +12,8 @@ use serde_json::{Value, json};
 
 use super::frames::{read_frame, write_frame};
 use super::pipe::{ConnectError, Pipe, pipe_name};
+use super::registration::chromium_origin;
+use crate::system::RunningProcess;
 
 /// How long the helper waits for an app it started to listen.
 const APP_START_WAIT: Duration = Duration::from_secs(10);
@@ -20,8 +21,15 @@ const APP_START_WAIT: Duration = Duration::from_secs(10);
 const RETRY_EVERY: Duration = Duration::from_millis(200);
 
 /// Whether a launch's arguments are a browser starting the helper: Firefox-based browsers pass the path of the
-/// helper's manifest, named after the helper (`registration::host_name`), then the extension's ID.
+/// helper's manifest, named after the helper (`registration::host_name`), then the extension's ID. Chromium-based ones
+/// pass the extension's address, then their window.
 pub fn started_by_browser(args: &[String], host: &str) -> bool {
+    if args
+        .get(1)
+        .is_some_and(|origin| *origin == chromium_origin(host))
+    {
+        return true;
+    }
     let manifest = format!("{host}.json");
     args.len() >= 3
         && args.get(1).is_some_and(|path| {
@@ -31,9 +39,31 @@ pub fn started_by_browser(args: &[String], host: &str) -> bool {
         })
 }
 
-/// Runs the helper until either side closes, and answers the process's exit code. When the app isn't running, `exe`
-/// is started with `start_args` (the app's: in the tray).
-pub fn run(identifier: &str, exe: &Path, start_args: &str) -> i32 {
+/// How the helper starts the app when it isn't running.
+pub struct AppStart<'a> {
+    pub exe: &'a Path,
+    /// The app's own arguments: in the tray.
+    pub args: &'a str,
+    /// Starts it as File Explorer would, for a browser that is a packaged app (`start`).
+    pub through_explorer: fn(&Path, &str) -> io::Result<()>,
+}
+
+impl AppStart<'_> {
+    /// A packaged browser (Dia) runs its helpers inside its own package, where whatever is written to `AppData` and the
+    /// registry stays private to it: an app started from there would see and keep its own copy of its data. So File
+    /// Explorer starts the app then, and nothing does if it can't.
+    fn start(&self) -> io::Result<()> {
+        if browser_process().is_some_and(|browser| crate::system::is_packaged(browser.id)) {
+            (self.through_explorer)(self.exe, self.args)
+        } else {
+            start_app(self.exe, self.args)
+        }
+    }
+}
+
+/// Runs the helper until either side closes, and answers the process's exit code. When the app isn't running, it's
+/// started with `app`.
+pub fn run(identifier: &str, app: &AppStart<'_>) -> i32 {
     let (sender, from_browser) = mpsc::channel::<Vec<u8>>();
     // What the browser sends is read from the start, so it never waits while the app is reached.
     thread::spawn(move || {
@@ -60,7 +90,7 @@ pub fn run(identifier: &str, exe: &Path, start_args: &str) -> i32 {
                 return 0;
             }
             first_message = Some(first);
-            let Some(pipe) = reach_app(&name, exe, start_args) else {
+            let Some(pipe) = reach_app(&name, app) else {
                 if let Some(first) = first_message.as_deref() {
                     let mut output = io::stdout().lock();
                     let _ = reply_no_app_message(&mut output, first);
@@ -71,7 +101,7 @@ pub fn run(identifier: &str, exe: &Path, start_args: &str) -> i32 {
             pipe
         }
         Err(ConnectError::Other(_)) => {
-            let Some(pipe) = reach_app(&name, exe, start_args) else {
+            let Some(pipe) = reach_app(&name, app) else {
                 answer_no_app(&from_browser);
                 return 0;
             };
@@ -138,7 +168,7 @@ fn should_launch_for_first_message(message: &[u8]) -> bool {
 }
 
 /// The app's pipe, starting the app when nothing listens and waiting a few seconds for it.
-fn reach_app(name: &str, exe: &Path, start_args: &str) -> Option<Pipe> {
+fn reach_app(name: &str, app: &AppStart<'_>) -> Option<Pipe> {
     let until = Instant::now() + APP_START_WAIT;
     let mut started = false;
     loop {
@@ -146,7 +176,7 @@ fn reach_app(name: &str, exe: &Path, start_args: &str) -> Option<Pipe> {
             Ok(pipe) => return Some(pipe),
             Err(ConnectError::NoApp) if !started => {
                 started = true;
-                if start_app(exe, start_args).is_err() {
+                if app.start().is_err() {
                     return None;
                 }
             }
@@ -181,14 +211,23 @@ fn answer_no_app(from_browser: &Receiver<Vec<u8>>) {
     }
 }
 
-/// The browser that started the helper, by its program's name ("zen.exe" is Zen): the extension sees only the
-/// Firefox underneath.
+/// The browser that started the helper, by its program's name ("zen.exe" is Zen): the extension sees only the Firefox
+/// or Chromium underneath.
 fn browser_name() -> Option<String> {
+    browser_process().map(|browser| browser_named(&browser.name))
+}
+
+/// The browser's own process, which started this one.
+fn browser_process() -> Option<RunningProcess> {
     let processes = crate::system::processes();
-    let own = std::process::id();
-    let parent = processes.iter().find(|process| process.id == own)?.parent;
-    let program = &processes.iter().find(|process| process.id == parent)?.name;
-    Some(browser_named(program))
+    let process = |id: u32| processes.iter().find(|process| process.id == id);
+    let parent = process(process(std::process::id())?.parent)?;
+    // Some Chromium-based browsers start their helpers through a command prompt.
+    if parent.name.eq_ignore_ascii_case("cmd.exe") {
+        process(parent.parent).cloned()
+    } else {
+        Some(parent.clone())
+    }
 }
 
 /// A browser's name from its program's file name.
@@ -204,6 +243,7 @@ fn browser_named(program: &str) -> String {
         "waterfox" => "Waterfox".to_owned(),
         "floorp" => "Floorp".to_owned(),
         "mercury" => "Mercury".to_owned(),
+        "msedge" => "Edge".to_owned(),
         _ => {
             let mut letters = stem.chars();
             letters.next().map_or_else(String::new, |first| {
@@ -287,6 +327,21 @@ mod tests {
             host
         ));
         assert!(!started_by_browser(&args(&["tsundoku.exe"]), host));
+        let from_chromium = args(&[
+            r"C:\Apps\Tsundoku\tsundoku.exe",
+            "chrome-extension://kkbhlfofkpfjocfcpmfbbogdpoealplg/",
+            "--parent-window=0",
+        ]);
+        assert!(started_by_browser(&from_chromium, host));
+        // The daily extension never reaches Tsundoku Dev, nor another extension either.
+        assert!(!started_by_browser(&from_chromium, &format!("{host}.dev")));
+        assert!(!started_by_browser(
+            &args(&[
+                "tsundoku.exe",
+                "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
+            ]),
+            host
+        ));
         assert!(!started_by_browser(
             &args(&["tsundoku.exe", "--in-tray"]),
             host

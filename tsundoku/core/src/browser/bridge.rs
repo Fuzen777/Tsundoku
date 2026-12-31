@@ -206,9 +206,11 @@ impl BrowserStatus {
 #[ts(export)]
 pub struct ShippedExtension {
     pub version: String,
-    /// The packed file's path, unless writing it failed.
+    /// The packed file's path, for Firefox-based browsers, unless writing it failed.
     pub file: Option<String>,
-    /// Why writing it failed.
+    /// The folder Chromium-based browsers load, unless writing it failed.
+    pub folder: Option<String>,
+    /// Why writing one of them failed.
     pub error: Option<String>,
 }
 
@@ -3237,6 +3239,7 @@ mod tests {
         let shipped = |version: &str| ShippedExtension {
             version: version.to_owned(),
             file: None,
+            folder: None,
             error: None,
         };
         let last = |extension: Option<&str>| BrowserConnection {
