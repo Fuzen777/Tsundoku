@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react"
+import { Badge } from "@fuzen/ui/react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   Ban,
@@ -129,6 +130,7 @@ import { PresetRuleLink } from "../components/PresetRuleLink"
 import { RenameDialog } from "../components/RenameDialog"
 import { AddToSkipRuleDialog } from "../components/AddToSkipRuleDialog"
 import { StatusMessage } from "../components/StatusMessage"
+import { WaitingForBrowser } from "../components/WaitingForBrowser"
 import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
 import { CreatorThumbnail } from "../components/CreatorThumbnail"
@@ -1272,6 +1274,9 @@ function PendingRow({
                 }
               />
             )}
+            {link.state === "failed" && link.error?.kind === "browserClosed" && (
+              <Badge tone="warning">{strings.waitingForBrowser.badge(link.error.browser)}</Badge>
+            )}
           </div>
           {listed ? (
             <p className="truncate text-xs text-fg-secondary tabular-nums">{listed.details}</p>
@@ -1419,7 +1424,10 @@ function PendingRow({
               )}
             </div>
           )}
-          {link.state === "failed" && link.error && (
+          {link.state === "failed" && link.error?.kind === "browserClosed" && (
+            <WaitingForBrowser browser={link.error.browser} waits="link" />
+          )}
+          {link.state === "failed" && link.error && link.error.kind !== "browserClosed" && (
             <StatusMessage
               tone={hasNothingToDownload(link.error) ? "neutral" : "danger"}
               {...describePreviewError(link.error)}
@@ -2255,6 +2263,8 @@ function pendingStatus(link: PendingLink): PendingStatus {
   if (link.removedBefore) return "removedBefore"
   if (link.state === "needsPicking") return "needsAttention"
   if (link.state === "failed") {
+    // It's read by itself once that browser is open.
+    if (link.error?.kind === "browserClosed") return "notRead"
     if (needsAccount(link.error)) return "needsAccount"
     return hasNothingToDownload(link.error) ? "nothingToDownload" : "failed"
   }

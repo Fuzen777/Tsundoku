@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { CircleArrowUp } from "lucide-react"
 import { showBrowserExtension } from "../api"
+import { outdatedBrowser } from "../browserRows"
 import { useAppActions } from "../navigation"
 import { useBrowserStatus } from "../queries"
 import { strings } from "../strings"
@@ -11,7 +12,7 @@ import { StatusMessage } from "./StatusMessage"
 const text = strings.extensionUpdate
 
 /**
- * Above the view when the last connected browser extension is older than the `.xpi` shipped by this version of
+ * Above the view when a browser's extension is older than the `.xpi` shipped by this version of
  * Tsundoku: offers Show Extension File, Browser Settings, or Later (which dismisses for this shipped version until
  * next launch).
  */
@@ -22,8 +23,9 @@ export function ExtensionUpdateBanner() {
   const [showError, setShowError] = useState<string | null>(null)
 
   const shipped = status?.extension.version ?? ""
-  if (!status?.extensionOutdated || !shipped || dismissedVersion === shipped) return null
-  const installed = status.last?.extension ?? ""
+  const outdated = outdatedBrowser(status)
+  if (!status || !outdated || !shipped || dismissedVersion === shipped) return null
+  const installed = outdated.last?.extension ?? ""
 
   async function showFile() {
     setShowError(null)

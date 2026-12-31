@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { Badge } from "@fuzen/ui/react"
 import {
   ClipboardCopy,
   ExternalLink,
@@ -6,6 +7,7 @@ import {
   FileText,
   FolderInput,
   FolderOpen,
+  Globe,
   Images,
   KeyRound,
   Link,
@@ -26,6 +28,7 @@ import {
   downloadNext,
   enterArchivePassword,
   enterDownloadPassword,
+  openBrowser,
   openCheckWindow,
   openDownload,
   openWebPage,
@@ -41,7 +44,7 @@ import type { QueueItem } from "../bindings/QueueItem"
 import { useCopyLink } from "../copyLink"
 import { describeDownloadError, fixFor, type ErrorDescription } from "../errors"
 import { formatContents, joinDetails } from "../format"
-import { canTryNow, describeHold, holdEnd, useTimeLeft } from "../holds"
+import { canTryNow, describeHold, holdEnd, useTimeLeft, waitedBrowser } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
 import { alternateMirrors, switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
@@ -84,6 +87,7 @@ import { Menu, type MenuItem } from "./Menu"
 import { PasswordForm } from "./PasswordForm"
 import { ProgressBar } from "./ProgressBar"
 import { StatusMessage } from "./StatusMessage"
+import { WaitingForBrowser } from "./WaitingForBrowser"
 import { Thumbnail } from "./Thumbnail"
 import { classes } from "./styles"
 import { SiteThumbnail } from "./SiteThumbnail"
@@ -176,6 +180,14 @@ export function QueueRow({
         return { label: queue.tryNow, icon: RefreshCw, onSelect: () => act(tryDownloadNow) }
       case "openCheck":
         return { label: queue.openCheck, icon: ShieldCheck, onSelect: () => act(openCheckWindow) }
+      case "openBrowser": {
+        const browser = waitedBrowser(item) ?? ""
+        return {
+          label: strings.waitingForBrowser.openAction(browser),
+          icon: Globe,
+          onSelect: () => act(() => openBrowser(browser)),
+        }
+      }
       case "enterPassword":
         return { label: queue.enterPassword, icon: KeyRound, onSelect: () => setEntersPassword(true) }
       case "resume":
@@ -295,9 +307,14 @@ export function QueueRow({
         <SiteThumbnail page={item.video.url} site={item.video.siteName} className="w-24" />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="truncate font-medium" data-tooltip={item.video.title}>
-          {item.video.title}
-        </p>
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="min-w-0 truncate font-medium" data-tooltip={item.video.title}>
+            {item.video.title}
+          </p>
+          {waitedBrowser(item) !== null && (
+            <Badge tone="warning">{strings.waitingForBrowser.badge(waitedBrowser(item) ?? "")}</Badge>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <p className="min-w-0 truncate text-xs text-fg-secondary tabular-nums">
             {joinDetails([
@@ -318,7 +335,8 @@ export function QueueRow({
             }
           />
         </div>
-        {hold && (
+        {hold?.kind === "browserClosed" && <WaitingForBrowser browser={hold.browser} waits="download" />}
+        {hold && hold.kind !== "browserClosed" && (
           <StatusMessage tone="neutral" message={describeHold(hold)} detail={holdTimeLeft ?? undefined}>
             {hold.kind === "browserCheck" && (
               <Button size="sm" onClick={() => act(openCheckWindow)}>

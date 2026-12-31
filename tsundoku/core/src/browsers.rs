@@ -442,6 +442,95 @@ const CHROMIUM_FOLDERS: [(CookiesBrowser, &str); 6] = [
     ),
 ];
 
+/// The browsers used on this PC, by the folders they keep their profiles in, in the order Settings lists them.
+pub fn used_browsers(roots: &BrowserRoots) -> Vec<CookiesBrowser> {
+    const ORDER: [CookiesBrowser; 12] = [
+        CookiesBrowser::Zen,
+        CookiesBrowser::Dia,
+        CookiesBrowser::Firefox,
+        CookiesBrowser::LibreWolf,
+        CookiesBrowser::Floorp,
+        CookiesBrowser::Waterfox,
+        CookiesBrowser::Chrome,
+        CookiesBrowser::Edge,
+        CookiesBrowser::Brave,
+        CookiesBrowser::Vivaldi,
+        CookiesBrowser::Opera,
+        CookiesBrowser::Chromium,
+    ];
+    fn folder_of(
+        folders: &'static [(CookiesBrowser, &'static str)],
+        browser: CookiesBrowser,
+    ) -> Option<&'static str> {
+        folders
+            .iter()
+            .find(|(listed, _)| *listed == browser)
+            .map(|(_, folder)| *folder)
+    }
+    ORDER
+        .into_iter()
+        .filter(|browser| {
+            if let Some(folder) = folder_of(&FIREFOX_FOLDERS, *browser) {
+                join_parts(&roots.roaming, folder)
+                    .join("profiles.ini")
+                    .is_file()
+            } else if let Some(folder) = folder_of(&CHROMIUM_FOLDERS, *browser) {
+                join_parts(&roots.local, folder).is_dir()
+            } else {
+                join_parts(&roots.roaming, "Opera Software/Opera Stable").is_dir()
+            }
+        })
+        .collect()
+}
+
+/// What opens a browser when it hasn't said itself (`browser::Bridge::opener_of`): its program, which Windows finds by
+/// name, or a packaged one's app.
+pub fn usual_opener(browser: CookiesBrowser) -> Option<&'static str> {
+    Some(match browser {
+        CookiesBrowser::Dia => r"shell:AppsFolder\TheBrowserCompany.Dia_ttt1ap7aakyb4!Dia",
+        CookiesBrowser::Edge => "msedge.exe",
+        CookiesBrowser::Chrome => "chrome.exe",
+        CookiesBrowser::Brave => "brave.exe",
+        CookiesBrowser::Vivaldi => "vivaldi.exe",
+        CookiesBrowser::Opera => "opera.exe",
+        CookiesBrowser::Zen => "zen.exe",
+        CookiesBrowser::Firefox => "firefox.exe",
+        CookiesBrowser::LibreWolf => "librewolf.exe",
+        CookiesBrowser::Floorp => "floorp.exe",
+        CookiesBrowser::Waterfox => "waterfox.exe",
+        CookiesBrowser::Automatic | CookiesBrowser::Chromium | CookiesBrowser::Tsundoku => {
+            return None;
+        }
+    })
+}
+
+/// The page of a browser where an extension is installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExtensionsPage {
+    pub address: &'static str,
+    /// Whether the browser goes there when it's started with the address. The others show a new tab instead, so the
+    /// person pastes it.
+    pub opens: bool,
+}
+
+/// Where extensions are installed in `browser`. Tried on 2026-12-31 with the browser closed and already open: Zen,
+/// Firefox and Vivaldi go there, while Edge and Chrome show a new tab. Dia, Brave and Opera weren't tried, and are taken
+/// for the most common.
+pub fn extensions_page(browser: CookiesBrowser) -> ExtensionsPage {
+    let (address, opens) = match browser {
+        CookiesBrowser::Dia => ("dia://extensions", false),
+        CookiesBrowser::Edge => ("edge://extensions", false),
+        CookiesBrowser::Brave => ("brave://extensions", false),
+        CookiesBrowser::Opera => ("opera://extensions", false),
+        CookiesBrowser::Vivaldi => ("vivaldi://extensions", true),
+        browser if browser.is_firefox_family() => ("about:addons", true),
+        _ => ("chrome://extensions", false),
+    };
+    ExtensionsPage { address, opens }
+}
+
 /// Every browser profile with a cookie database, Firefox's family first.
 pub fn find_profiles(roots: &BrowserRoots) -> Vec<BrowserProfile> {
     let mut profiles = Vec::new();

@@ -1887,14 +1887,16 @@ export function getBrowserStatus(): Promise<BrowserStatus> {
   if (!isTauri()) {
     const take = standInBrowserTake ?? standIns.browserStatus.take
     if (addressHas("noBrowser")) {
-      return Promise.resolve({ ...standIns.browserStatus, take, last: null, connected: false, extensionOutdated: false })
+      const browsers = standIns.browserStatus.browsers.map((row) => ({ ...row, last: null, connected: false }))
+      return Promise.resolve({ ...standIns.browserStatus, take, browsers })
     }
     if (addressHas("extensionOutdated")) {
       return Promise.resolve({
         ...standIns.browserStatus,
         take,
-        last: standIns.browserStatus.last ? { ...standIns.browserStatus.last, extension: "0.5.4" } : null,
-        extensionOutdated: true,
+        browsers: standIns.browserStatus.browsers.map((row) =>
+          row.last && !row.chromium ? { ...row, last: { ...row.last, extension: "0.5.4" }, outdated: true } : row,
+        ),
       })
     }
     return Promise.resolve({ ...standIns.browserStatus, take })
@@ -1929,10 +1931,18 @@ export function clearBrowserSeen(): Promise<void> {
   return invoke("clear_browser_seen")
 }
 
-/** Shows the packed extension in its folder. Rejects with why. */
-export async function showBrowserExtension(): Promise<void> {
+/** Shows the packed extension in its folder, or the folder a Chromium-based browser loads (`unpacked`). Rejects with
+ * why. */
+export async function showBrowserExtension(unpacked = false): Promise<void> {
   if (!isTauri()) return outsideTauri()
-  await invoke("show_browser_extension")
+  await invoke("show_browser_extension", { unpacked })
+}
+
+/** Opens a browser by its name, on the page where its extensions are installed if asked and if it goes there by itself.
+ * Rejects with why. */
+export async function openBrowser(name: string, onExtensionsPage = false): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("open_browser", { name, onExtensionsPage })
 }
 
 export function onBrowserSeen(handler: (download: SeenDownload) => void): Promise<UnlistenFn> {

@@ -11,10 +11,12 @@ use tsundoku_core::browser::{
     ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind, ExtensionDownloadState,
     ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, FoundLink,
     HelperRegistration, LinkAction, LinkToShow, Offer, PageCheck, ResolvedTheme, SeenDownload,
-    SeenRuleContext, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, extension,
-    find_link, host_name, magnet_display_name, resolve_url_statuses,
+    SeenRuleContext, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, browser_rows,
+    extension, find_link, host_name, magnet_display_name, resolve_url_statuses,
 };
-use tsundoku_core::browsers::CookieSource;
+use tsundoku_core::browsers::{
+    BrowserRoots, CookieSource, browser_named, extensions_page, used_browsers,
+};
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, QueueState, TakenDirect, video_for_direct,
 };
@@ -1009,6 +1011,28 @@ fn listen(_bridge: &Arc<Bridge>, _identifier: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn status_of(
+    browser: &Browser,
+    helper: HelperRegistration,
+    extension: ShippedExtension,
+) -> BrowserStatus {
+    let used = BrowserRoots::of_this_user()
+        .map(|roots| used_browsers(&roots))
+        .unwrap_or_default();
+    let known = browser
+        .bridge
+        .as_ref()
+        .map(|bridge| bridge.known_browsers())
+        .unwrap_or_default();
+    BrowserStatus {
+        helper,
+        pipe_error: browser.pipe_error.clone(),
+        take: browser.settings.get().browser.take,
+        browsers: browser_rows(&used, known, &extension.version),
+        extension,
+    }
+}
+
 /// Where the hand-over stands (inspecting native messaging registration live).
 #[tauri::command]
 pub fn browser_status(browser: State<'_, Browser>) -> BrowserStatus {
@@ -1018,20 +1042,7 @@ pub fn browser_status(browser: State<'_, Browser>) -> BrowserStatus {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    BrowserStatus::new(
-        helper,
-        browser.pipe_error.clone(),
-        browser.settings.get().browser.take,
-        browser
-            .bridge
-            .as_ref()
-            .and_then(|bridge| bridge.last_connection()),
-        browser
-            .bridge
-            .as_ref()
-            .is_some_and(|bridge| bridge.is_connected()),
-        extension,
-    )
+    status_of(&browser, helper, extension)
 }
 
 /// Re-registers the native messaging host for this copy and re-packs the extension, returning updated status.
@@ -1049,20 +1060,7 @@ pub fn repair_browser_connection(app: AppHandle, browser: State<'_, Browser>) ->
     } else {
         reg
     };
-    BrowserStatus::new(
-        helper,
-        browser.pipe_error.clone(),
-        browser.settings.get().browser.take,
-        browser
-            .bridge
-            .as_ref()
-            .and_then(|bridge| bridge.last_connection()),
-        browser
-            .bridge
-            .as_ref()
-            .is_some_and(|bridge| bridge.is_connected()),
-        extension,
-    )
+    status_of(&browser, helper, extension)
 }
 
 /// Clears the in-memory list of downloads seen from the browser.
@@ -1089,19 +1087,55 @@ pub fn set_browser_options(
     Ok(options)
 }
 
-/// Shows the packed extension in its folder, for installing it in the browser.
+/// Shows the packed extension in its folder, for installing it in a Firefox-based browser, or the folder a
+/// Chromium-based one loads (`unpacked`).
 #[tauri::command]
-pub async fn show_browser_extension(browser: State<'_, Browser>) -> Result<(), String> {
+pub async fn show_browser_extension(
+    browser: State<'_, Browser>,
+    unpacked: bool,
+) -> Result<(), String> {
     let extension = browser
         .extension
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let Some(file) = extension.file.map(PathBuf::from) else {
+    let shown = if unpacked {
+        extension.folder
+    } else {
+        extension.file
+    };
+    let Some(file) = shown.map(PathBuf::from) else {
         return Err(extension.error.unwrap_or_default());
     };
     crate::shell::in_background(
         move || crate::shell::show_in_folders(&[file]).map_err(|error| error.to_string()),
+        |error| error,
+    )
+    .await
+}
+
+/// Opens a browser by its name: one something waits for (`Hold::BrowserClosed`, `PreviewError::BrowserClosed`), or one
+/// the extension is being installed in, on its page for that when it goes there by itself (`ExtensionsPage::opens`).
+#[tauri::command]
+pub async fn open_browser(
+    browser: State<'_, Browser>,
+    name: String,
+    on_extensions_page: bool,
+) -> Result<(), String> {
+    let page = browser_named(&name)
+        .filter(|_| on_extensions_page)
+        .map(extensions_page)
+        .filter(|page| page.opens);
+    let opener = browser
+        .bridge
+        .as_ref()
+        .and_then(|bridge| bridge.opener_of(&name))
+        .ok_or_else(|| format!("Tsundoku doesn't know where {name} is."))?;
+    crate::shell::in_background(
+        move || {
+            crate::shell::open_app(&opener, page.map(|page| page.address))
+                .map_err(|error| error.to_string())
+        },
         |error| error,
     )
     .await

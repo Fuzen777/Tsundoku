@@ -23,11 +23,11 @@ mod seen;
 mod url_status;
 
 pub use self::bridge::{
-    ADOPTED_TORRENT_CLEANUP_DELAY, Bridge, BridgeListener, BrowserConnection, BrowserStatus,
-    ExtensionAppearance, ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind,
-    ExtensionDownloadState, ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast,
-    KnownBrowser, ResolvedTheme, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink,
-    magnet_display_name,
+    ADOPTED_TORRENT_CLEANUP_DELAY, Bridge, BridgeListener, BrowserConnection, BrowserRow,
+    BrowserStatus, ExtensionAppearance, ExtensionDownloadControl, ExtensionDownloadItem,
+    ExtensionDownloadKind, ExtensionDownloadState, ExtensionDownloadsSnapshot,
+    ExtensionProgressIndicator, ExtensionToast, KnownBrowser, ResolvedTheme, SentImagesOutcome,
+    SentLinkOutcome, ShippedExtension, TakeSink, browser_rows, magnet_display_name,
 };
 #[cfg(windows)]
 pub use self::link_actions::{Controlled, FoundLink, LinkAction, LinkToShow, LinkView, find_link};

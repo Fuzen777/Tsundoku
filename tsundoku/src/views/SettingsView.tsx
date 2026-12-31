@@ -39,6 +39,7 @@ import {
   type TorrentAdvancedGroup,
 } from "../settingsCatalog"
 import { useIdentity } from "../identity"
+import { outdatedBrowser } from "../browserRows"
 import { strings } from "../strings"
 import { AddingSection } from "./settings/AddingSection"
 import { AppearanceSection } from "./settings/AppearanceSection"
@@ -251,7 +252,7 @@ export function SettingsView({ place = null }: { place?: SettingsTarget | null }
       top={
         <SettingsTabBar
           activeTab={activeTab}
-          attentionTabs={browserStatus?.extensionOutdated ? { browserCapture: strings.extensionUpdate.tabTooltip } : undefined}
+          attentionTabs={outdatedBrowser(browserStatus) ? { browserCapture: strings.extensionUpdate.tabTooltip } : undefined}
           onSelect={handleTabClick}
         />
       }

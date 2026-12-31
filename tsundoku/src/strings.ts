@@ -918,10 +918,6 @@ export const strings = {
       pixivWarning:
         "Pixiv warned your account about downloading too much. This download waits until you go on, from the notice at the top.",
       paused: "Downloads are paused. This one starts once you resume them with the Pause button at the top.",
-      browserClosed: (browser: string | null) =>
-        browser
-          ? `Open ${browser} to continue this download.`
-          : "Open the browser to continue this download.",
       needsPassword: (wrong: boolean, tried: number) =>
         wrong
           ? "The password didn't open this download. It waits here until you enter the right one."
@@ -1341,6 +1337,27 @@ export const strings = {
     whatsNew: "What's New",
     releaseNotes: "Release Notes",
     sourceLabel: "GitHub Releases",
+  },
+  /** What waits for a browser to be open, whose sign-in only it can give. */
+  waitingForBrowser: {
+    badge: (browser: string) => `Waiting for ${browser}`,
+    open: {
+      download: (browser: string) => `Open ${browser} to continue this download: it uses your sign-in there.`,
+      link: (browser: string) => `Open ${browser} to read this link: it uses your sign-in there.`,
+      check: (browser: string) => `Open ${browser} to check this source: it uses your sign-in there.`,
+    },
+    setUp: {
+      download: (browser: string) =>
+        `Set up Tsundoku's extension in ${browser} to continue this download: it uses your sign-in there.`,
+      link: (browser: string) =>
+        `Set up Tsundoku's extension in ${browser} to read this link: it uses your sign-in there.`,
+      check: (browser: string) =>
+        `Set up Tsundoku's extension in ${browser} to check this source: it uses your sign-in there.`,
+    },
+    anyBrowser: "Open the browser this download came from to continue it: it uses your sign-in there.",
+    openAction: (browser: string) => `Open ${browser}`,
+    setUpAction: (browser: string) => `Set Up ${browser}`,
+    openFailed: (browser: string) => `Couldn't open ${browser}. Open it yourself.`,
   },
   extensionUpdate: {
     available: (shipped: string) => `Browser extension ${shipped} is available.`,
@@ -2187,7 +2204,7 @@ export const strings = {
         "This looks like a post of images. Downloading images takes one more free tool, which Tsundoku can set up.",
       unavailable: "This isn't available. It may be private, removed or blocked in your country.",
       signInRequired: "This needs a signed-in account or an age check.",
-      browserClosed: (browser: string) => `Open ${browser} to continue: its sign-in is used here.`,
+      browserClosed: (browser: string) => `Open ${browser}: your sign-in there is used here.`,
       signInOff: (site: string | null) =>
         `${site ?? "This site"} needs you signed in. Turn on cookies so Tsundoku can use your browser's sign-in.`,
       signInNeeded: (site: string) => `${site} needs you signed in. Sign in to ${site} in your browser, then try again.`,
@@ -3951,11 +3968,47 @@ export const strings = {
           detail: "The browser keeps its downloads. Tsundoku only notes below which ones it could have taken.",
         },
       },
-      neverConnected: "No browser has connected yet.",
-      aBrowser: "A browser",
-      connectedNow: (browser: string, extension: string) => `${browser}, extension ${extension}, connected now.`,
-      connectedAgo: (browser: string, extension: string, ago: string) =>
-        `${browser}, extension ${extension}, last connected ${ago}.`,
+      aBrowser: "A Browser",
+      /** The browsers on this PC, one row each, with how to install the extension. A step's every other part is shown as
+       * what to type or look for. */
+      rows: {
+        noBrowser: "No browser found on this PC.",
+        connected: "Connected",
+        connectedNow: (extension: string) => `Extension ${extension}, connected now`,
+        connectedAgo: (extension: string, ago: string) => `Extension ${extension}, last connected ${ago}`,
+        notSetUp: "Not set up yet",
+        setUp: "Set Up",
+        hideSteps: "Hide Steps",
+        off: (browser: string) =>
+          `The extension is set to Off in ${browser}, so Tsundoku sees no downloads. Turn it On from its button.`,
+        older: (installed: string, shipped: string) =>
+          `Its extension is ${installed}, and Tsundoku ships ${shipped}: install the new file.`,
+        firefoxSteps: (browser: string): string[][] => [
+          [
+            "In ",
+            "about:config",
+            ", set ",
+            "xpinstall.signatures.required",
+            browser === "Firefox"
+              ? " to false: Mozilla hasn't signed the extension. Only Firefox's Developer Edition and ESR allow it."
+              : " to false: Mozilla hasn't signed the extension.",
+          ],
+          ["In ", "about:addons", ", click the gear, then Install Add-on From File…, and pick the file below."],
+        ],
+        chromiumSteps: (browser: string, address: string): string[][] => [
+          [`In ${browser}, open `, address, " and turn on Developer Mode."],
+          ["Click Load Unpacked and pick the folder below."],
+        ],
+        openPage: { firefox: "Open Add-ons Page", chromium: "Open Extensions Page" },
+        copyAndOpen: (browser: string) => `Copy Address and Open ${browser}`,
+        copied: "Address Copied",
+        pasteIt: (browser: string) => `Address copied. Paste it in ${browser}'s address bar.`,
+        showFile: "Show File",
+        showFolder: "Show Folder",
+        onceOnly: (browser: string) =>
+          `Once only for each profile of ${browser}: Tsundoku keeps this folder up to date, and the extension follows by itself.`,
+        eachVersion: "Tsundoku tells you when it has a newer file to install.",
+      },
       helperFailed: "The browser can't start Tsundoku: its registration couldn't be written.",
       helperMissing:
         "The browser connection isn't registered for this copy yet. Repair it so the extension can reach Tsundoku.",
@@ -3965,14 +4018,6 @@ export const strings = {
       pipeFailed: "Tsundoku can't hear the browser: its connection couldn't be opened.",
       shortcutsHint:
         "Hold Alt while clicking a download to leave it to the browser, or Shift+Alt while clicking to download again even if downloaded before.",
-      modeOff: "The extension is set to Off in the browser, so Tsundoku sees no downloads. Turn it On from its button.",
-      olderExtension: (installed: string, shipped: string) =>
-        `The extension in the browser is ${installed}, and Tsundoku ships ${shipped}: install the new file.`,
-      install: "Install in Zen",
-      installSteps: [
-        "In about:config, set xpinstall.signatures.required to false: Mozilla hasn't signed the extension.",
-        "In about:addons, click the gear, then Install Add-on From File…, and pick the file below.",
-      ],
       showFile: "Show Extension File",
       showFailed: "Couldn't show the extension's file.",
       packFailed: "Couldn't write the extension's file.",

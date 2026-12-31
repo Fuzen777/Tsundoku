@@ -322,6 +322,46 @@ pub(crate) fn is_packaged(process: u32) -> bool {
     }
 }
 
+/// What opens the app a process belongs to: its program, or for a packaged one, the app itself, since its program can't
+/// be started from outside and moves with each version.
+#[cfg(windows)]
+pub(crate) fn opener_of(process: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
+    use windows_sys::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+
+    let mut text = vec![0u16; 1024];
+    // SAFETY: the handle is closed below, and each call writes at most `length` characters into `text`.
+    let (packaged, length) = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return None;
+        }
+        let mut length = text.len() as u32;
+        let packaged =
+            GetApplicationUserModelId(handle, &raw mut length, text.as_mut_ptr()) == ERROR_SUCCESS;
+        if packaged {
+            // It counts the ending NUL.
+            length = length.saturating_sub(1);
+        } else {
+            length = text.len() as u32;
+            if QueryFullProcessImageNameW(handle, 0, text.as_mut_ptr(), &raw mut length) == 0 {
+                length = 0;
+            }
+        }
+        CloseHandle(handle);
+        (packaged, length as usize)
+    };
+    let name = String::from_utf16_lossy(&text[..length]);
+    match (packaged, name.is_empty()) {
+        (_, true) => None,
+        (true, false) => Some(format!(r"shell:AppsFolder\{name}")),
+        (false, false) => Some(name),
+    }
+}
+
 /// Whether Windows apps use dark mode (`AppsUseLightTheme == 0`), or `None` when unreadable or not on Windows.
 #[cfg(windows)]
 pub fn windows_prefers_dark() -> Option<bool> {

@@ -143,8 +143,88 @@ async function main() {
   fs.mkdirSync(pickedDownloads, { recursive: true })
   const app = await prepareApp({ TSUNDOKU_BROWSER_PROFILE: path.join(profile, 'Default') })
   const { invoke, seen, status, queueItems, historyPage, browserFile, waitForSeen, waitForQueue, waitForTorrent } = app
+  // Two browsers it knows from before, whose programs are only notes of how they were opened: the PC's own never open.
+  const opened = path.join(runFolder, 'opened.txt')
+  const known = ['Dia', 'Zen'].map((name) => {
+    const opener = path.join(runFolder, `${name}.cmd`)
+    fs.writeFileSync(opener, `@echo ${name} %*>> "${opened}"\r\n`)
+    return { browser: name, engine: name === 'Dia' ? 'Chromium 159' : 'Firefox 162', extension: '0.6.0', mode: 'on', opener, at: Date.now() - 7_200_000 }
+  })
+  fs.mkdirSync(path.join(dataFolder, 'browser-extension'), { recursive: true })
+  fs.writeFileSync(path.join(dataFolder, 'browser-extension', 'last-connection.json'), JSON.stringify(known))
   const started = await app.start()
   check('1a. The helper is registered and the folder is written', started.helper.kind === 'registered' && fs.existsSync(path.join(started.extension.folder ?? '', 'manifest.json')), JSON.stringify(started.helper))
+
+  // The rows of Settings → Browser ------------------------------------------------------------------------------------
+
+  const inApp = app.cdpEvaluate
+  /** Opens it, once the window has drawn itself. Its button says more while an extension is out of date. */
+  const showSettings = async () => {
+    for (const end = Date.now() + 30_000; Date.now() < end; await pause(300)) {
+      for (const button of ['Close', 'Settings', 'Browser & Capture']) {
+        await inApp(`[...document.querySelectorAll('button')].find((candidate) => candidate.textContent.trim().startsWith(${JSON.stringify(button)}))?.click()`)
+        await pause(400)
+      }
+      if (await inApp(`Boolean(document.querySelector('#settings-browser ul > li'))`)) break
+    }
+    await inApp(`document.querySelector('#settings-browser ul')?.scrollIntoView({ block: 'center' })`)
+  }
+  /** A browser's row, and what a script does with it. */
+  const inRow = (name, script) =>
+    inApp(`(() => {
+      const row = [...document.querySelectorAll('#settings-browser ul > li')].find((candidate) => candidate.querySelector('.font-medium')?.textContent === ${JSON.stringify(name)})
+      const press = (says) => { const button = [...row.querySelectorAll('button')].find((candidate) => candidate.textContent.trim() === says); button?.click(); return Boolean(button) }
+      ${script}
+    })()`)
+  /** How the noted browsers were opened, once there are `count` notes. */
+  const openings = async (count) => {
+    const read = () => (fs.existsSync(opened) ? fs.readFileSync(opened, 'utf8').split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [])
+    for (const end = Date.now() + 8000; Date.now() < end && read().length < count; ) await pause(200)
+    return read()
+  }
+  await showSettings()
+  const edgeRow = await inRow('Edge', 'return row?.innerText')
+  const zenRow = await inRow('Zen', 'return row?.innerText')
+  const diaRow = await inRow('Dia', 'return row?.innerText')
+  check(
+    '1c. Settings has a row for each browser, with where it stands',
+    /Not set up yet[^]*Set Up/.test(edgeRow) && /last connected 2 hours ago/i.test(zenRow) && /install the new file/.test(zenRow) && !/install the new file/.test(diaRow),
+    JSON.stringify([edgeRow, zenRow, diaRow]),
+  )
+  await inRow('Edge', `press('Set Up')`)
+  await pause(500)
+  await app.snap('rows-set-up')
+  const steps = await inRow('Edge', 'return row.innerText')
+  check(
+    '1d. Set Up unfolds its steps, with its own page and the folder',
+    ['edge://extensions', 'Load Unpacked', started.extension.folder, 'Hide Steps', 'Copy Address and Open Edge'].every((part) => steps.includes(part)),
+    JSON.stringify(steps),
+  )
+
+  // Its clipboard is the PC's: what's put there is only noted.
+  await inApp(`navigator.clipboard.writeText = async (text) => { window.copiedText = text }`)
+  await inRow('Zen', `row.querySelector('button').click()`)
+  await pause(500)
+  const edgeAfter = await inRow('Edge', 'return row.innerText')
+  const pressedZen = await inRow('Zen', `return press('Open Add-ons Page')`)
+  const zenOpened = await openings(1)
+  check("1e. Zen's button opens it on its add-ons page, and only one row is unfolded", pressedZen && zenOpened.at(-1) === 'Zen about:addons' && !edgeAfter.includes('Hide Steps'), JSON.stringify(zenOpened))
+  await app.snap('rows-zen')
+  await inRow('Dia', `row.querySelector('button').click()`)
+  await pause(500)
+  const pressedDia = await inRow('Dia', `return press('Copy Address and Open Dia')`)
+  const diaOpened = await openings(2)
+  await pause(300)
+  const diaSays = await inRow('Dia', 'return row.innerText')
+  const copiedText = await inApp('window.copiedText')
+  check(
+    "1f. Dia's copies its address and opens it, and says so",
+    pressedDia && copiedText === 'dia://extensions' && diaOpened.at(-1) === 'Dia' && diaSays.includes('Address Copied') && diaSays.includes("Paste it in Dia's address bar"),
+    JSON.stringify([copiedText, diaOpened, diaSays]),
+  )
+  const taken = await invoke('links_in_copy', { text: copiedText })
+  check("1g. That address isn't a link the clipboard watcher takes", taken.links.length === 0 && taken.magnets.length === 0, JSON.stringify(taken))
+  await app.snap('rows-dia')
 
   const { server, base, files, requests } = await startTestServer()
   const browser = await openBrowser(app.appEnv)
@@ -183,8 +263,13 @@ async function main() {
 
   await click(`${base}/file/take-plain.bin`)
   const plain = await outcome('take-plain.bin', 'taken')
-  const connected = await status()
-  check('2a. The browser is connected, by its own name', connected.connected && connected.last?.browser === 'Edge' && /^Chromium \d+$/.test(connected.last.engine) && connected.last.extension === expectedExtensionVersion, JSON.stringify(connected.last))
+  const edge = async () => (await status()).browsers.find(({ name }) => name === 'Edge')
+  const connected = await edge()
+  check(
+    '2a. The browser is connected, by its own name',
+    connected.connected && /^Chromium \d+$/.test(connected.last?.engine) && connected.last.extension === expectedExtensionVersion && connected.last.opener === browserExe,
+    JSON.stringify(connected),
+  )
   check('2b. A download is taken whole', plain.state === 'done' && isSaved('take-plain.bin'), JSON.stringify(plain))
   check("2c. The browser's own is gone, from its folder and its list", (await browserFile('take-plain.bin', false, 3000)) && (await browserList()).length === 0, JSON.stringify(await browserList()))
   const tabStays = await page.evaluate('location.href')
@@ -291,10 +376,7 @@ async function main() {
   check('5d. One downloaded before waits in Pending', again.verdict?.kind === 'duplicate', JSON.stringify(again))
 
   const chooseTake = async (label) => {
-    for (const button of ['Close', 'Settings', 'Browser & Capture']) {
-      await app.cdpEvaluate(`[...document.querySelectorAll('button')].find((candidate) => candidate.textContent.trim() === ${JSON.stringify(button)})?.click()`)
-      await pause(400)
-    }
+    await showSettings()
     await app.cdpEvaluate(`[...document.querySelectorAll('#settings-browser label')].find((row) => row.querySelector('.font-medium')?.textContent === ${JSON.stringify(label)})?.querySelector('input[type="radio"]').click()`)
     await pause(500)
   }
@@ -457,7 +539,7 @@ async function main() {
 
   await browser.command('Browser.close').catch(() => null)
   await pause(2000)
-  const closed = await status()
+  const closed = await edge()
   await invoke('add_to_queue', { video: signedIn?.video, presetId: (await invoke('presets_overview')).presets[0].id, overwrite: false, options: { folder: null, ruleId: null, password: null, cookieSource: { browser: 'edge' } } }).catch((error) => say(`   ${error.message}`))
   const isMembers = (item) => item.video.url.includes('/page/members.html') || item.video.url.includes('/video/members.mp4')
   const membersItem = async (ready, ms = 40_000) => {
@@ -493,6 +575,41 @@ async function main() {
   const askedMeanwhile = requests.filter(({ path: asked }) => asked === '/page/members-too.html' || asked === '/page/members-feed.xml').length
   check('9d. So does a link in Pending, without trying the site', isClosed(linkWaits?.error) && askedMeanwhile === 0, JSON.stringify([linkWaits?.state, linkWaits?.error, askedMeanwhile]))
   check("9e. And a check in Feeds, which doesn't count as made", isClosed(checkWaits?.lastError) && checkWaits.lastCheckedAt === checkedBefore, JSON.stringify([checkWaits?.lastError, checkedBefore, checkWaits?.lastCheckedAt]))
+  // One for Dia too, whose program is only a note here
+  const siteFrom = (browser) => invoke('save_download_options', { options: { ...options, siteCookieSources: { '127.0.0.1': { browser } } } })
+  await siteFrom('dia')
+  const fromDia = `${base}/page/plain.html?from-dia`
+  await invoke('add_pending_links', { links: [fromDia], packageId: null })
+  await until(async () => (await invoke('pending_links')).find(({ link }) => link === fromDia), ({ error }) => error !== null)
+  const showView = async (name) => {
+    await inApp(`[...document.querySelectorAll('header button, nav button')].find((button) => button.textContent.trim().startsWith(${JSON.stringify(name)}))?.click()`)
+    await pause(700)
+  }
+  /** What a view says something waits for, with its button. */
+  const waitingMessages = () => inApp(`[...document.querySelectorAll('main .fui-status-message')].map((message) => message.innerText.split(/\\s+/).join(' ').trim())`)
+  const says = {}
+  for (const view of ['Downloads', 'Pending', 'Feeds']) {
+    await showView(view)
+    // In a list, as a picture only says it in its hover text and its menu
+    if (view === 'Downloads') await inApp(`document.querySelector('[role="radio"][aria-label="List"]')?.click()`)
+    await pause(500)
+    says[view] = [...(await waitingMessages()), ...(await inApp(`[...document.querySelectorAll('main .fui-badge')].map((badge) => badge.textContent)`))]
+  }
+  check(
+    '9e-2. Each says why it waits, with a button that opens the browser',
+    says.Pending.includes('Open Dia to read this link: it uses your sign-in there. Open Dia') &&
+      says.Pending.includes('Open Edge to read this link: it uses your sign-in there. Open Edge') &&
+      says.Feeds.includes('Open Edge to check this source: it uses your sign-in there. Open Edge') &&
+      says.Downloads.includes('Open Edge to continue this download: it uses your sign-in there. Open Edge') &&
+      Object.values(says).every((parts) => parts.includes('Waiting for Edge')),
+    JSON.stringify(says),
+  )
+  await showView('Pending')
+  const openingsBefore = (await openings(2)).length
+  await inApp(`[...document.querySelectorAll('main .fui-status-message button')].find((button) => button.textContent.trim() === 'Open Dia')?.click()`)
+  const openedForLink = await openings(openingsBefore + 1)
+  check('9e-3. Open Dia opens it', openedForLink.length === openingsBefore + 1 && openedForLink.at(-1) === 'Dia', JSON.stringify(openedForLink))
+  await siteFrom('edge')
   if (screenshotsDir) {
     for (const [tab, name] of [['Downloads', 'waiting-downloads'], ['Pending', 'waiting-pending'], ['Feeds', 'waiting-feeds']]) {
       await app.cdpEvaluate(`[...document.querySelectorAll('header button, nav button')].find((button) => button.textContent.trim().startsWith(${JSON.stringify(tab)}))?.click()`)

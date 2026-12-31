@@ -37,7 +37,9 @@ export function describeHold(hold: Hold): string {
     case "paused":
       return strings.queue.holds.paused
     case "browserClosed":
-      return strings.queue.holds.browserClosed(hold.browser)
+      return hold.browser === null
+        ? strings.waitingForBrowser.anyBrowser
+        : strings.waitingForBrowser.open.download(hold.browser)
   }
 }
 
@@ -53,6 +55,11 @@ export function canTryNow(hold: Hold | null): boolean {
     hold.kind !== "pixivWarning" &&
     hold.kind !== "paused"
   )
+}
+
+/** The browser a download waits for, by its name, if it waits for one. */
+export function waitedBrowser(item: { state: string; hold: Hold | null }): string | null {
+  return item.state === "waiting" && item.hold?.kind === "browserClosed" ? item.hold.browser : null
 }
 
 /** When a hold ends, for its countdown: none for a drive without room, which is only looked at again then, nor for a

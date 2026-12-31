@@ -80,6 +80,20 @@ pub fn open_file(file: &Path) -> io::Result<()> {
     tauri_plugin_opener::open_path(file, None::<&str>).map_err(io::Error::other)
 }
 
+/// Opens an app as the Start menu would: a program, by its path or by the name Windows knows it by, or a packaged app
+/// (`shell:AppsFolder\…`). `argument` is passed to it.
+pub fn open_app(opener: &str, argument: Option<&str>) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        folder_app::open_with(Path::new(opener), argument).map_err(io::Error::other)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = argument;
+        tauri_plugin_opener::open_path(opener, None::<&str>).map_err(io::Error::other)
+    }
+}
+
 fn check_exists(path: &Path) -> io::Result<()> {
     if path.exists() {
         Ok(())
@@ -212,20 +226,27 @@ mod folder_app {
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::{BSTR, HSTRING, Interface, PCWSTR, PWSTR};
 
-    /// Opens the folder with its default verb, as a double-click would. `SEE_MASK_FLAG_NO_UI` makes a missing program
+    /// Opens the folder with its default verb, as a double-click would (`open_with`).
+    pub fn open(folder: &Path) -> Result<(), String> {
+        open_with(folder, None)
+    }
+
+    /// Opens a folder or an app (`super::open_app`) with its default verb, giving it `argument`. `SEE_MASK_FLAG_NO_UI` makes a missing program
     /// fail (`CO_E_APPNOTFOUND`) instead of showing "Application not found"; `SEE_MASK_NOASYNC` waits for the verb to
     /// start, since this thread ends its COM right after.
-    pub fn open(folder: &Path) -> Result<(), String> {
+    pub fn open_with(opened: &Path, argument: Option<&str>) -> Result<(), String> {
         let _com = Com::start();
-        let file = HSTRING::from(folder.as_os_str());
+        let file = HSTRING::from(opened.as_os_str());
+        let parameters = HSTRING::from(argument.unwrap_or_default());
         let mut request = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
             lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: PCWSTR(parameters.as_ptr()),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        // SAFETY: `request` is a whole SHELLEXECUTEINFOW whose string (`file`) outlives the call.
+        // SAFETY: `request` is a whole SHELLEXECUTEINFOW whose strings (`file`, `parameters`) outlive the call.
         unsafe { ShellExecuteExW(&mut request) }
             .map_err(|error| format!("didn't open it ({error})"))
     }

@@ -11,6 +11,7 @@ import {
   Film,
   FolderInput,
   FolderOpen,
+  Globe,
   Images,
   KeyRound,
   Link,
@@ -31,6 +32,7 @@ import {
 import {
   cancelDownload,
   downloadNext,
+  openBrowser,
   openCheckWindow,
   openDownload,
   openWebPage,
@@ -46,7 +48,7 @@ import type { QueueState } from "../bindings/QueueState"
 import { useCopyLink } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
-import { describeHold } from "../holds"
+import { describeHold, waitedBrowser } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
 import { alternateMirrors, switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
@@ -229,6 +231,14 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
         return { label: queue.tryNow, icon: RefreshCw, onSelect: () => act(tryDownloadNow) }
       case "openCheck":
         return { label: queue.openCheck, icon: ShieldCheck, onSelect: () => act(openCheckWindow) }
+      case "openBrowser": {
+        const browser = waitedBrowser(item) ?? ""
+        return {
+          label: strings.waitingForBrowser.openAction(browser),
+          icon: Globe,
+          onSelect: () => act(() => openBrowser(browser)),
+        }
+      }
       case "enterPassword":
         return { label: queue.enterPassword, icon: KeyRound, onSelect: () => onShow(item.id, "password") }
       case "resume":

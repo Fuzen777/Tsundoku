@@ -21,6 +21,10 @@ extension: string | null,
  */
 mode: string | null, 
 /**
+ * What opens the browser: its program, or a packaged one's app (`system::opener_of`).
+ */
+opener: string | null, 
+/**
  * When it said hello, in milliseconds since 1970.
  */
 at: number, };

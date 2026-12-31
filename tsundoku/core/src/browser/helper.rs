@@ -110,7 +110,12 @@ pub fn run(identifier: &str, app: &AppStart<'_>) -> i32 {
     };
     let pipe = std::sync::Arc::new(pipe);
     // The helper's own word first: which browser started it, which the extension can't tell.
-    let introduction = json!({ "type": "helper", "browser": browser_name() });
+    let browser = browser_process();
+    let introduction = json!({
+        "type": "helper",
+        "browser": browser.as_ref().map(|browser| browser_named(&browser.name)),
+        "opener": browser.and_then(|browser| crate::system::opener_of(browser.id)),
+    });
     if write_frame(&mut &*pipe, introduction.to_string().as_bytes()).is_err() {
         if let Some(first) = first_message.as_deref() {
             let mut output = io::stdout().lock();
@@ -211,13 +216,7 @@ fn answer_no_app(from_browser: &Receiver<Vec<u8>>) {
     }
 }
 
-/// The browser that started the helper, by its program's name ("zen.exe" is Zen): the extension sees only the Firefox
-/// or Chromium underneath.
-fn browser_name() -> Option<String> {
-    browser_process().map(|browser| browser_named(&browser.name))
-}
-
-/// The browser's own process, which started this one.
+/// The browser's own process, which started this one: the extension sees only the Firefox or Chromium underneath.
 fn browser_process() -> Option<RunningProcess> {
     let processes = crate::system::processes();
     let process = |id: u32| processes.iter().find(|process| process.id == id);
@@ -230,7 +229,7 @@ fn browser_process() -> Option<RunningProcess> {
     }
 }
 
-/// A browser's name from its program's file name.
+/// A browser's name from its program's file name ("zen.exe" is Zen).
 fn browser_named(program: &str) -> String {
     let stem = program
         .rsplit_once('.')

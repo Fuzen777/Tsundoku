@@ -81,6 +81,7 @@ export type TileAction =
   | "stop"
   | "tryNow"
   | "openCheck"
+  | "openBrowser"
   | "enterPassword"
   | "resume"
   | "retry"
@@ -112,6 +113,7 @@ export function tileActions(item: QueueItem): TileAction[] {
     (state === "running" || state === "waiting") && "stop",
     canTryNow(hold) && "tryNow",
     hold?.kind === "browserCheck" && "openCheck",
+    hold?.kind === "browserClosed" && hold.browser !== null && "openBrowser",
     hold?.kind === "needsPassword" && "enterPassword",
     state === "stopped" && "resume",
     state === "failed" && "retry",

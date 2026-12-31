@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { Badge } from "@fuzen/ui/react"
 import { createPortal } from "react-dom"
 import {
   ArrowDownWideNarrow,
@@ -91,6 +92,7 @@ import { SegmentedControl, ToggleButton } from "../components/SegmentedControl"
 import { SourcePicture } from "../components/SourcePicture"
 import { SourcePictureField } from "../components/SourcePictureField"
 import { StatusMessage } from "../components/StatusMessage"
+import { WaitingForBrowser } from "../components/WaitingForBrowser"
 import { classes, INPUT_CLASSES } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
 import { WatchedFolderField } from "../components/WatchedFolderField"
@@ -973,6 +975,8 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
   const compact = layout === "compact"
   const waiting = source.newItems.length
   const errorSummary = source.lastError && !source.checking ? describePreviewError(source.lastError) : null
+  // Its last check waits for a browser, rather than having failed.
+  const waitsFor = errorSummary && source.lastError?.kind === "browserClosed" ? source.lastError.browser : null
   const rowActions = (
     <div className={classes("flex shrink-0 items-center", compact ? "gap-0.5" : "gap-1")}>
       {display.showExtraActions &&
@@ -1079,6 +1083,10 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
                   <Loader2 size={12} className="shrink-0 motion-safe:animate-spin" aria-hidden />
                   <span className="hidden max-w-44 truncate @xl:inline">{checkingDisplay.text}</span>
                 </span>
+              ) : waitsFor !== null ? (
+                <Badge tone="warning" tooltip={errorSummary?.message}>
+                  {strings.waitingForBrowser.badge(waitsFor)}
+                </Badge>
               ) : errorSummary ? (
                 <span
                   className="inline-flex shrink-0 items-center gap-1 rounded bg-danger/15 px-1.5 py-0.5 text-[11px] font-medium text-danger"
@@ -1147,6 +1155,7 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
                   </span>
                 )}
                 {!display.showDetails && newBadge}
+                {waitsFor !== null && <Badge tone="warning">{strings.waitingForBrowser.badge(waitsFor)}</Badge>}
               </span>
               {display.showDetails ? (
                 <>
@@ -1189,7 +1198,8 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
           <LatestDownloads sourceId={source.id} className={source.kind === "playlist" ? "pl-34" : "pl-24"} />
         </Collapsible>
       )}
-      {errorSummary && (
+      {waitsFor !== null && <WaitingForBrowser browser={waitsFor} waits="check" />}
+      {errorSummary && waitsFor === null && (
         <StatusMessage tone="danger" {...errorSummary}>
           {source.lastError && fixFor(source.lastError) && (
             <FailureFixes error={source.lastError} link={source.url} onRetry={check} />

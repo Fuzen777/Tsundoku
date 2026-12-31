@@ -1051,6 +1051,7 @@ pub fn run() {
             browser::set_browser_options,
             browser::browser_seen,
             browser::show_browser_extension,
+            browser::open_browser,
             debug_logs::debug_log_status,
             debug_logs::save_debug_log_mode,
             debug_logs::save_debug_log_verbose,

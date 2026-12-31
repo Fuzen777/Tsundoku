@@ -95,6 +95,7 @@ import {
 } from "./queries"
 import { useAppShortcuts, useWindowPaste } from "./shortcuts"
 import { useSidebarFold } from "./sidebarFold"
+import { outdatedBrowser } from "./browserRows"
 import { strings } from "./strings"
 import { keptPicker } from "./keptPickers"
 import { useLibtorrentAnnouncement } from "./libtorrentRelease"
@@ -871,7 +872,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
                     watched: newlyWatched,
                   }}
                   attention={
-                    browserStatus?.extensionOutdated ? { settings: strings.extensionUpdate.tabTooltip } : undefined
+                    outdatedBrowser(browserStatus) ? { settings: strings.extensionUpdate.tabTooltip } : undefined
                   }
                   busy={feedsCheckWave ? { watched: true } : undefined}
                   finished={feedsCheckFinished ? { watched: true } : undefined}

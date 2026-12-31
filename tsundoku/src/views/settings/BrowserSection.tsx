@@ -1,9 +1,6 @@
-import { useState } from "react"
 import { Check, Globe, History, Loader2, Send } from "lucide-react"
-import type { BrowserStatus } from "../../bindings/BrowserStatus"
 import type { SeenDownload } from "../../bindings/SeenDownload"
 import type { TakeBrowserAction } from "../../bindings/TakeBrowserAction"
-import { showBrowserExtension } from "../../api"
 import { seenDetails, seenReason } from "../../browserSeen"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
@@ -14,7 +11,7 @@ import { Menu } from "../../components/Menu"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { explainRuleMenuItem, moreExplainSubmenu } from "../../explainRule"
-import { formatDay, formatTimeAgo } from "../../format"
+import { formatDay } from "../../format"
 import { useAppActions } from "../../navigation"
 import { useContextMenu } from "../../useContextMenu"
 import {
@@ -25,15 +22,16 @@ import {
   useSaveBrowserOptions,
 } from "../../queries"
 import { strings } from "../../strings"
+import { BrowserRows } from "./BrowserRows"
 
 const text = strings.settings.browser
 
 const TAKE_ACTIONS: readonly TakeBrowserAction[] = ["take", "adopt", "leave"]
 
 /**
- * Settings → Browser & Capture → Browser Extension: what happens to browser downloads no rule decides, which browser
- * connected last through Tsundoku's extension, how to install and repair the
- * connection, and what the browser showed Tsundoku since it started.
+ * Settings → Browser & Capture → Browser Extension: what happens to browser downloads no rule decides, the browsers on
+ * this PC with how to install Tsundoku's extension in each (`BrowserRows`), how to repair their connection, and what
+ * they showed Tsundoku since it started.
  */
 export function BrowserSection() {
   const { data: status } = useBrowserStatus()
@@ -41,16 +39,6 @@ export function BrowserSection() {
   const { save, saving, error: saveError } = useSaveBrowserOptions()
   const { repair, repairing, error: repairError } = useRepairBrowserConnection()
   const { clear, clearing } = useClearBrowserSeen()
-  const [showError, setShowError] = useState<string | null>(null)
-
-  async function showFile() {
-    setShowError(null)
-    try {
-      await showBrowserExtension()
-    } catch (caught) {
-      setShowError(String(caught))
-    }
-  }
 
   const shipped = status?.extension
   const needsRepair =
@@ -86,7 +74,6 @@ export function BrowserSection() {
         <div className="min-w-0">
           <p className="font-medium">{text.extension}</p>
           <p className="text-fg-secondary">{text.extensionHint}</p>
-          {status && <p className="text-xs text-fg-muted">{connectionLine(status)}</p>}
         </div>
         {status?.helper.kind === "missing" && (
           <StatusMessage tone="warning" message={text.helperMissing}>
@@ -121,33 +108,8 @@ export function BrowserSection() {
         {repairError && (
           <StatusMessage tone="danger" message={text.repairFailed} detail={repairError.detail ?? repairError.message} />
         )}
-        {status?.last?.mode === "off" && <StatusMessage tone="neutral" message={text.modeOff} />}
-        {status?.extensionOutdated && (
-          <StatusMessage
-            tone="warning"
-            message={text.olderExtension(status.last?.extension ?? "", status.extension.version)}
-          />
-        )}
-        <div className="flex items-start gap-3 border-t border-line pt-3">
-          <div className="min-w-0 flex-1">
-            <p className="font-medium">{text.install}</p>
-            <ol className="list-decimal pl-5 text-fg-secondary">
-              {text.installSteps.map((step) => (
-                <li key={step}>{step}</li>
-              ))}
-            </ol>
-            {shipped?.file && (
-              <p className="truncate text-xs text-fg-muted select-text" data-tooltip={shipped.file}>
-                {shipped.file}
-              </p>
-            )}
-          </div>
-          <Button size="sm" disabled={!shipped?.file} onClick={() => void showFile()}>
-            {text.showFile}
-          </Button>
-        </div>
+        {status && <BrowserRows rows={status.browsers} shipped={status.extension} />}
         {shipped?.error && <StatusMessage tone="danger" message={text.packFailed} detail={shipped.error} />}
-        {showError !== null && <StatusMessage tone="danger" message={text.showFailed} detail={showError} />}
       </Card>
       <Card className="flex flex-col px-4 py-3">
         <div className="flex items-center justify-between gap-2 pb-2">
@@ -246,15 +208,4 @@ function SeenRow({ download }: { download: SeenDownload }) {
       )}
     </li>
   )
-}
-
-/** Which browser connected last and when, or that none has. */
-function connectionLine(status: BrowserStatus): string {
-  const last = status.last
-  if (!last) return text.neverConnected
-  const browser =
-    last.browser && last.engine ? `${last.browser} (${last.engine})` : (last.browser ?? last.engine ?? text.aBrowser)
-  return status.connected
-    ? text.connectedNow(browser, last.extension ?? "?")
-    : text.connectedAgo(browser, last.extension ?? "?", formatTimeAgo(last.at / 1000))
 }

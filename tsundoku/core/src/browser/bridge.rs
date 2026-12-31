@@ -34,6 +34,7 @@ use super::registration::HelperRegistration;
 use super::seen::{BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList, SeenRuleContext};
 use crate::app_info::compare_versions;
 use crate::atomic_file::write_atomically;
+use crate::browsers::ExtensionsPage;
 use crate::debug_log::{self, Area};
 use crate::downloads::{AdoptedDirect, BrowserCookies, TakenDirect};
 use crate::extension_sign_ins::{self, ExtensionSignIns};
@@ -157,20 +158,114 @@ pub struct BrowserConnection {
     pub extension: Option<String>,
     /// Whether the extension is paused in this browser ("off") or active ("on" / "look").
     pub mode: Option<String>,
+    /// What opens the browser: its program, or a packaged one's app (`system::opener_of`).
+    #[serde(default)]
+    pub opener: Option<String>,
     /// When it said hello, in milliseconds since 1970.
     #[ts(type = "number")]
     pub at: i64,
 }
 
 /// A browser the extension has connected from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownBrowser {
     /// Its last connection.
     pub last: BrowserConnection,
     /// Whether it's connected now.
     pub connected: bool,
+}
+
+/// A browser on this PC, for its row in Settings → Browser.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BrowserRow {
+    /// `None` for one that connected but Tsundoku doesn't know.
+    pub browser: Option<CookiesBrowser>,
+    /// Its name, as "Dia".
+    pub name: String,
+    /// Whether it's Chromium-based, which loads the extension as a folder.
+    pub chromium: bool,
+    /// Where the extension is installed in it.
+    pub extensions_page: ExtensionsPage,
+    /// Its last connection, or `None` before the extension is in it.
+    pub last: Option<BrowserConnection>,
+    /// Whether it's connected now.
+    pub connected: bool,
+    /// Its extension is older than the one this app ships, and has to be installed again. A Chromium-based browser
+    /// loads the new one by itself.
+    pub outdated: bool,
+}
+
+/// The rows of the browsers `used` on this PC, in their order, then of any other that connected (`known`).
+pub fn browser_rows(
+    used: &[CookiesBrowser],
+    known: Vec<KnownBrowser>,
+    shipped: &str,
+) -> Vec<BrowserRow> {
+    let mut known: Vec<(Option<CookiesBrowser>, KnownBrowser)> = known
+        .into_iter()
+        .map(|known| {
+            let name = known.last.browser.as_deref();
+            (name.and_then(crate::browsers::browser_named), known)
+        })
+        .collect();
+    let mut rows: Vec<BrowserRow> = used
+        .iter()
+        .map(|browser| {
+            let known = known
+                .iter()
+                .position(|(named, _)| *named == Some(*browser))
+                .map(|at| known.remove(at).1);
+            browser_row(Some(*browser), known, shipped)
+        })
+        .collect();
+    rows.extend(
+        known
+            .into_iter()
+            .map(|(browser, known)| browser_row(browser, Some(known), shipped)),
+    );
+    rows
+}
+
+fn browser_row(
+    browser: Option<CookiesBrowser>,
+    known: Option<KnownBrowser>,
+    shipped: &str,
+) -> BrowserRow {
+    let connected = known.as_ref().is_some_and(|known| known.connected);
+    let last = known.map(|known| known.last);
+    let chromium = browser.map_or_else(
+        || {
+            last.as_ref()
+                .and_then(|last| last.engine.as_deref())
+                .is_some_and(|engine| engine.starts_with("Chromium"))
+        },
+        CookiesBrowser::is_chromium_family,
+    );
+    let outdated = !chromium
+        && last
+            .as_ref()
+            .and_then(|last| last.extension.as_deref())
+            .is_some_and(|installed| {
+                compare_versions(installed, shipped) == std::cmp::Ordering::Less
+            });
+    BrowserRow {
+        browser,
+        name: browser
+            .map(|browser| browser.display_name().to_owned())
+            .or_else(|| last.as_ref()?.browser.clone())
+            .unwrap_or_default(),
+        chromium,
+        extensions_page: crate::browsers::extensions_page(browser.unwrap_or(if chromium {
+            CookiesBrowser::Chromium
+        } else {
+            CookiesBrowser::Firefox
+        })),
+        last,
+        connected,
+        outdated,
+    }
 }
 
 /// Where the hand-over stands, for Settings → Browser.
@@ -184,41 +279,10 @@ pub struct BrowserStatus {
     pub pipe_error: Option<String>,
     /// What happens to the browser's downloads when no rule decides (Settings → Browser & Capture).
     pub take: TakeBrowserAction,
-    /// The last browser that said hello.
-    pub last: Option<BrowserConnection>,
-    /// Whether a browser is connected now.
-    pub connected: bool,
+    /// The browsers on this PC, and any other that connected.
+    pub browsers: Vec<BrowserRow>,
     /// The extension this app ships.
     pub extension: ShippedExtension,
-    /// The extension that connected last is older than the one this app ships.
-    pub extension_outdated: bool,
-}
-
-impl BrowserStatus {
-    pub fn new(
-        helper: HelperRegistration,
-        pipe_error: Option<String>,
-        take: TakeBrowserAction,
-        last: Option<BrowserConnection>,
-        connected: bool,
-        extension: ShippedExtension,
-    ) -> Self {
-        let extension_outdated = last
-            .as_ref()
-            .and_then(|last| last.extension.as_deref())
-            .is_some_and(|installed| {
-                compare_versions(installed, &extension.version) == std::cmp::Ordering::Less
-            });
-        Self {
-            helper,
-            pipe_error,
-            take,
-            last,
-            connected,
-            extension,
-            extension_outdated,
-        }
-    }
 }
 
 /// The extension this app ships, packed in the data folder (`extension::write`).
@@ -485,6 +549,8 @@ pub struct Bridge {
     connections: Mutex<HashMap<u64, Arc<dyn FrameSender>>>,
     /// The browser each connection is from, once its helper said.
     connected_browsers: Mutex<HashMap<u64, String>>,
+    /// What opens each browser, by its name, once its helper said.
+    openers: Mutex<HashMap<String, String>>,
     pending_questions: Mutex<HashMap<String, mpsc::SyncSender<Value>>>,
     take_state: Mutex<TakeState>,
     adoptable: Mutex<VecDeque<(String, AdoptMeta)>>,
@@ -534,6 +600,7 @@ impl Bridge {
             next_question_id: AtomicU64::new(1),
             connections: Mutex::new(HashMap::new()),
             connected_browsers: Mutex::new(HashMap::new()),
+            openers: Mutex::new(HashMap::new()),
             pending_questions: Mutex::new(HashMap::new()),
             take_state: Mutex::new(TakeState::default()),
             adoptable: Mutex::new(VecDeque::new()),
@@ -605,6 +672,26 @@ impl Bridge {
                 last: last.clone(),
             })
             .collect()
+    }
+
+    /// What opens the browser named `name`: what its helper said, or how Windows usually finds it.
+    pub fn opener_of(&self, name: &str) -> Option<String> {
+        self.known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|last| {
+                last.browser
+                    .as_deref()
+                    .is_some_and(|browser| browser.eq_ignore_ascii_case(name))
+            })
+            .and_then(|last| last.opener.clone())
+            // A program that moved since is looked for as usual.
+            .filter(|opener| opener.starts_with("shell:") || Path::new(opener).is_file())
+            .or_else(|| {
+                let browser = crate::browsers::browser_named(name)?;
+                crate::browsers::usual_opener(browser).map(str::to_owned)
+            })
     }
 
     /// The connections from `browser`, one for each of its profiles the extension is in.
@@ -1028,6 +1115,12 @@ impl Bridge {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .insert(conn_id, name.clone());
+                    if let Some(opener) = text("opener") {
+                        self.openers
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(name.clone(), opener);
+                    }
                 }
             }
             "hello" => {
@@ -1461,7 +1554,15 @@ impl Bridge {
                 .and_then(Value::as_bool)
                 .map(|enabled| if enabled { "on" } else { "off" }.to_owned())
         });
+        let opener = browser.as_ref().and_then(|browser| {
+            self.openers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(browser)
+                .cloned()
+        });
         let connection = BrowserConnection {
+            opener,
             browser,
             engine,
             extension: text("extension"),
@@ -3498,35 +3599,88 @@ mod tests {
     }
 
     #[test]
-    fn says_when_the_installed_extension_is_older() {
-        let shipped = |version: &str| ShippedExtension {
-            version: version.to_owned(),
-            file: None,
-            folder: None,
-            error: None,
+    fn lists_the_browsers_on_this_pc_and_which_need_the_new_extension() {
+        let known = |browser: &str, engine: &str, extension: &str, connected| KnownBrowser {
+            last: BrowserConnection {
+                browser: Some(browser.to_owned()),
+                engine: Some(engine.to_owned()),
+                extension: Some(extension.to_owned()),
+                mode: Some("on".to_owned()),
+                opener: None,
+                at: 0,
+            },
+            connected,
         };
-        let last = |extension: Option<&str>| BrowserConnection {
-            browser: Some("Zen".to_owned()),
-            engine: None,
-            extension: extension.map(str::to_owned),
-            mode: Some("on".to_owned()),
-            at: 0,
-        };
-        let status = |installed, ships| {
-            BrowserStatus::new(
-                HelperRegistration::Registered,
-                None,
-                TakeBrowserAction::Leave,
-                Some(last(installed)),
-                false,
-                shipped(ships),
-            )
-            .extension_outdated
-        };
-        assert!(status(Some("0.1.0"), "0.2.0"));
-        assert!(!status(Some("0.2.0"), "0.2.0"));
-        assert!(!status(Some("0.3.0"), "0.2.9"));
-        assert!(!status(None, "0.2.0"));
+        let rows = browser_rows(
+            &[
+                CookiesBrowser::Zen,
+                CookiesBrowser::Dia,
+                CookiesBrowser::Edge,
+            ],
+            vec![
+                known("Arc", "Chromium 159", "0.6.0", false),
+                known("Dia", "Chromium 159", "0.6.0", true),
+                known("Zen", "Firefox 161", "0.6.0", false),
+            ],
+            "0.7.1",
+        );
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.name.as_str(),
+                    row.chromium,
+                    row.last.is_some(),
+                    row.connected,
+                    row.outdated,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Zen", false, true, false, true),
+                // It loads the new one by itself.
+                ("Dia", true, true, true, false),
+                ("Edge", true, false, false, false),
+                ("Arc", true, true, false, false),
+            ]
+        );
+        let current = browser_rows(
+            &[],
+            vec![known("Zen", "Firefox 161", "0.7.1", true)],
+            "0.7.1",
+        );
+        assert!(!current[0].outdated);
+    }
+
+    #[test]
+    fn opens_a_browser_with_what_it_said_or_as_windows_finds_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("zen.exe");
+        fs::write(&program, b"").unwrap();
+        let (bridge, _, _, helper) = connected(folder.path(), TakeBrowserAction::Leave);
+        send(
+            &helper,
+            json!({ "type": "helper", "browser": "Zen", "opener": program }),
+        );
+        send(
+            &helper,
+            json!({ "id": "e1", "type": "hello", "extension": "0.7.1" }),
+        );
+        answer(&helper);
+        assert_eq!(
+            bridge.opener_of("zen").as_deref(),
+            program.to_str(),
+            "where it is"
+        );
+        fs::remove_file(&program).unwrap();
+        assert_eq!(bridge.opener_of("Zen").as_deref(), Some("zen.exe"));
+        assert_eq!(
+            bridge.opener_of("Dia").as_deref(),
+            Some(r"shell:AppsFolder\TheBrowserCompany.Dia_ttt1ap7aakyb4!Dia")
+        );
+        assert_eq!(bridge.opener_of("Nothing"), None);
     }
 
     #[test]
