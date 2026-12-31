@@ -1015,6 +1015,17 @@ impl WatchedSources {
         Ok(())
     }
 
+    /// Whether the last check of `source` waits for a browser that's still closed (`browser_connected`).
+    fn waits_for_browser(&self, source: &StoredSource) -> bool {
+        matches!(source.last_error, Some(PreviewError::BrowserClosed { .. }))
+            && crate::preview::closed_browser_for(
+                &self.settings.get(),
+                &source.url,
+                source.cookie_source.as_ref(),
+            )
+            .is_some()
+    }
+
     /// Whether automatic scheduled checks can check `source` right now.
     fn is_source_eligible_for_schedule(&self, source: &StoredSource) -> bool {
         let watched = self.settings.get().watched;
@@ -1022,6 +1033,7 @@ impl WatchedSources {
             && !source.is_dormant(watched.dormant_after_days)
             && self.queue.site_wait(&source.url).is_none()
             && !crate::pixiv_warning::holds(&source.url)
+            && !self.waits_for_browser(source)
     }
 
     /// Queues any overdue eligible sources for background checking. Returns how many were queued.
@@ -1848,10 +1860,13 @@ impl WatchedSources {
         };
         self.listener
             .progress(&WatchedProgressEvent { id, progress: None });
-        let _ = self
-            .store
-            .set_checked(id, now_seconds(), outcome.err().as_ref());
-        (new_found, failed)
+        let error = outcome.err();
+        let waits = matches!(error, Some(PreviewError::BrowserClosed { .. }));
+        let _ = match &error {
+            Some(waiting) if waits => self.store.set_waiting(id, waiting),
+            error => self.store.set_checked(id, now_seconds(), error.as_ref()),
+        };
+        (new_found, failed && !waits)
     }
 
     /// The items a source has met, by key, with their current state and whether their stored metadata is locked.

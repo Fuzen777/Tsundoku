@@ -1068,6 +1068,25 @@ fn rule_cookie_source(
         .map(|matched| matched.cookies_from)
 }
 
+/// The browser whose sign-in reading `link` would use, picked for it or by Settings and Rules, when it's closed
+/// (`browsers::closed_browser`).
+pub(crate) fn closed_browser_for(
+    settings: &Settings,
+    link: &str,
+    picked: Option<&CookieSource>,
+) -> Option<CookiesBrowser> {
+    let rule_source = rule_cookie_source(settings, link, None);
+    browsers::closed_browser(
+        &CookieLookup {
+            global_choice: settings.downloads.cookies_browser,
+            site_sources: &settings.downloads.site_cookie_sources,
+            rule_source: rule_source.as_ref(),
+            explicit_source: picked,
+        },
+        link,
+    )
+}
+
 /// The tools set up, and the cookies for one link, as the readers take them.
 struct LinkTools {
     yt_dlp: Option<PathBuf>,

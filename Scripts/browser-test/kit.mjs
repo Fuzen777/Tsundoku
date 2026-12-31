@@ -461,9 +461,17 @@ export function startTestServer() {
           <p><a id="post" href="https://www.pixiv.net/en/artworks/424242">A post of 12 images</a></p>
           <p><a id="artist" href="https://www.pixiv.net/en/users/11">An artist</a></p>`)
       case '/page/members.html':
+      case '/page/members-too.html':
         if (cookies.get('session') !== 'members-secret') return sendHtml(res, 403, 'Members only')
-        return sendHtml(res, 200, '<h1>For members</h1><video src="/video/members.mp4" controls></video>')
+        return sendHtml(res, 200, `<h1>For members</h1><video src="/video/${path.basename(url.pathname, '.html')}.mp4" controls></video>`)
+      case '/page/members-feed.xml': {
+        if (cookies.get('session') !== 'members-secret') return sendHtml(res, 403, 'Members only')
+        const items = [1, 2].map((number) => `<item><title>Part ${number}</title><link>http://${req.headers.host}/page/members.html?part=${number}</link></item>`)
+        res.writeHead(200, { 'content-type': 'application/rss+xml' })
+        return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>Members' Feed</title>${items.join('')}</channel></rss>`)
+      }
       case '/video/members.mp4':
+      case '/video/members-too.mp4':
         if (cookies.get('session') !== 'members-secret') return sendHtml(res, 403, 'Members only')
         res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': memberVideo.length })
         return res.end(req.method === 'HEAD' ? undefined : memberVideo)

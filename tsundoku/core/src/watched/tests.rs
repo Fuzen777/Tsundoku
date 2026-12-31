@@ -2470,6 +2470,47 @@ fn scheduled_check_records_error_quietly_without_summary() {
 }
 
 #[test]
+fn a_check_that_waits_for_a_browser_isnt_one_made_and_isnt_tried_over_and_over() {
+    use crate::settings::{CookiesBrowser, ManualCheckSchedule, WatchedSchedule, WatchedSettings};
+
+    let test = Test::new();
+    let id = test.add(&["a1"], FirstItems::FromNow);
+    let checked = now_seconds() - 4 * 3600;
+    test.sources.store.set_checked(id, checked, None).unwrap();
+    let dia = CookieSource::from_parts(Some(CookiesBrowser::Dia), None, None);
+    test.sources.set_cookie_source(id, dia).unwrap();
+    *lock(&test.reader.failure) = Some(PreviewError::BrowserClosed {
+        browser: "Dia".to_owned(),
+    });
+    test.sources
+        .set_options(WatchedSettings {
+            schedule: WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 1 },
+            },
+            ..WatchedSettings::default()
+        })
+        .unwrap();
+
+    // The first one says what it waits for, and the next ones aren't made.
+    assert_eq!(test.sources.run_scheduled_due(), 1);
+    wait_until("the check ends", || !test.source(id).checking);
+    let source = test.source(id);
+    assert!(matches!(
+        source.last_error,
+        Some(PreviewError::BrowserClosed { .. })
+    ));
+    assert_eq!(source.last_checked_at, Some(checked));
+    assert_eq!(test.sources.run_scheduled_due(), 0);
+
+    // It no longer needs that browser: it's as due as it was.
+    *lock(&test.reader.failure) = None;
+    test.sources.set_cookie_source(id, None).unwrap();
+    assert_eq!(test.sources.run_scheduled_due(), 1);
+    wait_until("the check ends", || !test.source(id).checking);
+    assert!(test.source(id).last_error.is_none());
+}
+
+#[test]
 fn scheduler_thread_runs_after_settle_and_stops_on_drop() {
     use crate::settings::{ManualCheckSchedule, WatchedSchedule, WatchedSettings};
 

@@ -2,7 +2,8 @@
 // copy with headless Edge, which loads the folder the app wrote for such browsers (`extension::write_unpacked`) into a new
 // profile. What only Zen does (containers, an answer held at its headers) is `run.mjs`'s.
 //
-// Usage: node chromium.mjs [--exe <path>] [--browser <path>] [--dir <workDir>] [--keep]
+// Usage: node chromium.mjs [--exe <path>] [--browser <path>] [--dir <workDir>] [--screenshots <dir>] [--online] [--keep]
+// --online also has Feeds check a real YouTube channel, signed out.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -16,6 +17,7 @@ import {
   expectedExtensionVersion,
   firstExisting,
   flag,
+  hasFlag,
   keepFiles,
   killPidTree,
   pause,
@@ -24,6 +26,7 @@ import {
   results,
   runFolder,
   say,
+  screenshotsDir,
   sha256,
   startTestServer,
   stopApp,
@@ -42,6 +45,7 @@ if (!browserExe) throw new Error('Could not find Edge. Pass --browser <path>.')
 /** Tsundoku Dev's ID in Chromium-based browsers (`DEV_CHROMIUM_EXTENSION_ID`), as a debug build ships its extension. */
 const extensionId = 'lfkinibhmbmmpmjplfgopfdjnnhbakfk'
 const profile = path.join(runFolder, 'chromium-profile')
+const online = hasFlag('--online')
 let browserPid = null
 
 /** The browser, told what to do through its DevTools pipe: the one way that may load an extension's folder. */
@@ -127,10 +131,10 @@ async function openBrowser(env) {
 
 async function main() {
   const hardTimer = setTimeout(() => {
-    console.error('HARD TIMEOUT EXCEEDED (5 min)')
+    console.error('HARD TIMEOUT EXCEEDED (8 min)')
     cleanUp()
     process.exit(3)
-  }, 5 * 60_000)
+  }, 8 * 60_000)
   hardTimer.unref()
 
   stopApp()
@@ -426,6 +430,31 @@ async function main() {
   }
   check('9b. A page sent from it brings that sign-in, for that link only', sentLink?.state === 'ready' && sentLink.cookieSource?.browser === 'edge' && (await invoke('download_options')).cookiesBrowser !== 'edge', JSON.stringify([sentLink?.state, sentLink?.cookieSource, sentLink?.error]))
 
+  // A creator followed with that sign-in, and the browser picked for the whole site
+  const feed = `${base}/page/members-feed.xml`
+  const follow = async (url, kind, name, siteName) => {
+    const { id } = await invoke('add_watched_source', {
+      source: {
+        url,
+        kind,
+        name,
+        customName: null,
+        siteName,
+        thumbnailUrl: null,
+        items: [],
+        first: { kind: 'fromNow' },
+        folder: null,
+        presetId: null,
+        cookieSource: { browser: 'edge' },
+        resolvedCookies: null,
+      },
+    })
+    return id
+  }
+  const followed = await follow(feed, 'playlist', "Members' Feed", '127.0.0.1')
+  const channel = online ? await follow('https://www.youtube.com/@NASA/videos', 'channel', 'NASA', 'YouTube') : null
+  await invoke('save_download_options', { options: { ...options, siteCookieSources: { '127.0.0.1': { browser: 'edge' } } } })
+
   await browser.command('Browser.close').catch(() => null)
   await pause(2000)
   const closed = await status()
@@ -441,9 +470,52 @@ async function main() {
   }
   const waitsForIt = await membersItem((item) => item.hold?.kind === 'browserClosed')
   check('9c. With the browser closed, a download that uses its sign-in waits for it', closed.connected === false && waitsForIt?.state === 'waiting' && waitsForIt.hold?.kind === 'browserClosed' && waitsForIt.hold.browser === 'Edge', JSON.stringify([closed.connected, waitsForIt?.state, waitsForIt?.hold, waitsForIt?.error]))
+  const later = `${base}/page/members-too.html`
+  const until = async (read, holds, ms = 40_000) => {
+    let value = null
+    for (const end = Date.now() + ms; Date.now() < end; await pause(300)) {
+      value = (await read()) ?? null
+      if (value && holds(value)) break
+    }
+    return value
+  }
+  const laterLink = async () => (await invoke('pending_links')).find(({ link }) => link === later)
+  const source = async (wanted = followed) => (await invoke('watched_sources')).find(({ id }) => id === wanted)
+  const isClosed = (error) => error?.kind === 'browserClosed' && error.browser === 'Edge'
+  await invoke('add_pending_links', { links: [later], packageId: null })
+  const { lastCheckedAt: checkedBefore } = await source()
+  await pause(1100)
+  await invoke('check_watched_source', { id: followed })
+  if (online) await invoke('check_watched_source', { id: channel })
+  const channelWaits = online ? await until(() => source(channel), ({ lastError }) => lastError !== null) : null
+  const linkWaits = await until(laterLink, ({ error }) => error !== null)
+  const checkWaits = await until(source, ({ lastError }) => lastError !== null)
+  const askedMeanwhile = requests.filter(({ path: asked }) => asked === '/page/members-too.html' || asked === '/page/members-feed.xml').length
+  check('9d. So does a link in Pending, without trying the site', isClosed(linkWaits?.error) && askedMeanwhile === 0, JSON.stringify([linkWaits?.state, linkWaits?.error, askedMeanwhile]))
+  check("9e. And a check in Feeds, which doesn't count as made", isClosed(checkWaits?.lastError) && checkWaits.lastCheckedAt === checkedBefore, JSON.stringify([checkWaits?.lastError, checkedBefore, checkWaits?.lastCheckedAt]))
+  if (screenshotsDir) {
+    for (const [tab, name] of [['Downloads', 'waiting-downloads'], ['Pending', 'waiting-pending'], ['Feeds', 'waiting-feeds']]) {
+      await app.cdpEvaluate(`[...document.querySelectorAll('header button, nav button')].find((button) => button.textContent.trim().startsWith(${JSON.stringify(tab)}))?.click()`)
+      await pause(700)
+      await app.snap(name)
+    }
+  }
+
   const reopened = await openBrowser(app.appEnv)
   const goesOnAlone = await membersItem((item) => item.state === 'done', 60_000)
-  check('9d. Once the browser is open, it goes on by itself', goesOnAlone?.state === 'done', JSON.stringify([goesOnAlone?.state, goesOnAlone?.hold, goesOnAlone?.error, (await reopened.targets()).map(({ type }) => type)]))
+  check('9f. Once the browser is open, the download goes on by itself', goesOnAlone?.state === 'done', JSON.stringify([goesOnAlone?.state, goesOnAlone?.hold, goesOnAlone?.error, (await reopened.targets()).map(({ type }) => type)]))
+
+  const linkGoesOn = await until(laterLink, ({ state }) => state === 'ready')
+  check('9g. The link too', linkGoesOn?.state === 'ready' && linkGoesOn.error === null, JSON.stringify([linkGoesOn?.state, linkGoesOn?.error]))
+  // Tsundoku can't follow a feed of the test's own, only a few real sites: it goes as far as reading it.
+  const checkGoesOn = await until(source, ({ lastError, checking }) => !checking && !isClosed(lastError))
+  const feedRead = requests.filter(({ path: asked, session, status: answered }) => asked === '/page/members-feed.xml' && session === 'members-secret' && answered === 200).length
+  check('9h. And the check in Feeds, with the sign-in', !isClosed(checkGoesOn?.lastError) && checkGoesOn.lastCheckedAt > checkedBefore && feedRead > 0, JSON.stringify([checkGoesOn?.lastError, checkGoesOn?.lastCheckedAt, feedRead]))
+
+  if (online) {
+    const channelRead = await until(() => source(channel), ({ lastError, newItems }) => lastError === null && newItems.length > 0, 90_000)
+    check('9i. A real channel too, whose new videos it finds', isClosed(channelWaits?.lastError) && channelRead?.lastError === null && channelRead.newItems.length > 0, JSON.stringify([channelWaits?.lastError, channelRead?.lastError, channelRead?.newItems?.length]))
+  }
 
   say(`   (${(await queueItems()).length} downloads, ${(await historyPage()).videos.length} in History, ${(await seen()).length} seen)`)
   server.closeAllConnections()
@@ -452,7 +524,7 @@ async function main() {
 
   const written = [path.join(dataFolder, 'settings.json'), ...fs.globSync(path.join(dataFolder, '{logs/**/*,*.db*,accounts/**/*}'))].filter((file) => fs.statSync(file).isFile())
   const leaks = written.filter((file) => fs.readFileSync(file).includes('members-secret'))
-  check('9e. Tsundoku keeps no sign-in: not in its settings, database, logs or accounts', written.length > 3 && leaks.length === 0, `${written.length} files; ${leaks.map((file) => path.basename(file)).join()}`)
+  check('9j. Tsundoku keeps no sign-in: not in its settings, database, logs or accounts', written.length > 3 && leaks.length === 0, `${written.length} files; ${leaks.map((file) => path.basename(file)).join()}`)
 }
 
 function cleanUp() {

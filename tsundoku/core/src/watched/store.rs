@@ -521,6 +521,18 @@ impl WatchedStore {
         Ok(())
     }
 
+    /// Records that a check waits, and what for: it hasn't been made, so when the last one was stays.
+    pub fn set_waiting(&self, source: i64, error: &PreviewError) -> Result<(), WatchedError> {
+        self.database
+            .lock()
+            .execute(
+                "UPDATE watched_sources SET last_error = ?2 WHERE id = ?1",
+                params![source, to_json(error)],
+            )
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
     /// Records a check: when, and its error or none.
     pub fn set_checked(
         &self,
