@@ -14,6 +14,7 @@ use crate::settings::{
     ProxyOptions, SeedUntil, SeedingSettings, TorrentFolderSettings, TorrentHandlers,
     TorrentHealthSettings, TorrentOptions, TorrentRoot, TorrentUnfinishedSettings,
 };
+use crate::test_wait::wait_until;
 use fuzen_launch::{FakeRegistry, Registry};
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
@@ -480,18 +481,6 @@ fn open(with: &Opening<'_>) -> Arc<Torrents> {
         exe: PathBuf::from(TEST_EXE),
     })
     .unwrap()
-}
-
-/// Waits for something a reading thread does.
-fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !condition() {
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "timed out waiting until {what}"
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
 }
 
 #[test]
@@ -4770,6 +4759,43 @@ fn restart_deletes_a_finished_torrents_files_and_records_it_again_once_complete(
     test.complete_holiday(id, Instant::now());
     assert_eq!(test.state_of(id), TorrentState::Finished);
     wait_until("its second download is in the history", || downloads() == 2);
+}
+
+#[test]
+fn a_torrent_complete_again_before_its_first_finishing_ended_gets_its_own_history_entry() {
+    let test = Test::new();
+    test.dont_seed();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.complete_holiday(id, Instant::now());
+    let finishing = || lock(&test.torrents.state).finishing.len();
+    wait_until("it's finished", || {
+        test.torrent(id).last_download.is_some() && finishing() == 0
+    });
+    let history_id = || {
+        lock(&test.torrents.state)
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.history_id)
+    };
+    let first = history_id();
+    assert!(first.is_some());
+
+    // Its finishing still runs, as with archives to unpack.
+    lock(&test.torrents.state)
+        .finishing
+        .insert(id, finishing::Finishing::default());
+    test.torrents.restart(id).unwrap();
+    test.complete_holiday(id, Instant::now());
+    assert_eq!(test.state_of(id), TorrentState::Finished);
+    assert_eq!(history_id(), None);
+
+    // What the thread does once it's done with the first one.
+    test.torrents.finish_until_done(id);
+    let second = history_id();
+    assert!(second.is_some() && second != first, "{first:?} {second:?}");
+    assert_eq!(finishing(), 0);
 }
 
 #[test]

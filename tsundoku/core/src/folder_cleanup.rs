@@ -424,18 +424,8 @@ impl FolderCleaner {
 mod tests {
     use super::*;
     use crate::settings::SettingsStore;
+    use crate::test_wait::wait_until;
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn wait_until(label: &str, timeout: Duration, mut check: impl FnMut() -> bool) {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if check() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(15));
-        }
-        panic!("timed out waiting for {label}");
-    }
 
     #[test]
     fn rejects_unsafe_roots_and_allows_downloads_and_subfolders() {
@@ -633,20 +623,18 @@ mod tests {
             .update(|settings| settings.downloads.clean_up_empty_folders = true)
             .unwrap();
         cleaner.settings_changed();
-        wait_until("initial toggle sweep", Duration::from_secs(2), || {
-            !first.exists()
-        });
+        wait_until("it sweeps once turned on", || !first.exists());
 
         // Nudging cleans newly emptied folder.
         let second = root.join("SecondEmpty");
         fs::create_dir_all(&second).unwrap();
         cleaner.nudge();
-        wait_until("nudged sweep", Duration::from_secs(2), || !second.exists());
+        wait_until("it sweeps when nudged", || !second.exists());
 
         // Interval sweep catches externally emptied folder without a nudge.
         let third = root.join("ThirdEmpty");
         fs::create_dir_all(&third).unwrap();
-        wait_until("interval sweep", Duration::from_secs(2), || !third.exists());
+        wait_until("it sweeps by itself", || !third.exists());
 
         cleaner.shut_down();
     }

@@ -563,8 +563,8 @@ struct Contents {
     holds: HashMap<i64, Hold>,
     /// Whether a thread follows the engine now.
     following: bool,
-    /// The torrents being finished (`finishing`), by ID, with what stops it when the app closes.
-    finishing: HashMap<i64, CancelToken>,
+    /// The torrents being finished (`finishing`), by ID.
+    finishing: HashMap<i64, finishing::Finishing>,
     /// The finished torrents whose archives are being unpacked.
     unpacking: HashSet<i64>,
     /// The finished torrents whose seeding archives are being removed after seeding/unpacking.

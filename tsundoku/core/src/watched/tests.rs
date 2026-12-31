@@ -3,7 +3,7 @@
 
 use std::sync::Condvar;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 use crate::data_folder::DataPaths;
@@ -14,6 +14,7 @@ use crate::history::NewDownload;
 use crate::listing::ListedItem;
 use crate::rules::DownloadKind;
 use crate::settings::UnpackPlace;
+use crate::test_wait::wait_until;
 use crate::tools::ToolManager;
 
 /// Answers each check with the listing a test set, newest first, noting whether the check said the items reached what
@@ -434,17 +435,6 @@ fn ids(items: &[WatchedItem]) -> Vec<String> {
         .iter()
         .map(|item| item.video.video_id.clone())
         .collect()
-}
-
-fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !condition() {
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "timed out waiting until {what}"
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
 }
 
 #[test]
@@ -2292,21 +2282,15 @@ fn scheduled_check_skips_recent_and_held_sources_and_emits_one_summary() {
     assert_eq!(queued, 2);
 
     // Wait for both asynchronous checks to finish cleanly.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test
-        .sources
-        .list()
-        .unwrap()
-        .iter()
-        .any(|source| source.checking)
-        || lock(&test.listener.scheduled_summaries).is_empty()
-    {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for scheduled checks"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the scheduled checks end", || {
+        !test
+            .sources
+            .list()
+            .unwrap()
+            .iter()
+            .any(|source| source.checking)
+            && !lock(&test.listener.scheduled_summaries).is_empty()
+    });
 
     assert_eq!(test.reader.reads.load(Ordering::SeqCst), 2);
     assert!(test.listener.scheduled_changes.load(Ordering::SeqCst) >= 2);
@@ -2359,11 +2343,7 @@ fn scheduled_check_respects_pause_and_clears_pause_when_toggled() {
 
     test.sources.set_options(enabled.clone()).unwrap();
     assert_eq!(test.sources.run_scheduled_due(), 1);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(id).checking {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the check ends", || !test.source(id).checking);
     assert_eq!(test.source(id).new_items.len(), 1);
 }
 
@@ -2391,11 +2371,7 @@ fn scheduled_check_records_error_quietly_without_summary() {
         .unwrap();
 
     assert_eq!(test.sources.run_scheduled_due(), 1);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(id).checking {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the check ends", || !test.source(id).checking);
     assert!(test.source(id).last_error.is_some());
     assert!(lock(&test.listener.scheduled_summaries).is_empty());
     // Wait until the next interval rather than hammering on the next scheduler poll.
@@ -2425,16 +2401,10 @@ fn scheduler_thread_runs_after_settle_and_stops_on_drop() {
 
     test.sources.start_scheduler(Duration::from_millis(20));
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(id).new_items.is_empty()
-        || lock(&test.listener.scheduled_summaries).is_empty()
-    {
-        assert!(
-            Instant::now() < deadline,
-            "scheduler thread did not run overdue check after settle"
-        );
-        thread::sleep(Duration::from_millis(15));
-    }
+    wait_until("the scheduler runs the overdue check", || {
+        !test.source(id).new_items.is_empty()
+            && !lock(&test.listener.scheduled_summaries).is_empty()
+    });
     assert_eq!(
         *lock(&test.listener.scheduled_summaries),
         vec![ScheduledCheckSummary {
@@ -2515,11 +2485,7 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
     // Batch check_many skips A and B (youtube.com), only checking C (vimeo.com).
     test.reader.lists(&["new_c", "c1"]);
     test.sources.check_many(&[id_a, id_b, id_c]).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(id_c).checking {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the check ends", || !test.source(id_c).checking);
     assert_eq!(test.source(id_c).new_items.len(), 1);
     assert_eq!(test.source(id_a).new_items.len(), 0);
     assert_eq!(test.source(id_b).new_items.len(), 0);
@@ -2527,11 +2493,7 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
     // Individual Check Now still works even on a disabled source/site.
     test.reader.lists(&["new_a", "a1"]);
     test.sources.check(id_a).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(id_a).checking {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the check ends", || !test.source(id_a).checking);
     assert_eq!(test.source(id_a).new_items.len(), 1);
     // Disabled sources' items don't count in `new_count` or get skipped by `skip_new`.
     assert_eq!(test.sources.new_count(), 1);
@@ -2560,11 +2522,7 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
         })
         .unwrap();
     assert_eq!(test.sources.run_scheduled_due(), 1);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(id_b).checking {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the check ends", || !test.source(id_b).checking);
     assert_eq!(test.source(id_b).new_items.len(), 1);
     assert_eq!(test.sources.new_count(), 1);
 
@@ -2627,11 +2585,9 @@ fn per_source_schedule_overrides_work_with_global_off_and_manual_check_all() {
     test.reader
         .lists_for("https://www.youtube.com/@manual/videos", &["m2", "m1"]);
     assert_eq!(test.sources.run_scheduled_due(), 1);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(overridden_manual).checking {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the check ends", || {
+        !test.source(overridden_manual).checking
+    });
     assert_eq!(test.source(overridden_manual).new_items.len(), 1);
     assert_eq!(test.source(follow_global).new_items.len(), 0);
 
@@ -2665,21 +2621,13 @@ fn per_source_schedule_overrides_work_with_global_off_and_manual_check_all() {
     test.reader
         .lists_for("https://www.instagram.com/manualonly/", &["o2", "o1"]);
     assert_eq!(test.sources.run_scheduled_due(), 1);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(follow_global).checking {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the check ends", || !test.source(follow_global).checking);
     assert_eq!(test.source(follow_global).new_items.len(), 1);
     assert_eq!(test.source(overridden_off).new_items.len(), 0);
 
     // Manual Check All checks even a source whose automatic timer is Off.
     test.sources.check_many(&[overridden_off]).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(overridden_off).checking {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until("the check ends", || !test.source(overridden_off).checking);
     assert_eq!(test.source(overridden_off).new_items.len(), 1);
 }
 

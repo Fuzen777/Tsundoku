@@ -629,8 +629,8 @@ impl Torrents {
             if let Some(cleaning) = state.cleaning.remove(&id) {
                 cleaning.cancel();
             }
-            if let Some(finishing) = state.finishing.get(&id) {
-                finishing.cancel();
+            if let Some(finishing) = state.finishing.get_mut(&id) {
+                finishing.restart();
             }
             if state.in_engine.remove(&id) {
                 deletions.push(Deletion::InEngine(id));
@@ -1478,7 +1478,7 @@ impl Torrents {
                 reading.cancel.cancel();
             }
             for finishing in state.finishing.values() {
-                finishing.cancel();
+                finishing.cancel.cancel();
             }
             // Between two files, a copy under way deleted: saved as moving, they move on at the next start.
             for mover in state.moving.values() {

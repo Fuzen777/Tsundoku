@@ -18,6 +18,7 @@ use crate::settings::{
     ClipboardShortcut, DesktopNotificationMode, NotificationCorner, PauseRange, SitePace,
     SitePacing,
 };
+use crate::test_wait::wait_until;
 use crate::tools::ToolManager;
 
 /// Answers what each link is: a YouTube video, an Instagram post or a MEGA folder named after the link's end, unless
@@ -567,18 +568,6 @@ fn fetched(video: VideoInfo) -> Fetched {
         video,
         missing_js_runtime: false,
         mirrors: Vec::new(),
-    }
-}
-
-/// Waits for something the reading thread does.
-fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !condition() {
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "timed out waiting until {what}"
-        );
-        thread::sleep(Duration::from_millis(5));
     }
 }
 

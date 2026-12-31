@@ -9,10 +9,12 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 use std::thread;
 
 use super::{
-    Entry, TorrentState, Torrents, find, moving, seconds_since_epoch, shown_name, video_of,
+    Contents, Entry, TorrentState, Torrents, find, moving, seconds_since_epoch, shown_name,
+    video_of,
 };
 use crate::cancel::CancelToken;
 use crate::debug_log::{self, Area};
@@ -36,6 +38,24 @@ fn work_folder(base: &Path, id: i64) -> PathBuf {
 /// `(torrent_relative_path, disk_path, size_bytes)` recorded for History.
 type RecordedFile = (String, PathBuf, u64);
 
+/// A torrent being finished on a thread of its own.
+#[derive(Default)]
+pub(super) struct Finishing {
+    /// Stops it: the app is closing, or the torrent was restarted.
+    pub(super) cancel: CancelToken,
+    /// Restart sent the torrent back in line meanwhile: what this thread finishes is gone, and the torrent may be
+    /// complete again before the thread ends.
+    restarted: bool,
+}
+
+impl Finishing {
+    /// The torrent starts from zero: its archives stop unpacking.
+    pub(super) fn restart(&mut self) {
+        self.restarted = true;
+        self.cancel.cancel();
+    }
+}
+
 impl Torrents {
     /// Whether every picked file in `entry` belongs to complete supported archive sets and auto-extract is on for
     /// it (either via a rule or Settings → Archives).
@@ -57,27 +77,69 @@ impl Torrents {
 
     /// Finishes a torrent on a thread of its own: its history entry and its archives.
     pub(super) fn spawn_finishing(&self, id: i64) {
-        let cancel = CancelToken::new();
         {
             let mut state = lock(&self.state);
+            // One restarted, then complete again before its thread ended, is finished by that thread
+            // (`finishing_ended`).
             if state.closed || state.finishing.contains_key(&id) {
                 return;
             }
-            state.finishing.insert(id, cancel.clone());
+            state.finishing.insert(id, Finishing::default());
         }
         let me = self.me.clone();
         let spawned = thread::Builder::new()
             .name("torrent-finishing".to_owned())
             .spawn(move || {
                 if let Some(torrents) = me.upgrade() {
-                    torrents.finish(id, &cancel);
-                    torrents.maybe_spawn_cleanup_inner(id, true);
-                    torrents.notify();
+                    torrents.finish_until_done(id);
                 }
             });
         if spawned.is_err() {
             lock(&self.state).finishing.remove(&id);
         }
+    }
+
+    /// Finishes the torrent, and again when it was restarted and is complete again meanwhile.
+    pub(super) fn finish_until_done(&self, id: i64) {
+        loop {
+            let Some((cancel, restarted)) = lock(&self.state)
+                .finishing
+                .get(&id)
+                .map(|finishing| (finishing.cancel.clone(), finishing.restarted))
+            else {
+                return;
+            };
+            // Restarted before this began: there's nothing left to finish of it.
+            if !restarted {
+                self.finish(id, &cancel);
+            }
+            if self.finishing_ended(id) {
+                break;
+            }
+        }
+        self.notify();
+    }
+
+    /// Whether the thread finishing the torrent is done with it, and then no longer has it. It isn't when the torrent
+    /// was restarted and is complete again already: that one still needs its history entry, and nothing else would make
+    /// it.
+    fn finishing_ended(&self, id: i64) -> bool {
+        let mut state = lock(&self.state);
+        let complete_again = !state.closed
+            && state
+                .finishing
+                .get(&id)
+                .is_some_and(|finishing| finishing.restarted)
+            && state.entries.iter().any(|entry| {
+                entry.id == id && is_finished(entry.state) && entry.history_id.is_none()
+            });
+        if complete_again {
+            state.finishing.insert(id, Finishing::default());
+            return false;
+        }
+        state.finishing.remove(&id);
+        self.spawn_cleanup(state, id);
+        true
     }
 
     /// Records a finished torrent in the history, unless it is already, then unpacks its archives when Settings →
@@ -251,8 +313,14 @@ impl Torrents {
         match self.history.record(video, &download) {
             Ok(history_id) => {
                 let mut state = lock(&self.state);
-                // Unless Restart sent it back in line meanwhile: its next entry comes once it's complete again.
-                if let Ok(kept) = find(&mut state.entries, id)
+                // Unless Restart sent it back in line meanwhile, even if it's complete again: that one's entry is its
+                // own.
+                let restarted = state
+                    .finishing
+                    .get(&id)
+                    .is_some_and(|finishing| finishing.restarted);
+                if !restarted
+                    && let Ok(kept) = find(&mut state.entries, id)
                     && is_finished(kept.state)
                 {
                     kept.history_id = Some(history_id);
@@ -287,46 +355,41 @@ impl Torrents {
     /// Disposes of a finished pure-archive torrent's raw seeding archive(s) on a background thread once both
     /// `archives_unpacked` and `cleanup_pending` are set and the torrent is out of the engine.
     pub(super) fn maybe_spawn_cleanup(&self, id: i64) {
-        self.maybe_spawn_cleanup_inner(id, false);
+        self.spawn_cleanup(lock(&self.state), id);
     }
 
-    /// Runs the cleanup-spawn checks under one lock; when `finishing_done` is true, removes `id` from `finishing`
-    /// atomically before inserting it into `cleaning` so observers never see a gap with neither flag set.
-    fn maybe_spawn_cleanup_inner(&self, id: i64, finishing_done: bool) {
-        let after = self.settings.get().torrents.after_seeding_archives;
-        let cancel = CancelToken::new();
+    /// Checks and starts the cleanup under the lock it's given, so that a torrent whose finishing just ended goes from
+    /// `finishing` to `cleaning` without a gap where it's in neither.
+    fn spawn_cleanup(&self, mut state: MutexGuard<'_, Contents>, id: i64) {
+        if state.closed
+            || state.cleaning.contains_key(&id)
+            || state.finishing.contains_key(&id)
+            || state.unpacking.contains(&id)
+            || state.in_engine.contains(&id)
         {
-            let mut state = lock(&self.state);
-            if finishing_done {
-                state.finishing.remove(&id);
-            }
-            if state.closed
-                || state.cleaning.contains_key(&id)
-                || state.finishing.contains_key(&id)
-                || state.unpacking.contains(&id)
-                || state.in_engine.contains(&id)
-            {
-                return;
-            }
-            let Some(entry) = state.entries.iter_mut().find(|entry| entry.id == id) else {
-                return;
-            };
-            if entry.state != TorrentState::Finished
-                || entry.extracted_to.is_none()
-                || !entry.archives_unpacked
-                || !entry.cleanup_pending
-                || entry.archives_cleaned
-                || entry.download_folder.is_none()
-            {
-                return;
-            }
-            if after == AfterUnpacking::Keep {
-                entry.cleanup_pending = false;
-                let _ = self.store.update(entry);
-                return;
-            }
-            state.cleaning.insert(id, cancel.clone());
+            return;
         }
+        let Some(entry) = state.entries.iter_mut().find(|entry| entry.id == id) else {
+            return;
+        };
+        if entry.state != TorrentState::Finished
+            || entry.extracted_to.is_none()
+            || !entry.archives_unpacked
+            || !entry.cleanup_pending
+            || entry.archives_cleaned
+            || entry.download_folder.is_none()
+        {
+            return;
+        }
+        let after = self.settings.get().torrents.after_seeding_archives;
+        if after == AfterUnpacking::Keep {
+            entry.cleanup_pending = false;
+            let _ = self.store.update(entry);
+            return;
+        }
+        let cancel = CancelToken::new();
+        state.cleaning.insert(id, cancel.clone());
+        drop(state);
         let me = self.me.clone();
         let spawned = thread::Builder::new()
             .name("torrent-cleanup".to_owned())

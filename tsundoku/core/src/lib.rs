@@ -76,6 +76,8 @@ pub mod sites;
 pub mod supported_sites;
 mod sync;
 pub mod system;
+#[cfg(test)]
+mod test_wait;
 pub mod thumbnails;
 pub mod toast_stack;
 pub mod tools;

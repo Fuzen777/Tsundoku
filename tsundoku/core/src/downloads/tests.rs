@@ -1,7 +1,6 @@
 //! The queue's state machine, run against a fake runner the tests finish, fail or let be cancelled.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use super::*;
 use crate::data_folder::DataPaths;
@@ -10,6 +9,7 @@ use crate::passwords::Password;
 use crate::presets::built_in_presets;
 use crate::rules::DownloadKind;
 use crate::settings::{PauseRange, SitePace, SitePacing};
+use crate::test_wait::wait_until;
 
 /// A runner that waits until the test gives it an outcome, or until it's cancelled.
 #[derive(Default)]
@@ -257,18 +257,6 @@ fn video(video_id: &str) -> VideoInfo {
         trackers: Vec::new(),
         direct: None,
         checksum: None,
-    }
-}
-
-/// Waits for something the queue's threads do.
-fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !condition() {
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "timed out waiting until {what}"
-        );
-        thread::sleep(Duration::from_millis(5));
     }
 }
 
