@@ -172,9 +172,13 @@ export function formatCookieAttributionLabel(
   return parts.length > 0 ? parts.join(" · ") : null
 }
 
-/** Concise option label inside a browser group (`Profile · Container` or `Profile`). */
+/**
+ * Concise option label inside a browser group (`Profile · Container` or `Profile`), or the browser's own name when it's
+ * picked as a whole, as those whose extension gives their sign-ins are.
+ */
 export function formatCookieSourceOption(item: DiscoveredCookieSource): string {
-  return [item.profileName, item.containerName].filter(Boolean).join(" · ")
+  const label = [item.profileName, item.containerName].filter(Boolean).join(" · ")
+  return label || browserDisplayName(item.source.browser ?? "automatic")
 }
 
 /** Groups discovered cookie sources by browser, preserving discovery order. */

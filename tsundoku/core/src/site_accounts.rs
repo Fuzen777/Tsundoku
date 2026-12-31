@@ -830,6 +830,11 @@ fn write_entry(
     })
 }
 
+/// A file of `cookies` for a tool to read, deleted once nothing uses it any more.
+pub(crate) fn temp_jar(cookies: &[SiteCookie], now_secs: i64) -> Option<Arc<TempCookieFile>> {
+    write_temp_jar(&STORE.get()?.folder, cookies, now_secs)
+}
+
 fn write_temp_jar(
     accounts_folder: &Path,
     cookies: &[SiteCookie],

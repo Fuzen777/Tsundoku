@@ -44,7 +44,9 @@ use crate::browsers::{CookieAttribution, CookieSource};
 use crate::cancel::CancelToken;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
-use crate::downloads::{DownloadError, DownloadQueue, QueuePick, QueueSource, SourceChoices};
+use crate::downloads::{
+    DownloadError, DownloadQueue, QueuePick, QueueSource, SourceChoices, same_browser,
+};
 use crate::formats::{ItemQuality, QualitySelection};
 use crate::history::{History, PastDownload};
 use crate::listing::{self, Listing, ListingKind, ListingProgress};
@@ -52,7 +54,9 @@ use crate::local_time;
 use crate::metadata::{PreviewError, VideoInfo};
 use crate::presets::PresetManager;
 use crate::rules::{self, Destination, DestinationSource, RuleSubject, RuleUnpacking};
-use crate::settings::{SettingsStore, SourceScheduleOverride, WatchedSchedule, WatchedSettings};
+use crate::settings::{
+    CookiesBrowser, SettingsStore, SourceScheduleOverride, WatchedSchedule, WatchedSettings,
+};
 use crate::sites;
 use crate::sync::lock;
 use picture::{PictureCrop, SourcePicture};
@@ -1224,6 +1228,36 @@ impl WatchedSources {
             self.notify();
         }
         Ok(())
+    }
+
+    /// Checks again the sources whose last check waited for `browser` to be open for its sign-in
+    /// (`PreviewError::BrowserClosed`).
+    pub fn browser_connected(&self, browser: Option<&str>) {
+        let waited: Vec<i64> = self
+            .store
+            .sources()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|source| {
+                matches!(&source.last_error, Some(PreviewError::BrowserClosed { browser: wanted })
+                    if same_browser(Some(wanted), browser))
+            })
+            .map(|source| source.id)
+            .collect();
+        if !waited.is_empty() {
+            let _ = self.check_many(&waited);
+        }
+    }
+
+    /// Whether a source is set to use `browser`'s sign-in.
+    pub fn uses_sign_ins_of(&self, browser: CookiesBrowser) -> bool {
+        self.store
+            .sources()
+            .unwrap_or_default()
+            .iter()
+            .any(|source| {
+                source.cookie_source.as_ref().and_then(|own| own.browser) == Some(browser)
+            })
     }
 
     /// Puts a source's check on its site's checks' thread, starting that thread for the site's first check, unless the

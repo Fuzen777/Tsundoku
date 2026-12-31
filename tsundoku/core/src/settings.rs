@@ -1868,6 +1868,8 @@ pub enum CookiesBrowser {
     Opera,
     Vivaldi,
     Chromium,
+    /// Its sign-ins only come through Tsundoku's extension in it (`extension_sign_ins`).
+    Dia,
     /// Built-in site sign-ins stored encrypted by Tsundoku itself (WebView2 / cookies.txt import).
     Tsundoku,
 }
@@ -1889,6 +1891,7 @@ impl CookiesBrowser {
             Self::Opera => "opera",
             Self::Vivaldi => "vivaldi",
             Self::Chromium => "chromium",
+            Self::Dia => "dia",
             Self::Tsundoku => "tsundoku",
         }
     }
@@ -1901,7 +1904,13 @@ impl CookiesBrowser {
         )
     }
 
-    /// Whether yt-dlp finds the browser's profile by name alone. Firefox's forks need their profile folder.
+    /// Whether the browser keeps Chromium's cookie database, encrypted.
+    pub fn is_chromium_family(self) -> bool {
+        !self.is_firefox_family() && !matches!(self, Self::Automatic | Self::Tsundoku)
+    }
+
+    /// Whether yt-dlp finds the browser's profile by name alone. Firefox's forks need their profile folder, and it
+    /// doesn't know Dia.
     pub fn known_to_yt_dlp(self) -> bool {
         !matches!(
             self,
@@ -1910,6 +1919,7 @@ impl CookiesBrowser {
                 | Self::LibreWolf
                 | Self::Floorp
                 | Self::Waterfox
+                | Self::Dia
                 | Self::Tsundoku
         )
     }
@@ -1929,6 +1939,7 @@ impl CookiesBrowser {
             Self::Opera => "opera",
             Self::Vivaldi => "vivaldi",
             Self::Chromium => "chromium",
+            Self::Dia => "dia",
             Self::Tsundoku => "tsundoku",
         }
     }
@@ -1948,6 +1959,7 @@ impl CookiesBrowser {
             "opera" => Some(Self::Opera),
             "vivaldi" => Some(Self::Vivaldi),
             "chromium" => Some(Self::Chromium),
+            "dia" => Some(Self::Dia),
             "tsundoku" => Some(Self::Tsundoku),
             _ => None,
         }
@@ -1968,6 +1980,7 @@ impl CookiesBrowser {
             Self::Opera => "Opera",
             Self::Vivaldi => "Vivaldi",
             Self::Chromium => "Chromium",
+            Self::Dia => "Dia",
             Self::Tsundoku => "Tsundoku Sign-In",
         }
     }

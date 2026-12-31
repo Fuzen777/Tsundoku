@@ -36,11 +36,13 @@ use crate::app_info::compare_versions;
 use crate::atomic_file::write_atomically;
 use crate::debug_log::{self, Area};
 use crate::downloads::{AdoptedDirect, BrowserCookies, TakenDirect};
+use crate::extension_sign_ins::{self, ExtensionSignIns};
 use crate::history::PastDownload;
 use crate::page_files::{MOST_ITEMS, SentPage};
 use crate::pending::files::MAX_FILE_BYTES;
 use crate::rules::{TakeBrowserAction, TakeBrowserRule};
-use crate::settings::{Accent, AppearanceSettings, DEFAULT_CUSTOM_ACCENT, Theme};
+use crate::settings::{Accent, AppearanceSettings, CookiesBrowser, DEFAULT_CUSTOM_ACCENT, Theme};
+use crate::site_accounts::SiteCookie;
 use crate::site_limits::now_ms;
 use crate::toast_stack::{NotificationKind, NotificationTarget, NotificationTone};
 
@@ -122,6 +124,14 @@ impl From<&AppearanceSettings> for ExtensionAppearance {
 
 /// The file in the extension's folder that keeps the last browser connected.
 const LAST_CONNECTION_FILE: &str = "last-connection.json";
+
+/// What `LAST_CONNECTION_FILE` holds: each browser's last connection, or an older version's one for all.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum KeptConnections {
+    Each(Vec<BrowserConnection>),
+    One(BrowserConnection),
+}
 /// The reason Firefox gives a download the person cancelled.
 const CANCELLED_BY_USER: &str = "USER_CANCELED";
 /// How long an un-decided `PendingTake` keeps its live HTTP `Response` before dropping it.
@@ -150,6 +160,17 @@ pub struct BrowserConnection {
     /// When it said hello, in milliseconds since 1970.
     #[ts(type = "number")]
     pub at: i64,
+}
+
+/// A browser the extension has connected from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct KnownBrowser {
+    /// Its last connection.
+    pub last: BrowserConnection,
+    /// Whether it's connected now.
+    pub connected: bool,
 }
 
 /// Where the hand-over stands, for Settings → Browser.
@@ -389,7 +410,12 @@ pub trait TakeSink: Send + Sync {
     fn show_extension_toast(&self, _toast: ExtensionToast) -> bool {
         false
     }
-    fn browser_connected(&self);
+    /// A browser's extension said hello, so what waited for that browser can go on.
+    fn browser_connected(&self, browser: Option<&str>);
+    /// Whether anything is set to use the browser's sign-ins: its extension then finds Tsundoku by itself.
+    fn uses_sign_ins_of(&self, _browser: CookiesBrowser) -> bool {
+        false
+    }
 }
 
 trait FrameSender: Send + Sync {
@@ -444,7 +470,8 @@ pub struct Bridge {
     /// The version of the extension this app ships, for the extension to compare with its own.
     shipped_extension: Option<String>,
     last_file: PathBuf,
-    last: Mutex<Option<BrowserConnection>>,
+    /// Each browser's last connection, the latest first.
+    known: Mutex<Vec<BrowserConnection>>,
     take: Mutex<TakeBrowserAction>,
     hold_rules: AtomicBool,
     custom_notifications: AtomicBool,
@@ -456,6 +483,8 @@ pub struct Bridge {
     next_conn_id: AtomicU64,
     next_question_id: AtomicU64,
     connections: Mutex<HashMap<u64, Arc<dyn FrameSender>>>,
+    /// The browser each connection is from, once its helper said.
+    connected_browsers: Mutex<HashMap<u64, String>>,
     pending_questions: Mutex<HashMap<String, mpsc::SyncSender<Value>>>,
     take_state: Mutex<TakeState>,
     adoptable: Mutex<VecDeque<(String, AdoptMeta)>>,
@@ -477,9 +506,13 @@ impl Bridge {
         sink: Arc<dyn TakeSink>,
     ) -> reqwest::Result<Arc<Self>> {
         let last_file = folder.join(LAST_CONNECTION_FILE);
-        let last = fs::read(&last_file)
+        let known = fs::read(&last_file)
             .ok()
-            .and_then(|kept| serde_json::from_slice(&kept).ok());
+            .and_then(|kept| serde_json::from_slice(&kept).ok())
+            .map_or_else(Vec::new, |kept| match kept {
+                KeptConnections::Each(each) => each,
+                KeptConnections::One(one) => vec![one],
+            });
         Ok(Arc::new(Self {
             seen: SeenList::default(),
             listener,
@@ -488,7 +521,7 @@ impl Bridge {
             app_version,
             shipped_extension,
             last_file,
-            last: Mutex::new(last),
+            known: Mutex::new(known),
             take: Mutex::new(take),
             hold_rules: AtomicBool::new(false),
             custom_notifications: AtomicBool::new(false),
@@ -500,6 +533,7 @@ impl Bridge {
             next_conn_id: AtomicU64::new(1),
             next_question_id: AtomicU64::new(1),
             connections: Mutex::new(HashMap::new()),
+            connected_browsers: Mutex::new(HashMap::new()),
             pending_questions: Mutex::new(HashMap::new()),
             take_state: Mutex::new(TakeState::default()),
             adoptable: Mutex::new(VecDeque::new()),
@@ -546,10 +580,70 @@ impl Bridge {
 
     /// The last browser that said hello, kept across restarts.
     pub fn last_connection(&self) -> Option<BrowserConnection> {
-        self.last
+        self.known
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .first()
+            .cloned()
+    }
+
+    /// Every browser the extension has connected from, the latest first, kept across restarts.
+    pub fn known_browsers(&self) -> Vec<KnownBrowser> {
+        let connected = self
+            .connected_browsers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        self.known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|last| KnownBrowser {
+                connected: connected
+                    .values()
+                    .any(|name| Some(name) == last.browser.as_ref()),
+                last: last.clone(),
+            })
+            .collect()
+    }
+
+    /// The connections from `browser`, one for each of its profiles the extension is in.
+    fn connections_from(&self, is_it: impl Fn(&str) -> bool) -> Vec<Arc<dyn FrameSender>> {
+        let from: Vec<u64> = self
+            .connected_browsers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, name)| is_it(name))
+            .map(|(id, _)| *id)
+            .collect();
+        let connections = self
+            .connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        from.iter()
+            .filter_map(|id| connections.get(id).cloned())
+            .collect()
+    }
+
+    /// Asks one extension something and waits for its answer, `COOKIES_WAIT` at most.
+    fn ask(&self, sender: &dyn FrameSender, mut question: Value) -> Option<Value> {
+        let id = format!("a{}", self.next_question_id.fetch_add(1, Ordering::SeqCst));
+        question["id"] = id.clone().into();
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.pending_questions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone(), tx);
+        let answer = sender
+            .send_json(&question)
+            .then(|| rx.recv_timeout(COOKIES_WAIT).ok())
+            .flatten();
+        self.pending_questions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+        answer.filter(|answer| answer.get("refused").is_none_or(Value::is_null))
     }
 
     /// Whether a helper is connected now.
@@ -882,6 +976,10 @@ impl Bridge {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&conn_id);
+        self.connected_browsers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&conn_id);
         self.subscribed_connections
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -923,7 +1021,15 @@ impl Bridge {
             .and_then(Value::as_str)
             .unwrap_or_default()
         {
-            "helper" => *browser = text("browser"),
+            "helper" => {
+                *browser = text("browser");
+                if let Some(name) = browser {
+                    self.connected_browsers
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(conn_id, name.clone());
+                }
+            }
             "hello" => {
                 self.hello(message, browser.clone());
                 let answer = json!({
@@ -935,9 +1041,13 @@ impl Bridge {
                     "customNotifications": self.custom_notifications(),
                     "appearance": self.appearance(),
                     "progress": self.download_progress(),
+                    "signIns": browser
+                        .as_deref()
+                        .and_then(crate::browsers::browser_named)
+                        .is_some_and(|browser| self.sink.uses_sign_ins_of(browser)),
                 });
                 reply(connection, id, answer);
-                self.sink.browser_connected();
+                self.sink.browser_connected(browser.as_deref());
             }
             "offer" => {
                 let Some(offer) = message
@@ -1371,13 +1481,16 @@ impl Bridge {
                 connection.mode.as_deref().unwrap_or("?"),
             ),
         );
-        if let Ok(kept) = serde_json::to_vec(&connection)
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|other| other.browser != connection.browser);
+        known.insert(0, connection);
+        if let Ok(kept) = serde_json::to_vec(&*known)
             && let Some(folder) = self.last_file.parent()
         {
             let _ = fs::create_dir_all(folder);
             let _ = write_atomically(&self.last_file, &kept);
         }
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(connection);
+        drop(known);
         self.listener.connections_changed();
     }
 
@@ -1786,6 +1899,26 @@ impl Bridge {
                 })
             });
             crate::browsers::CookieSource::from_parts(browser, None, Some(container.as_str()))
+        });
+        // A Chromium-based browser has no containers: its sign-in goes with the link when it has one for its site.
+        let source = source.or_else(|| {
+            let browser = browser_name
+                .and_then(crate::browsers::browser_named)
+                .filter(|browser| browser.is_chromium_family())?;
+            let signed_in = self
+                .cookies(browser, &crate::sites::sign_in_domains(trimmed))
+                .iter()
+                .any(|cookies| {
+                    extension_sign_ins::is_signed_in(
+                        trimmed,
+                        cookies
+                            .iter()
+                            .map(|cookie| (&*cookie.domain, &*cookie.name)),
+                    )
+                });
+            signed_in
+                .then(|| crate::browsers::CookieSource::from_parts(Some(browser), None, None))
+                .flatten()
         });
         let outcome = self.sink.send_browser_link(trimmed, source.as_ref());
         if matches!(
@@ -2212,47 +2345,27 @@ impl Bridge {
 }
 
 impl BrowserCookies for Bridge {
-    fn cookies_for(&self, url: &str, store_id: Option<&str>) -> Option<String> {
-        let senders: Vec<Arc<dyn FrameSender>> = self
-            .connections
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .cloned()
-            .collect();
-        let sender = senders.into_iter().last()?;
-        let id = format!("a{}", self.next_question_id.fetch_add(1, Ordering::SeqCst));
-        let (tx, rx) = mpsc::sync_channel(1);
-        self.pending_questions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), tx);
-        let request = json!({
-            "id": id,
-            "type": "getCookies",
-            "url": url,
-            "storeId": store_id,
-        });
-        if !sender.send_json(&request) {
-            self.pending_questions
+    fn cookies_for(
+        &self,
+        url: &str,
+        store_id: Option<&str>,
+        browser: Option<&str>,
+    ) -> Option<String> {
+        let senders = match browser {
+            Some(browser) => self.connections_from(|name| name.eq_ignore_ascii_case(browser)),
+            None => self
+                .connections
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
-            return None;
-        }
-        let reply = match rx.recv_timeout(COOKIES_WAIT) {
-            Ok(reply) => reply,
-            Err(_) => {
-                self.pending_questions
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&id);
-                return None;
-            }
+                .values()
+                .cloned()
+                .collect(),
         };
-        if !reply.get("refused").is_none_or(Value::is_null) {
-            return None;
-        }
+        let question = json!({ "type": "getCookies", "url": url, "storeId": store_id });
+        // Only the profile the download came from answers: the others were never offered it.
+        let reply = senders
+            .iter()
+            .find_map(|sender| self.ask(sender.as_ref(), question.clone()))?;
         let pairs: Vec<String> = reply
             .get("cookies")
             .and_then(Value::as_array)?
@@ -2264,6 +2377,69 @@ impl BrowserCookies for Bridge {
             })
             .collect();
         Some(pairs.join("; "))
+    }
+}
+
+/// A cookie as the extension gives it, whole.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnsweredCookie {
+    domain: String,
+    #[serde(default)]
+    host_only: bool,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    secure: bool,
+    #[serde(default)]
+    http_only: bool,
+    /// In seconds since 1970; none for one that ends with the browser.
+    #[serde(default)]
+    expiration_date: Option<f64>,
+    name: String,
+    value: String,
+}
+
+impl ExtensionSignIns for Bridge {
+    fn has_extension(&self, browser: CookiesBrowser) -> bool {
+        let is_it = |name: &str| crate::browsers::browser_named(name) == Some(browser);
+        self.known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|last| last.browser.as_deref().is_some_and(is_it))
+    }
+
+    fn is_open(&self, browser: CookiesBrowser) -> bool {
+        !self
+            .connections_from(|name| crate::browsers::browser_named(name) == Some(browser))
+            .is_empty()
+    }
+
+    fn cookies(&self, browser: CookiesBrowser, domains: &[String]) -> Vec<Vec<SiteCookie>> {
+        self.connections_from(|name| crate::browsers::browser_named(name) == Some(browser))
+            .iter()
+            .filter_map(|sender| {
+                let question = json!({ "type": "getSiteCookies", "domains": domains });
+                let mut answer = self.ask(sender.as_ref(), question)?;
+                serde_json::from_value::<Vec<AnsweredCookie>>(answer["cookies"].take()).ok()
+            })
+            .map(|cookies| {
+                cookies
+                    .into_iter()
+                    .map(|cookie| SiteCookie {
+                        include_subdomains: !cookie.host_only,
+                        domain: cookie.domain,
+                        path: cookie.path,
+                        secure: cookie.secure,
+                        expires: cookie.expiration_date.map_or(0, |seconds| seconds as i64),
+                        name: cookie.name,
+                        value: cookie.value,
+                        http_only: cookie.http_only,
+                    })
+                    .collect()
+            })
+            .collect()
     }
 }
 
@@ -2613,7 +2789,7 @@ mod tests {
             self.extension_toasts.lock().unwrap().push(toast);
             true
         }
-        fn browser_connected(&self) {
+        fn browser_connected(&self, _browser: Option<&str>) {
             self.connected.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -2887,7 +3063,11 @@ mod tests {
         // 4. BrowserCookies asks extension over the connection.
         let cookie_bridge = Arc::clone(&bridge);
         let handle = thread::spawn(move || {
-            cookie_bridge.cookies_for("https://example.com/file.zip", Some("firefox-default"))
+            cookie_bridge.cookies_for(
+                "https://example.com/file.zip",
+                Some("firefox-default"),
+                None,
+            )
         });
         let question = answer(&helper);
         assert_eq!(question["type"], "getCookies");
@@ -3232,6 +3412,89 @@ mod tests {
         bridge.clear_seen();
         assert!(bridge.seen().is_empty());
         assert_eq!(heard.cleared.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn asks_each_browser_for_its_own_sign_ins() {
+        let folder = tempfile::tempdir().unwrap();
+        // As an earlier version left it.
+        fs::write(
+            folder.path().join(LAST_CONNECTION_FILE),
+            r#"{"browser":"Zen","engine":"Firefox 161","extension":"0.6.0","mode":"on","at":5}"#,
+        )
+        .unwrap();
+        let (bridge, _, sink, dia) = connected(folder.path(), TakeBrowserAction::Leave);
+        send(&dia, json!({ "type": "helper", "browser": "Dia" }));
+        send(
+            &dia,
+            json!({ "id": "e1", "type": "hello", "extension": "0.7.1", "enabled": true,
+                    "browser": { "name": "Chromium", "version": "159" } }),
+        );
+        assert_eq!(answer(&dia)["signIns"], false);
+        wait_for(|| bridge.is_open(CookiesBrowser::Dia));
+        assert!(!bridge.is_open(CookiesBrowser::Zen));
+        let known: Vec<(Option<String>, bool)> = bridge
+            .known_browsers()
+            .into_iter()
+            .map(|known| (known.last.browser, known.connected))
+            .collect();
+        assert_eq!(
+            known,
+            [
+                (Some("Dia".to_owned()), true),
+                (Some("Zen".to_owned()), false)
+            ]
+        );
+        assert!(bridge.has_extension(CookiesBrowser::Dia));
+        assert!(!bridge.has_extension(CookiesBrowser::Edge));
+
+        // A cookie comes whole, for a tool to read.
+        let asking = Arc::clone(&bridge);
+        let asked =
+            thread::spawn(move || asking.cookies(CookiesBrowser::Dia, &["example.com".to_owned()]));
+        let question = answer(&dia);
+        assert_eq!(question["type"], "getSiteCookies");
+        assert_eq!(question["domains"], json!(["example.com"]));
+        let cookie = json!({ "domain": ".example.com", "hostOnly": false, "path": "/", "secure": true, "httpOnly": true,
+            "expirationDate": 1_900_000_000.5, "name": "sid", "value": "xyz", "sameSite": "lax", "storeId": "0" });
+        send(
+            &dia,
+            json!({ "replyTo": question["id"], "cookies": [cookie], "refused": null }),
+        );
+        let cookies = asked.join().unwrap();
+        assert_eq!(cookies.len(), 1);
+        assert_eq!(cookies[0][0].expires, 1_900_000_000);
+        assert!(cookies[0][0].include_subdomains && cookies[0][0].secure);
+        assert!(!format!("{cookies:?}").contains("xyz"), "never shown");
+        assert!(bridge.cookies(CookiesBrowser::Zen, &[]).is_empty());
+
+        // Another browser's download is never asked of it.
+        assert_eq!(
+            bridge.cookies_for("https://example.com/a.zip", None, Some("Zen")),
+            None
+        );
+
+        // A link sent from it uses its sign-in when it has one for the site, and only then.
+        for (id, name, expected) in [
+            ("s1", "sessionid", Some(CookiesBrowser::Dia)),
+            ("s2", "csrftoken", None),
+        ] {
+            send(
+                &dia,
+                json!({ "id": id, "type": "sendLink", "url": "https://www.instagram.com/p/abc/" }),
+            );
+            let question = answer(&dia);
+            assert_eq!(question["type"], "getSiteCookies");
+            assert_eq!(question["domains"], json!(["instagram.com"]));
+            send(
+                &dia,
+                json!({ "replyTo": question["id"], "refused": null,
+                    "cookies": [{ "domain": ".instagram.com", "name": name, "value": "xyz" }] }),
+            );
+            assert_eq!(answer(&dia)["outcome"], "pending");
+            let sent = sink.sent_links.lock().unwrap().last().cloned().unwrap();
+            assert_eq!(sent.1.and_then(|source| source.browser), expected, "{name}");
+        }
     }
 
     #[test]

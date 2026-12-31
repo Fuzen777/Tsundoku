@@ -191,7 +191,7 @@ fn chromium_manifest(text: &str, host: &str) -> io::Result<String> {
         .and_then(Value::as_array_mut)
         .ok_or_else(missing)?;
     permissions.retain(|permission| permission != "webRequestBlocking");
-    permissions.push("scripting".into());
+    permissions.extend(["alarms".into(), "scripting".into()]);
     for scripts in fields
         .get_mut("content_scripts")
         .and_then(Value::as_array_mut)
@@ -368,7 +368,7 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         names.sort_unstable();
-        assert_eq!(version(), "0.7.0");
+        assert_eq!(version(), "0.7.1");
         assert_eq!(
             names,
             [

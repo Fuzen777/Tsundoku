@@ -57,6 +57,7 @@ const BROWSERS: readonly CookiesBrowser[] = [
   "opera",
   "vivaldi",
   "chromium",
+  "dia",
 ]
 
 /** Browsers that keep Firefox's cookie database, which can be read while they run. */
@@ -589,7 +590,9 @@ export function CookiesSection() {
             )}
           </div>
         )}
-        {browser !== null && !FIREFOX_FAMILY.includes(browser) && <StatusMessage tone="warning" message={text.chromiumWarning} />}
+        {browser !== null && !FIREFOX_FAMILY.includes(browser) && (
+          <StatusMessage tone="warning" message={text.chromiumWarning(text.browsers[browser])} />
+        )}
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
     </Section>

@@ -14,14 +14,16 @@ use tsundoku_core::browser::{
     SeenRuleContext, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, extension,
     find_link, host_name, magnet_display_name, resolve_url_statuses,
 };
+use tsundoku_core::browsers::CookieSource;
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, QueueState, TakenDirect, video_for_direct,
 };
+use tsundoku_core::extension_sign_ins::{self, ExtensionSignIns};
 use tsundoku_core::history::{History, PastDownload};
 use tsundoku_core::metadata::{DirectDetails, VideoInfo};
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::rules::{self, RuleSubject, TakeBrowserRule};
-use tsundoku_core::settings::{AppearanceSettings, BrowserSettings, SettingsStore};
+use tsundoku_core::settings::{AppearanceSettings, BrowserSettings, CookiesBrowser, SettingsStore};
 use tsundoku_core::toast_stack::NotificationTarget;
 use tsundoku_core::torrents::{self, TorrentState, Torrents};
 use tsundoku_core::watched::WatchedSources;
@@ -829,10 +831,42 @@ impl TakeSink for QueueTakeSink {
         crate::background::show_extension_toast(&self.app, toast)
     }
 
-    fn browser_connected(&self) {
+    fn browser_connected(&self, browser: Option<&str>) {
         if let Some(queue) = self.queue.upgrade() {
-            queue.browser_connected();
+            queue.browser_connected(browser);
         }
+        if let Some(pending) = self.pending.upgrade() {
+            pending.browser_connected(browser);
+        }
+        // Opened after the bridge.
+        if let Some(watched) = self.app.try_state::<Arc<WatchedSources>>() {
+            watched.browser_connected(browser);
+        }
+    }
+
+    fn uses_sign_ins_of(&self, browser: CookiesBrowser) -> bool {
+        let settings = self.settings.get();
+        let is_it =
+            |source: Option<&CookieSource>| source.and_then(|own| own.browser) == Some(browser);
+        settings.downloads.cookies_browser == Some(browser)
+            || settings
+                .downloads
+                .site_cookie_sources
+                .values()
+                .any(|source| is_it(Some(source)))
+            || settings
+                .rules
+                .list
+                .iter()
+                .any(|rule| rule.enabled && is_it(rule.cookies_from.as_ref()))
+            || self
+                .app
+                .try_state::<Arc<WatchedSources>>()
+                .is_some_and(|watched| watched.uses_sign_ins_of(browser))
+            || self
+                .queue
+                .upgrade()
+                .is_some_and(|queue| queue.waits_for_browser())
     }
 }
 
@@ -881,6 +915,8 @@ pub fn start(
         let cloned = Arc::clone(bridge);
         let cookies: Arc<dyn BrowserCookies> = cloned;
         queue.set_browser_cookies(Arc::downgrade(&cookies));
+        let sign_ins: Arc<dyn ExtensionSignIns> = Arc::<Bridge>::clone(bridge);
+        extension_sign_ins::ask_through(Arc::downgrade(&sign_ins));
     }
     let pipe_error = match &bridge {
         Some(bridge) => listen(bridge, &identifier).err(),

@@ -465,7 +465,9 @@ fn resolve_stream_headers(job: &JobSpec) -> Vec<SentHeader> {
         });
     }
     if let Some(cookies_bridge) = &job.browser_cookies
-        && let Some(fresh) = cookies_bridge.cookies_for(&job.url, job.stream_store_id.as_deref())
+        // Only the browser the stream was found in answers for its site.
+        && let Some(fresh) =
+            cookies_bridge.cookies_for(&job.url, job.stream_store_id.as_deref(), None)
     {
         let fresh = sanitize_header_value(&fresh);
         if !fresh.is_empty() {
@@ -923,7 +925,12 @@ mod tests {
     fn browser_stream_forwards_headers_refreshes_cookies_and_redacts_logs() {
         struct StubCookies;
         impl BrowserCookies for StubCookies {
-            fn cookies_for(&self, _url: &str, store_id: Option<&str>) -> Option<String> {
+            fn cookies_for(
+                &self,
+                _url: &str,
+                store_id: Option<&str>,
+                _browser: Option<&str>,
+            ) -> Option<String> {
                 assert_eq!(store_id, Some("firefox-container-2"));
                 Some("session=fresh_cookie".to_owned())
             }

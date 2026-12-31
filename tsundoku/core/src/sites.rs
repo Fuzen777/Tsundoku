@@ -215,6 +215,22 @@ pub(crate) fn cookie_domains(link: &str) -> Vec<String> {
     vec![labels[start..].join(".")]
 }
 
+/// The domains whose cookies are a sign-in to `link`'s site, for a browser asked for them (`extension_sign_ins`): the
+/// sign-in site's, or else the host's registrable one ("www.example.co.uk" → "example.co.uk"), never a whole suffix.
+pub(crate) fn sign_in_domains(link: &str) -> Vec<String> {
+    match sign_in_site(link) {
+        Some(site) => site
+            .domains
+            .iter()
+            .map(|domain| (*domain).to_owned())
+            .collect(),
+        None => host(link)
+            .map(|host| registrable_and_stem(&host).0)
+            .into_iter()
+            .collect(),
+    }
+}
+
 /// A site resolved to its canonical History identity (`key`) and bare display label (`stem`, `TSUN-091`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalSite {
@@ -432,6 +448,17 @@ pub(crate) fn host(link: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_a_browser_for_one_sites_cookies_only() {
+        let domains = |link: &str| sign_in_domains(link).join(" ");
+        assert_eq!(domains("https://www.instagram.com/p/abc/"), "instagram.com");
+        assert_eq!(domains("https://forum.example.org/t/1"), "example.org");
+        // Never every site under a suffix.
+        assert_eq!(domains("https://news.example.co.uk/a"), "example.co.uk");
+        assert_eq!(domains("http://127.0.0.1:8080/a"), "127.0.0.1");
+        assert_eq!(domains("nothing"), "");
+    }
 
     #[test]
     fn sends_image_sites_to_gallery_dl_first() {

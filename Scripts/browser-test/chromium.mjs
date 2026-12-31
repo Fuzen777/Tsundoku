@@ -11,6 +11,7 @@ import {
   browserDownloads,
   check,
   clearRegistry,
+  dataFolder,
   exe,
   expectedExtensionVersion,
   firstExisting,
@@ -141,7 +142,7 @@ async function main() {
   const started = await app.start()
   check('1a. The helper is registered and the folder is written', started.helper.kind === 'registered' && fs.existsSync(path.join(started.extension.folder ?? '', 'manifest.json')), JSON.stringify(started.helper))
 
-  const { server, base, files } = await startTestServer()
+  const { server, base, files, requests } = await startTestServer()
   const browser = await openBrowser(app.appEnv)
   const loaded = await browser.command('Extensions.loadUnpacked', { path: started.extension.folder })
   check('1b. It loads with the ID the helper knows', loaded.id === extensionId, loaded.id)
@@ -376,6 +377,8 @@ async function main() {
   check('8b. It still knows the videos it found before', kept.length === 1 && kept[0].resolution === '1080p', JSON.stringify(kept))
   await browser.command('Target.closeTarget', { targetId: popupLast.targetId })
 
+  check('8z. The extension has nothing to report', (await problems()) === '[]', await problems())
+
   // An older one is loaded, then the folder has the newer: as when Tsundoku is updated while the browser is open.
   const manifestFile = path.join(started.extension.folder, 'manifest.json')
   const newer = fs.readFileSync(manifestFile, 'utf8')
@@ -401,9 +404,55 @@ async function main() {
   const restarted = await outcome('bundle.zip', 'taken')
   check('8d. With Tsundoku closed, a download starts it', restarted.state === 'done' && fs.existsSync(saved('hello-from-zip.txt')), JSON.stringify(restarted))
 
+  // Its sign-ins -----------------------------------------------------------------------------------------------------
+
+  await go(`${base}/set-cookie?value=members-secret&keep`)
+  const members = `${base}/page/members.html`
+  const preview = () => invoke('fetch_preview', { link: members, onProgress: '__CHANNEL__:0' }, 60_000).catch((error) => error.message)
+  const unsigned = await preview()
+  const beforeAsked = requests.filter(({ path: asked, session }) => asked === '/page/members.html' && session === 'members-secret').length
+  await invoke('save_download_options', { options: { ...options, cookiesBrowser: 'edge' } })
+  const signedIn = await preview()
+  check("9a. Picked in Settings, its sign-in opens a members' page, which nothing else does", unsigned?.kind !== 'video' && beforeAsked === 0 && signedIn?.kind === 'video', JSON.stringify([unsigned?.kind ?? 'refused', signedIn?.kind ?? signedIn]))
+  await invoke('save_download_options', { options })
+
+  await go(members)
+  const sender = await openPopup()
+  await sender.evaluate(`browser.runtime.sendMessage({ type: 'sendPage' })`)
+  await browser.command('Target.closeTarget', { targetId: sender.targetId })
+  let sentLink = null
+  for (const until = Date.now() + 40_000; Date.now() < until && !['ready', 'failed'].includes(sentLink?.state); await pause(400)) {
+    sentLink = (await invoke('pending_links')).find(({ link }) => link === members) ?? null
+  }
+  check('9b. A page sent from it brings that sign-in, for that link only', sentLink?.state === 'ready' && sentLink.cookieSource?.browser === 'edge' && (await invoke('download_options')).cookiesBrowser !== 'edge', JSON.stringify([sentLink?.state, sentLink?.cookieSource, sentLink?.error]))
+
+  await browser.command('Browser.close').catch(() => null)
+  await pause(2000)
+  const closed = await status()
+  await invoke('add_to_queue', { video: signedIn?.video, presetId: (await invoke('presets_overview')).presets[0].id, overwrite: false, options: { folder: null, ruleId: null, password: null, cookieSource: { browser: 'edge' } } }).catch((error) => say(`   ${error.message}`))
+  const isMembers = (item) => item.video.url.includes('/page/members.html') || item.video.url.includes('/video/members.mp4')
+  const membersItem = async (ready, ms = 40_000) => {
+    let item = null
+    for (const until = Date.now() + ms; Date.now() < until; await pause(300)) {
+      item = (await queueItems()).find(isMembers) ?? null
+      if (item && ready(item)) break
+    }
+    return item
+  }
+  const waitsForIt = await membersItem((item) => item.hold?.kind === 'browserClosed')
+  check('9c. With the browser closed, a download that uses its sign-in waits for it', closed.connected === false && waitsForIt?.state === 'waiting' && waitsForIt.hold?.kind === 'browserClosed' && waitsForIt.hold.browser === 'Edge', JSON.stringify([closed.connected, waitsForIt?.state, waitsForIt?.hold, waitsForIt?.error]))
+  const reopened = await openBrowser(app.appEnv)
+  const goesOnAlone = await membersItem((item) => item.state === 'done', 60_000)
+  check('9d. Once the browser is open, it goes on by itself', goesOnAlone?.state === 'done', JSON.stringify([goesOnAlone?.state, goesOnAlone?.hold, goesOnAlone?.error, (await reopened.targets()).map(({ type }) => type)]))
+
   say(`   (${(await queueItems()).length} downloads, ${(await historyPage()).videos.length} in History, ${(await seen()).length} seen)`)
-  check('9a. The extension has nothing to report', (await problems()) === '[]', await problems())
+  server.closeAllConnections()
   server.close()
+  stopApp()
+
+  const written = [path.join(dataFolder, 'settings.json'), ...fs.globSync(path.join(dataFolder, '{logs/**/*,*.db*,accounts/**/*}'))].filter((file) => fs.statSync(file).isFile())
+  const leaks = written.filter((file) => fs.readFileSync(file).includes('members-secret'))
+  check('9e. Tsundoku keeps no sign-in: not in its settings, database, logs or accounts', written.length > 3 && leaks.length === 0, `${written.length} files; ${leaks.map((file) => path.basename(file)).join()}`)
 }
 
 function cleanUp() {

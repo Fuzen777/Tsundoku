@@ -157,6 +157,16 @@ function makeTorrentFile(name, payloadText, announceUrl) {
   return Buffer.concat([Buffer.from('d'), bStr('announce'), bStr(announceUrl), bStr('info'), info, Buffer.from('e')])
 }
 
+/** A second of video, made with the test copy's own FFmpeg. */
+function makeVideo() {
+  const file = path.join(runFolder, 'members.mp4')
+  const ffmpeg = fs.globSync('tools/**/ffmpeg.exe', { cwd: dataFolder })[0]
+  if (!ffmpeg) return Buffer.alloc(0)
+  fs.mkdirSync(runFolder, { recursive: true })
+  spawnSync(path.join(dataFolder, ffmpeg), ['-y', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240:d=1', '-pix_fmt', 'yuv420p', file], { timeout: 30_000 })
+  return fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0)
+}
+
 /** Runs a Windows command, again when it freezes: a stalling PC sometimes leaves one hanging before it starts. */
 export function runCommand(command, args) {
   let ran = null
@@ -337,6 +347,7 @@ export function startTestServer() {
   const pickedTorrent = makeTorrentFile('Picked Manual Torrent', 'picked-torrent-payload', 'http://127.0.0.1:9/announce')
   const tinyRuleTorrent = makeTorrentFile('Small Rule Bypass Torrent', 'small-rule-torrent', 'http://127.0.0.1:9/announce')
 
+  const memberVideo = makeVideo()
   const files = {
     'plain.bin': fileBytes('plain.bin', 128 * 1024),
     'take-plain.bin': fileBytes('take-plain.bin', 256 * 1024),
@@ -434,7 +445,9 @@ export function startTestServer() {
           <script>document.body.insertAdjacentHTML('beforeend', '<a href="/file/late.7z">Late</a>')</script>`)
       case '/set-cookie': {
         const value = url.searchParams.get('value') ?? ''
-        res.setHeader('Set-Cookie', `session=${value}; Path=/; HttpOnly`)
+        // With `keep`, it's still there once the browser was closed and opened again.
+        const age = url.searchParams.has('keep') ? '; Max-Age=86400' : ''
+        res.setHeader('Set-Cookie', `session=${value}; Path=/; HttpOnly${age}`)
         return sendHtml(res, 200, `<p>Cookie=${value}</p>`)
       }
       case '/page/marks.html':
@@ -447,6 +460,13 @@ export function startTestServer() {
           <p><a id="slow" href="/file/marks-slow.bin">A slow one</a></p>
           <p><a id="post" href="https://www.pixiv.net/en/artworks/424242">A post of 12 images</a></p>
           <p><a id="artist" href="https://www.pixiv.net/en/users/11">An artist</a></p>`)
+      case '/page/members.html':
+        if (cookies.get('session') !== 'members-secret') return sendHtml(res, 403, 'Members only')
+        return sendHtml(res, 200, '<h1>For members</h1><video src="/video/members.mp4" controls></video>')
+      case '/video/members.mp4':
+        if (cookies.get('session') !== 'members-secret') return sendHtml(res, 403, 'Members only')
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': memberVideo.length })
+        return res.end(req.method === 'HEAD' ? undefined : memberVideo)
       case '/video/master.m3u8':
         res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' })
         return res.end(`#EXTM3U

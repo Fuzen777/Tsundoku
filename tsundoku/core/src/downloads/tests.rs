@@ -3851,6 +3851,39 @@ fn an_archives_password_is_tried_with_the_known_ones_and_kept_once_it_opens_one(
 }
 
 #[test]
+fn a_download_waits_for_the_closed_browser_its_sign_in_comes_from() {
+    let test = Test::new();
+    let add = |video_id: &str, browser| {
+        test.queue
+            .add_video_with(
+                video(video_id),
+                "best-video",
+                false,
+                super::QueueAddOptions {
+                    cookie_source: crate::browsers::CookieSource::from_parts(browser, None, None),
+                    ..super::QueueAddOptions::default()
+                },
+            )
+            .unwrap()
+            .id
+    };
+    let from_dia = add("members", Some(crate::settings::CookiesBrowser::Dia));
+    wait_until("it waits for Dia", || {
+        matches!(
+            test.item(from_dia).hold,
+            Some(Hold::BrowserClosed { browser: Some(ref browser) }) if browser == "Dia"
+        )
+    });
+    assert_eq!(test.times_started(from_dia), 0, "no tool ran without it");
+    assert!(test.queue.waits_for_browser());
+
+    // Another one goes on meanwhile.
+    let own = add("public", None);
+    wait_until("the other one starts", || test.times_started(own) == 1);
+    test.cancel_all();
+}
+
+#[test]
 fn take_direct_routes_and_wakes_on_browser_connected() {
     let test = Test::new();
     let offer = crate::browser::Offer {
@@ -3903,7 +3936,12 @@ fn take_direct_routes_and_wakes_on_browser_connected() {
         )
     });
 
-    test.queue.browser_connected();
+    test.queue.browser_connected(Some("Dia"));
+    assert!(
+        matches!(test.item(id).hold, Some(Hold::BrowserClosed { .. })),
+        "another browser isn't the one it waits for"
+    );
+    test.queue.browser_connected(Some("Zen"));
     wait_until("restarts when browser connects", || {
         test.times_started(id) == 2
     });

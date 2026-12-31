@@ -2187,6 +2187,7 @@ export const strings = {
         "This looks like a post of images. Downloading images takes one more free tool, which Tsundoku can set up.",
       unavailable: "This isn't available. It may be private, removed or blocked in your country.",
       signInRequired: "This needs a signed-in account or an age check.",
+      browserClosed: (browser: string) => `Open ${browser} to continue: its sign-in is used here.`,
       signInOff: (site: string | null) =>
         `${site ?? "This site"} needs you signed in. Turn on cookies so Tsundoku can use your browser's sign-in.`,
       signInNeeded: (site: string) => `${site} needs you signed in. Sign in to ${site} in your browser, then try again.`,
@@ -4106,8 +4107,8 @@ export const strings = {
     cookiesNone: "None",
     cookiesHint:
       "For links that need you signed in or old enough: Tsundoku reads your browser's cookies, as if you were browsing there. Automatic picks the browser profile signed in to each site.",
-    chromiumWarning:
-      "Chrome, Edge and other Chromium browsers lock their cookies on Windows while they're open, and often encrypt them, so they often can't be read. Firefox and Zen work.",
+    chromiumWarning: (browser: string) =>
+      `${browser} locks its sign-ins, so they come through Tsundoku's extension in it, while ${browser} is open. Firefox and Zen need neither.`,
     browsers: {
       automatic: "Automatic",
       firefox: "Firefox",
@@ -4121,6 +4122,7 @@ export const strings = {
       opera: "Opera",
       vivaldi: "Vivaldi",
       chromium: "Chromium",
+      dia: "Dia",
       tsundoku: "Tsundoku Sign-In",
     },
     saved: "Saved.",

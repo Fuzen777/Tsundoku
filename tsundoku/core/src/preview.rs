@@ -609,6 +609,7 @@ impl PreviewService {
                     },
                     link,
                 );
+                set.open()?;
                 listing::count_more(&set.videos(true, None), more, &cancel)
             }
         };
@@ -694,7 +695,8 @@ impl PreviewService {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
                 let set = LinkTools::new(deps.tools, cookies, &link);
-                metadata::fetch(&set.videos(true, password), &link, &cancel)
+                set.open()
+                    .and_then(|()| metadata::fetch(&set.videos(true, password), &link, &cancel))
                     .map_err(|error| with_sign_in_state(error, cookies, &link))
             }
         };
@@ -787,6 +789,7 @@ pub(crate) fn read_more_with_tools(
         explicit_source: explicit_source.as_ref(),
     };
     let set = LinkTools::new(tools, cookies, link);
+    set.open()?;
     listing::read_more(
         &set.videos(true, None),
         &set.images(),
@@ -1073,13 +1076,18 @@ struct LinkTools {
     gallery_dl: Option<PathBuf>,
     cookies: Option<CookieAuth>,
     resolved_cookies: Option<CookieAttribution>,
+    /// The browser whose sign-in the link uses, while it's closed (`open`).
+    closed_browser: Option<CookiesBrowser>,
     caches: Option<ToolCacheFolder>,
 }
 
 impl LinkTools {
     fn new(tools: &ToolManager, cookies: CookieContext<'_>, link: &str) -> Self {
-        let resolved = browsers::resolve_cookies(&cookies.as_lookup(), link);
+        let lookup = cookies.as_lookup();
+        let closed_browser = browsers::closed_browser(&lookup, link);
+        let resolved = browsers::resolve_cookies(&lookup, link);
         Self {
+            closed_browser,
             yt_dlp: tools.executable(ToolId::YtDlp),
             deno: tools.executable(ToolId::Deno),
             ffmpeg: tools.executable(ToolId::Ffmpeg),
@@ -1087,6 +1095,17 @@ impl LinkTools {
             cookies: resolved.as_ref().map(|item| item.auth.clone()),
             resolved_cookies: resolved.and_then(|item| item.attribution),
             caches: tools.cache_folder(),
+        }
+    }
+
+    /// Refuses to go on without the sign-in of a browser that's closed. Asked just before a tool reads the link, since
+    /// what Tsundoku reads itself needs no browser.
+    fn open(&self) -> Result<(), PreviewError> {
+        match self.closed_browser {
+            Some(browser) => Err(PreviewError::BrowserClosed {
+                browser: browser.display_name().to_owned(),
+            }),
+            None => Ok(()),
         }
     }
 
@@ -1286,20 +1305,26 @@ fn read_single_with_tools(
             link,
             cancel,
             hosts::patreon::read_for_preview,
-            |link, cancel| metadata::fetch(&set.videos(any_page, password), link, cancel),
+            |link, cancel| {
+                set.open()?;
+                metadata::fetch(&set.videos(any_page, password), link, cancel)
+            },
             from_gallery,
             |mut fetched, links| {
                 fetched.video.links = links.to_vec();
                 fetched
             },
         ),
-        None => read_link(
-            link,
-            cancel,
-            |link, cancel| metadata::fetch(&set.videos(any_page, password), link, cancel),
-            |link, cancel| gallery::fetch(&set.images(), link, cancel).map(from_gallery),
-            set.gallery_dl.is_some(),
-        ),
+        None => {
+            set.open()?;
+            read_link(
+                link,
+                cancel,
+                |link, cancel| metadata::fetch(&set.videos(any_page, password), link, cancel),
+                |link, cancel| gallery::fetch(&set.images(), link, cancel).map(from_gallery),
+                set.gallery_dl.is_some(),
+            )
+        }
     };
     if any_page
         && let Some(skip_media) = match &fetched {
@@ -1457,6 +1482,7 @@ fn read_single_for_preview(
     };
     let found = if let Some(listing_link) = listing::listing_link(link) {
         on_progress(ListingProgress::Connecting);
+        set.open()?;
         let (videos, images) = (set.videos(true, None), set.images());
         match reached {
             Some(reached) => listing::read_for_check_with_progress(
@@ -1486,6 +1512,7 @@ fn read_single_for_preview(
             cancel,
             hosts::patreon::read_for_preview,
             |link, cancel| {
+                set.open()?;
                 listing::read_any_with_progress(
                     &set.videos(true, password),
                     link,
@@ -1504,6 +1531,7 @@ fn read_single_for_preview(
             },
         )
     } else {
+        set.open()?;
         read_link(
             link,
             cancel,

@@ -41,11 +41,17 @@ pub struct DirectFile {
     pub store_id: Option<String>,
 }
 
-/// Asks a connected browser extension for fresh cookies for `url` (scoped to `store_id` when given). Returns
+/// Asks the extension connected from `browser` (any, when the download doesn't say which it came from) for fresh cookies
+/// for `url` (scoped to `store_id` when given). Returns
 /// `Some(cookie_header)` when a browser answered (`""` when the site has none), or `None` when no browser is
 /// connected or the request timed out / was refused.
 pub trait BrowserCookies: Send + Sync {
-    fn cookies_for(&self, url: &str, store_id: Option<&str>) -> Option<String>;
+    fn cookies_for(
+        &self,
+        url: &str,
+        store_id: Option<&str>,
+        browser: Option<&str>,
+    ) -> Option<String>;
 }
 
 /// A live HTTP `Response` already opened by `browser::look::probe` (and verified strictly the file), held once so an
@@ -837,7 +843,11 @@ fn resolve_subset_headers(job: &JobSpec, direct: &DirectJob) -> HeaderMap {
         });
     if !has_explicit_cookie
         && let Some(cookie_header) = direct.browser_cookies.as_ref().and_then(|source| {
-            source.cookies_for(&direct.file.download_url, direct.file.store_id.as_deref())
+            source.cookies_for(
+                &direct.file.download_url,
+                direct.file.store_id.as_deref(),
+                direct.file.browser.as_deref(),
+            )
         })
     {
         let mut headers = build_request_headers(&direct.headers, direct.preserve_headers);
@@ -1175,7 +1185,11 @@ fn open_response(
         });
     if !has_explicit_cookie
         && let Some(cookie_header) = direct.browser_cookies.as_ref().and_then(|source| {
-            source.cookies_for(&direct.file.download_url, direct.file.store_id.as_deref())
+            source.cookies_for(
+                &direct.file.download_url,
+                direct.file.store_id.as_deref(),
+                direct.file.browser.as_deref(),
+            )
         })
     {
         let mut headers = build_request_headers(&direct.headers, direct.preserve_headers);
@@ -1474,7 +1488,12 @@ mod tests {
     struct StubCookies(Option<String>);
 
     impl BrowserCookies for StubCookies {
-        fn cookies_for(&self, _url: &str, _store_id: Option<&str>) -> Option<String> {
+        fn cookies_for(
+            &self,
+            _url: &str,
+            _store_id: Option<&str>,
+            _browser: Option<&str>,
+        ) -> Option<String> {
             self.0.clone()
         }
     }

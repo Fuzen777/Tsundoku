@@ -421,6 +421,7 @@ fn probe_direct(
                 same_origin
                     .then_some(context.old_store_id.as_deref())
                     .flatten(),
+                None,
             )
         })
     {

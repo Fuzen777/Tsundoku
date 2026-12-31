@@ -124,6 +124,8 @@ export function describePreviewError(error: unknown): ErrorDescription {
       return { message: text.unavailable, detail: error.detail }
     case "signInRequired":
       return { message: describeSignIn(error.site, error.cookies), detail: error.detail }
+    case "browserClosed":
+      return { message: text.browserClosed(error.browser) }
     case "pixivSignInNeeded":
       return { message: error.refused ? text.pixivSignInRefused : text.pixivSignIn }
     case "pixivWarned":

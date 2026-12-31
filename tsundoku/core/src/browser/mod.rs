@@ -26,7 +26,7 @@ pub use self::bridge::{
     ADOPTED_TORRENT_CLEANUP_DELAY, Bridge, BridgeListener, BrowserConnection, BrowserStatus,
     ExtensionAppearance, ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind,
     ExtensionDownloadState, ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast,
-    ResolvedTheme, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink,
+    KnownBrowser, ResolvedTheme, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink,
     magnet_display_name,
 };
 #[cfg(windows)]

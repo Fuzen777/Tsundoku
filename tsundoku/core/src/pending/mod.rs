@@ -36,7 +36,7 @@ use crate::change_notices::{self, ChangeNotices};
 use crate::creator_pictures::Creator;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
-use crate::downloads::{DirectFile, DownloadError, DownloadQueue, TakenDirect};
+use crate::downloads::{DirectFile, DownloadError, DownloadQueue, TakenDirect, same_browser};
 use crate::history::History;
 use crate::listing::saved::{PendingListingSummary, PendingListings, merge_refresh};
 use crate::listing::{self, Listing, ListingKind};
@@ -2068,6 +2068,24 @@ impl PendingLinks {
         self.wake.notify_all();
         self.notify();
         Ok(())
+    }
+
+    /// Reads again the links that waited for `browser` to be open for its sign-in (`PreviewError::BrowserClosed`).
+    pub fn browser_connected(&self, browser: Option<&str>) {
+        let waited: Vec<i64> = lock(&self.state)
+            .entries
+            .iter()
+            .filter(|entry| entry.state == PendingState::Failed)
+            .filter(|entry| {
+                matches!(&entry.error, Some(PreviewError::BrowserClosed { browser: wanted })
+                    if same_browser(Some(wanted), browser))
+            })
+            .map(|entry| entry.id)
+            .collect();
+        for id in waited {
+            // Removed or read meanwhile otherwise.
+            let _ = self.read_again(id);
+        }
     }
 
     /// Folds an incoming video's URL (and any discovered mirrors) into a matching Pending entry instead of creating a

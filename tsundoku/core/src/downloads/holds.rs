@@ -24,6 +24,14 @@ use crate::site_limits::{self, SiteWait, hourly_limit_end, now_ms};
 use crate::sites;
 use crate::sync::lock;
 
+/// Whether a browser that connected is the one waited for. One that isn't named may be any.
+pub(crate) fn same_browser(wanted: Option<&str>, connected: Option<&str>) -> bool {
+    match (wanted, connected) {
+        (Some(wanted), Some(connected)) => wanted.eq_ignore_ascii_case(connected),
+        _ => true,
+    }
+}
+
 /// How often the queue looks for a hold that ended.
 const TICK: Duration = Duration::from_secs(1);
 
@@ -72,7 +80,8 @@ pub struct Recovery {
     /// The passwords Tsundoku knows, tried by themselves since its link was found to need one
     /// (`DownloadQueue::try_next_password`). `None` until then, so a fresh start tries them again.
     pub(super) password_tries: Option<PasswordTries>,
-    /// A taken browser download resumed after a restart needs its browser open for fresh cookies (`Hold::BrowserClosed`).
+    /// It needs a browser open for its sign-in (`Hold::BrowserClosed`): one taken from a browser and resumed after a
+    /// restart, or one whose sign-in is a browser's that only its extension can give (`extension_sign_ins`).
     pub(super) browser_closed: Option<Option<String>>,
 }
 

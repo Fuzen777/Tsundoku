@@ -1231,6 +1231,26 @@ fn a_link_that_couldnt_be_read_can_be_read_again() {
 }
 
 #[test]
+fn a_link_that_waits_for_a_browser_is_read_once_that_one_is_open() {
+    let test = Test::new();
+    let error = PreviewError::BrowserClosed {
+        browser: "Dia".to_owned(),
+    };
+    test.reader.answer(FIRST, Err(error.clone()));
+    test.add(&[FIRST]);
+    test.wait_until_read(FIRST);
+    test.reader.answer(FIRST, Ok(fetched(video_at(FIRST))));
+
+    test.links.browser_connected(Some("Zen"));
+    assert_eq!(test.link(FIRST).unwrap().error, Some(error));
+
+    test.links.browser_connected(Some("Dia"));
+    wait_until("it's read", || {
+        test.state(FIRST) == Some(PendingState::Ready)
+    });
+}
+
+#[test]
 fn links_come_back_after_a_restart() {
     let test = Test::new();
     test.add(&[FIRST]);
@@ -3098,7 +3118,12 @@ fn browser_duplicate_dispatches_to_direct_runner_across_restart_and_cookie_fallb
 
     struct StubCookies(Option<String>);
     impl BrowserCookies for StubCookies {
-        fn cookies_for(&self, _url: &str, _store_id: Option<&str>) -> Option<String> {
+        fn cookies_for(
+            &self,
+            _url: &str,
+            _store_id: Option<&str>,
+            _browser: Option<&str>,
+        ) -> Option<String> {
             self.0.clone()
         }
     }
@@ -3633,7 +3658,12 @@ fn browser_detected_streams_route_through_pending_rules_history_and_queue() {
 
     struct StubCookies;
     impl BrowserCookies for StubCookies {
-        fn cookies_for(&self, _url: &str, store_id: Option<&str>) -> Option<String> {
+        fn cookies_for(
+            &self,
+            _url: &str,
+            store_id: Option<&str>,
+            _browser: Option<&str>,
+        ) -> Option<String> {
             assert_eq!(store_id, Some("firefox-container-3"));
             Some("session=stream_fresh".to_owned())
         }

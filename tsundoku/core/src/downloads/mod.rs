@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 use self::direct_runner::DirectRuntime;
 pub use self::direct_runner::{BrowserCookies, DirectFile, DirectJob, OpenedStream};
 pub(crate) use self::file_runner::free_name;
+pub(crate) use self::holds::same_browser;
 pub use self::holds::{Hold, Recovery};
 use self::holds::{PasswordTries, asked_to_slow_down, watch_holds};
 pub use self::relink::RelinkOptions;
@@ -1986,16 +1987,28 @@ impl DownloadQueue {
         *lock(&self.browser_cookies) = Some(cookies);
     }
 
-    /// Wakes any waiting direct downloads held because the browser was closed (`Hold::BrowserClosed`) once a browser
-    /// reconnects.
-    pub fn browser_connected(&self) {
+    /// Whether a download waits for a browser to be open (`Hold::BrowserClosed`).
+    pub fn waits_for_browser(&self) -> bool {
+        lock(&self.state)
+            .items
+            .iter()
+            .any(|item| item.state == QueueState::Waiting && item.recovery.browser_closed.is_some())
+    }
+
+    /// Wakes the downloads waiting for `browser` to be open (`Hold::BrowserClosed`), and those that don't say which.
+    pub fn browser_connected(&self, browser: Option<&str>) {
         let mut woke = false;
         {
             let mut state = lock(&self.state);
             for item in &mut state.items {
-                if item.state == QueueState::Waiting
-                    && item.recovery.browser_closed.take().is_some()
-                {
+                let waits_for_it = item.state == QueueState::Waiting
+                    && item
+                        .recovery
+                        .browser_closed
+                        .as_ref()
+                        .is_some_and(|wanted| same_browser(wanted.as_deref(), browser));
+                if waits_for_it {
+                    item.recovery.browser_closed = None;
                     woke = true;
                 }
             }
@@ -3915,11 +3928,22 @@ impl DownloadQueue {
                 rule_source: job.rule_cookies.as_ref(),
                 explicit_source: job.cookie_source.as_ref(),
             };
-            job.cookies = browsers::cookies_for_lookup(&lookup, &job.url);
+            // What Tsundoku downloads itself (a file host's files, a browser's download) uses none of it.
+            let uses_a_tool = job.unpack_only.is_none()
+                && (job.post.is_some() || job.direct.is_none() && job.files.is_none());
+            let closed = uses_a_tool
+                .then(|| browsers::closed_browser(&lookup, &job.url))
+                .flatten();
             let id = job.id;
-            let outcome = queue.runner.run(&job, &cancel, &mut |progress| {
-                queue.report_progress(id, progress)
-            });
+            let outcome = match closed {
+                Some(browser) => JobOutcome::NeedsBrowser(Some(browser.display_name().to_owned())),
+                None => {
+                    job.cookies = browsers::cookies_for_lookup(&lookup, &job.url);
+                    queue.runner.run(&job, &cancel, &mut |progress| {
+                        queue.report_progress(id, progress)
+                    })
+                }
+            };
             // Instagram's "rate-limit reached or login required" waits like a slow-down while signed in; the
             // browsers are read here, outside the queue's lock.
             let outcome = match outcome {

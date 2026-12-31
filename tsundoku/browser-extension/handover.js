@@ -964,6 +964,7 @@ function connect({ launch = true } = {}) {
   opened.onDisconnect.addListener(() => {
     const error = opened.error?.message ?? browser.runtime.lastError?.message ?? null
     if (port === opened) {
+      if (app) lookForTsundoku()
       port = null
       app = null
       portNoLaunch = false
@@ -1006,7 +1007,8 @@ async function greet(opened, { noLaunch = false } = {}) {
       isOlderVersion(payload.extension, answer.extension) && !(await loadNewerVersion())
     applyIdleGlobalBadge()
     void refreshActiveStreamBadge()
-    const updates = { lastTake: take, lastHold: hold }
+    const updates = { lastTake: take, lastHold: hold, signIns: answer.signIns === true }
+    void browser.alarms?.clear(LOOK_ALARM)
     if (answer.appearance) {
       currentAppearance = normalizeAppearance(answer.appearance)
       updates[APPEARANCE_STORAGE_KEY] = currentAppearance
@@ -1029,6 +1031,43 @@ async function greet(opened, { noLaunch = false } = {}) {
   } else if (!noLaunch) {
     appError ??= "Tsundoku didn't answer"
   }
+}
+
+// Tsundoku asks a Chromium-based browser for its sign-ins through the extension (`answerSiteCookies`), so it has to be
+// connected without anything happening in the browser. When it isn't, Tsundoku is looked for as the browser starts and
+// as the person comes back to it, and every minute for a while after it closed, as it does to update itself, or for as
+// long as something in it uses this browser's sign-ins. A closed one is never started for that.
+const LOOK_ALARM = 'look-for-tsundoku'
+const LOOK_EVERY_MS = 60_000
+const LOOK_AFTER_CLOSING_MS = 10 * 60_000
+let lastLookAt = 0
+
+function lookForTsundoku() {
+  if (!inChromium) return
+  void browser.storage.session.set({ lookUntil: Date.now() + LOOK_AFTER_CLOSING_MS }).catch(() => null)
+  void browser.alarms.create(LOOK_ALARM, { periodInMinutes: LOOK_EVERY_MS / 60_000 })
+}
+
+async function look() {
+  if (app || Date.now() - lastLookAt < LOOK_EVERY_MS - 5_000) return
+  lastLookAt = Date.now()
+  await reachQuietly()
+}
+
+if (inChromium) {
+  browser.alarms.onAlarm.addListener(async ({ name }) => {
+    if (name !== LOOK_ALARM) return
+    await look()
+    const { signIns } = await browser.storage.local.get('signIns')
+    const { lookUntil } = await browser.storage.session.get('lookUntil')
+    if (app || (!signIns && !(lookUntil > Date.now()))) await browser.alarms.clear(LOOK_ALARM)
+  })
+  browser.runtime.onStartup.addListener(lookForTsundoku)
+  browser.runtime.onStartup.addListener(() => void look())
+  browser.tabs.onActivated.addListener(() => void look())
+  browser.windows.onFocusChanged.addListener((windowId) => {
+    if (windowId !== browser.windows.WINDOW_ID_NONE) void look()
+  })
 }
 
 /** Connects quietly without ever launching a closed Tsundoku (used when opening the popup). */
@@ -1220,6 +1259,29 @@ function fromApp(opened, message) {
     return
   }
   if (message.type === 'getCookies') void answerCookies(opened, message)
+  if (message.type === 'getSiteCookies') void answerSiteCookies(opened, message)
+}
+
+/**
+ * Every cookie of some domains, for what the person set to use this browser's sign-in in Tsundoku. Only a Chromium-based
+ * browser gives them, as Tsundoku can't read its files; Tsundoku keeps none.
+ */
+async function answerSiteCookies(opened, message) {
+  let cookies = []
+  let refused = inChromium ? null : "Tsundoku reads this browser's sign-ins itself"
+  try {
+    if (!refused) {
+      const found = await Promise.all((message.domains ?? []).map((domain) => browser.cookies.getAll({ domain })))
+      cookies = found.flat()
+    }
+  } catch (error) {
+    refused = String(error?.message ?? error)
+  }
+  try {
+    opened.postMessage({ replyTo: message.id, cookies, refused })
+  } catch {
+    // Tsundoku left meanwhile.
+  }
 }
 
 /** A site's cookies for Tsundoku, from the container it names: only for a site a download was offered from. */

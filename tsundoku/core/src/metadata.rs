@@ -475,6 +475,10 @@ pub enum PreviewError {
         #[serde(default)]
         cookies: SignInCookies,
     },
+    /// The browser picked for the link's sign-in, which only it can give (`extension_sign_ins`), is closed. What needed
+    /// it goes on by itself once it's open.
+    #[error("{browser} is closed, and its sign-in is used here")]
+    BrowserClosed { browser: String },
     /// Pixiv, which needs Tsundoku's own sign-in (Settings → Sign-Ins, `pixiv_account`) rather than a browser's
     /// cookies: none yet, or Pixiv refused the one kept (`refused`), as after a password change.
     #[error("Pixiv needs Tsundoku signed in to it")]

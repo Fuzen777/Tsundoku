@@ -22,6 +22,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::debug_log::{self, Area};
+use crate::extension_sign_ins;
 use crate::metadata::{PreviewError, SignInCookies};
 use crate::process::ProgramCommand;
 use crate::settings::CookiesBrowser;
@@ -424,8 +425,9 @@ const FIREFOX_FOLDERS: [(CookiesBrowser, &str); 5] = [
     (CookiesBrowser::Waterfox, "Waterfox"),
 ];
 
-/// Where each Chromium browser keeps its `User Data` folder, under `%LOCALAPPDATA%`.
-const CHROMIUM_FOLDERS: [(CookiesBrowser, &str); 5] = [
+/// Where each Chromium browser keeps its `User Data` folder, under `%LOCALAPPDATA%`. Dia is a packaged app, which has a
+/// private one.
+const CHROMIUM_FOLDERS: [(CookiesBrowser, &str); 6] = [
     (CookiesBrowser::Chrome, "Google/Chrome/User Data"),
     (CookiesBrowser::Edge, "Microsoft/Edge/User Data"),
     (
@@ -434,6 +436,10 @@ const CHROMIUM_FOLDERS: [(CookiesBrowser, &str); 5] = [
     ),
     (CookiesBrowser::Vivaldi, "Vivaldi/User Data"),
     (CookiesBrowser::Chromium, "Chromium/User Data"),
+    (
+        CookiesBrowser::Dia,
+        "Packages/TheBrowserCompany.Dia_ttt1ap7aakyb4/LocalCache/Local/Dia/User Data",
+    ),
 ];
 
 /// Every browser profile with a cookie database, Firefox's family first.
@@ -758,6 +764,7 @@ pub fn browser_named(name: &str) -> Option<CookiesBrowser> {
         "opera" => Some(CookiesBrowser::Opera),
         "vivaldi" => Some(CookiesBrowser::Vivaldi),
         "chromium" => Some(CookiesBrowser::Chromium),
+        "dia" => Some(CookiesBrowser::Dia),
         _ => None,
     }
 }
@@ -1204,8 +1211,25 @@ pub fn available_cookie_sources_in(profiles: &[BrowserProfile]) -> Vec<Discovere
             .then_with(|| a.id().cmp(&b.id()))
     });
 
-    let mut sources = Vec::new();
+    let mut sources: Vec<DiscoveredCookieSource> = Vec::new();
     for profile in sorted {
+        // The extension answers for the browser, whichever profile it's in.
+        if extension_sign_ins::answers_for(profile.browser) {
+            let source = CookieSource {
+                browser: Some(profile.browser),
+                ..CookieSource::default()
+            };
+            if !sources.iter().any(|listed| listed.source == source) {
+                sources.push(DiscoveredCookieSource {
+                    source,
+                    profile_name: String::new(),
+                    container_name: None,
+                    container_color: None,
+                    is_default_profile: true,
+                });
+            }
+            continue;
+        }
         let profile_id = profile.id();
         let count = name_counts
             .get(&(profile.browser, profile.name.to_ascii_lowercase()))
@@ -1522,7 +1546,10 @@ pub fn choose_cookie_target<'a>(
         let only = (choice != CookiesBrowser::Automatic).then_some(choice);
         let candidates: Vec<&BrowserProfile> = profiles
             .iter()
-            .filter(|profile| only.is_none_or(|browser| profile.browser == browser))
+            .filter(|profile| match only {
+                Some(browser) => profile.browser == browser,
+                None => profile.browser != CookiesBrowser::Dia,
+            })
             .collect();
         let wanted_ctx = firefox_container_id(override_source.container.as_deref());
         let explicit_default =
@@ -1575,7 +1602,11 @@ pub fn choose_cookie_target<'a>(
     let only = (choice != CookiesBrowser::Automatic).then_some(choice);
     let candidates: Vec<&BrowserProfile> = profiles
         .iter()
-        .filter(|profile| only.is_none_or(|browser| profile.browser == browser))
+        .filter(|profile| match only {
+            Some(browser) => profile.browser == browser,
+            // Only read through its extension, once it's picked.
+            None => profile.browser != CookiesBrowser::Dia,
+        })
         .collect();
 
     freshest_in_candidates(&candidates, &domains, site, &read)
@@ -1710,9 +1741,57 @@ fn site_sign_in_attribution(entry: &SiteSignIn) -> CookieAttribution {
     }
 }
 
+/// The browser picked for `link` whose sign-in only Tsundoku's extension in it can give (`extension_sign_ins`), if it's
+/// one of those: the one its own source names, or Settings' when no sign-in of Tsundoku's own comes before it.
+/// Automatic never asks one, nor does a link to Pixiv or Fanbox, which are read with Tsundoku's own sign-in.
+pub fn asked_browser(lookup: &CookieLookup<'_>, link: &str) -> Option<CookiesBrowser> {
+    if sites::host(link).is_some_and(|host| {
+        ["pixiv.net", "fanbox.cc"]
+            .iter()
+            .any(|own| sites::on_domain(&host, own))
+    }) {
+        return None;
+    }
+    let picked = match effective_override(lookup, link) {
+        Some(source) => source.browser,
+        None if site_accounts::has_for_link(link) => None,
+        None => lookup.global_choice,
+    };
+    picked.filter(|browser| extension_sign_ins::answers_for(*browser))
+}
+
+/// The browser `link` waits for: picked for it, and closed (`asked_browser`).
+pub fn closed_browser(lookup: &CookieLookup<'_>, link: &str) -> Option<CookiesBrowser> {
+    asked_browser(lookup, link).filter(|browser| !extension_sign_ins::is_open(*browser))
+}
+
 /// Resolves both `CookieAuth` and visible `CookieAttribution` for `link` using strict precedence:
 /// `explicit_source > rule_source > site_sources > Built-In Site Sign-In > Automatic (global_choice)`.
 pub fn resolve_cookies(lookup: &CookieLookup<'_>, link: &str) -> Option<ResolvedCookies> {
+    if let Some(browser) = asked_browser(lookup, link) {
+        let auth = extension_sign_ins::auth_for(browser, link);
+        debug_log::write(
+            Area::Browser,
+            format_args!(
+                "Asked {} for its sign-in to {}: {}",
+                browser.display_name(),
+                sites::host(link).unwrap_or_else(|| "link".to_owned()),
+                if auth.is_some() { "found" } else { "none" }
+            ),
+        );
+        return Some(ResolvedCookies {
+            auth: auth?,
+            attribution: Some(CookieAttribution {
+                source: CookieSource {
+                    browser: Some(browser),
+                    ..CookieSource::default()
+                },
+                profile_name: String::new(),
+                container_name: None,
+                container_color: None,
+            }),
+        });
+    }
     let started = debug_log::writing().then(Instant::now);
     let trace_profiles = debug_log::verbose();
     let profiles = BrowserRoots::of_this_user()
@@ -1914,6 +1993,15 @@ fn slow_down_if(error: PreviewError, link: &str, signed_in: impl FnOnce() -> boo
 
 /// Whether the resolved browser/profile/container or built-in sign-in is signed in to `link`'s site.
 pub fn sign_in_state_for_lookup(lookup: &CookieLookup<'_>, link: &str) -> SignInCookies {
+    if let Some(browser) = asked_browser(lookup, link) {
+        return if sites::sign_in_site(link).is_none() {
+            SignInCookies::Unknown
+        } else if extension_sign_ins::has_sign_in(browser, link) {
+            SignInCookies::SignedIn
+        } else {
+            SignInCookies::NotSignedIn
+        };
+    }
     let profiles = BrowserRoots::of_this_user()
         .map(|roots| find_profiles(&roots))
         .unwrap_or_default();
@@ -1997,7 +2085,10 @@ fn sign_in_state_with(
 
     let signed_in = profiles
         .iter()
-        .filter(|profile| wanted_browser.is_none_or(|browser| profile.browser == browser))
+        .filter(|profile| match wanted_browser {
+            Some(browser) => profile.browser == browser,
+            None => profile.browser != CookiesBrowser::Dia,
+        })
         .filter(|profile| {
             wanted_profile.as_deref().is_none_or(|wanted| {
                 profile.id().eq_ignore_ascii_case(wanted)
@@ -2032,6 +2123,63 @@ fn sign_in_state_among(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dia_is_asked_through_its_extension_and_never_by_automatic() {
+        let none = HashMap::new();
+        let dia = CookieSource::from_parts(Some(CookiesBrowser::Dia), None, None);
+        let lookup = |global_choice, explicit_source| CookieLookup {
+            global_choice,
+            site_sources: &none,
+            rule_source: None,
+            explicit_source,
+        };
+        let link = "https://example.com/members/1";
+        let picked = lookup(Some(CookiesBrowser::Automatic), dia.as_ref());
+        assert_eq!(asked_browser(&picked, link), Some(CookiesBrowser::Dia));
+        // Nothing asks it here, as when it's closed: what needs it waits, rather than going on without a sign-in.
+        assert_eq!(closed_browser(&picked, link), Some(CookiesBrowser::Dia));
+        assert_eq!(resolve_cookies(&picked, link), None);
+        let in_settings = lookup(Some(CookiesBrowser::Dia), None);
+        assert_eq!(asked_browser(&in_settings, link), Some(CookiesBrowser::Dia));
+        for own in [
+            "https://www.pixiv.net/artworks/1",
+            "https://someone.fanbox.cc/posts/1",
+        ] {
+            assert_eq!(asked_browser(&in_settings, own), None, "{own}");
+        }
+
+        let automatic = lookup(Some(CookiesBrowser::Automatic), None);
+        assert_eq!(asked_browser(&automatic, link), None);
+        let profile = |browser, name: &str| BrowserProfile {
+            browser,
+            name: name.to_owned(),
+            path: PathBuf::from(name),
+            default: true,
+        };
+        let profiles = [
+            profile(CookiesBrowser::Dia, "Default"),
+            profile(CookiesBrowser::Zen, "Main"),
+        ];
+        let read = |profile: &BrowserProfile, _: &[String]| {
+            Ok(vec![CookieUse {
+                host: "example.com".to_owned(),
+                name: "sid".to_owned(),
+                last_used: if profile.browser == CookiesBrowser::Dia {
+                    9
+                } else {
+                    1
+                },
+                context_id: None,
+            }])
+        };
+        let (chosen, ..) = choose_cookie_target(&profiles, &automatic, link, read).unwrap();
+        assert_eq!(chosen.browser, CookiesBrowser::Zen);
+
+        let listed = available_cookie_sources_in(&profiles[..1]);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(Some(&listed[0].source), dia.as_ref(), "Dia as a whole");
+    }
 
     #[test]
     fn instagrams_rate_limit_or_login_is_a_slow_down_when_signed_in() {

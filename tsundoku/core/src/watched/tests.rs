@@ -750,6 +750,27 @@ fn downloading_queues_the_picked_and_skips_the_rest() {
 }
 
 #[test]
+fn a_check_that_waits_for_a_browser_runs_once_that_one_is_open() {
+    let test = Test::new();
+    let id = test.add(&["a"], FirstItems::FromNow);
+    *lock(&test.reader.failure) = Some(PreviewError::BrowserClosed {
+        browser: "Dia".to_owned(),
+    });
+    test.check(id);
+    *lock(&test.reader.failure) = None;
+    test.reader.lists(&["b", "a"]);
+
+    test.sources.browser_connected(Some("Zen"));
+    assert!(test.source(id).last_error.is_some());
+
+    test.sources.browser_connected(Some("Dia"));
+    wait_until("it's checked again", || {
+        test.source(id).last_error.is_none()
+    });
+    assert_eq!(ids(&test.source(id).new_items), ["b"]);
+}
+
+#[test]
 fn a_failed_check_keeps_its_error_until_one_works() {
     let test = Test::new();
     let id = test.add(&["a"], FirstItems::FromNow);
