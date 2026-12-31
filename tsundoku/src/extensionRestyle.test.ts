@@ -3,7 +3,7 @@ import {
   CHECK_CHUNK_SIZE,
   DEFAULT_RESTYLE_STYLE,
   MIN_MEDIA_SIZE,
-  STATUS_TITLES,
+  STATE_TITLES,
   buildStyleCss,
   chunkUrls,
   isHostPaused,
@@ -44,9 +44,16 @@ interface Box {
   bottom: number
 }
 
+interface Mark {
+  status: "downloaded" | "queued"
+  state: "downloaded" | "pending" | "downloading" | "needs-you"
+  progress?: number | null
+}
+
 interface OverlayManager {
   setStyle: (style: Record<string, string | boolean>) => void
-  setTarget: (mediaEl: unknown, ownerEl: unknown, status: "downloaded" | "queued") => void
+  setTarget: (mediaEl: unknown, ownerEl: unknown, mark: Mark) => void
+  setProgress: (ownerEl: unknown, progress: number | null) => void
   removeTarget: (mediaEl: unknown) => void
   removeOwner: (ownerEl: unknown) => void
   pruneDisconnected: () => number
@@ -105,15 +112,6 @@ interface RestyleOverlayApi {
     minSize?: number
     style?: Record<string, string | boolean>
   }) => OverlayManager
-  diffCanonicalStatuses: (
-    trackedUrls: Iterable<string>,
-    previousCache: Map<string, "downloaded" | "queued" | null>,
-    incomingStatuses: Record<string, unknown>,
-  ) => {
-    toStamp: Array<{ url: string; status: "downloaded" | "queued" }>
-    toUnmark: string[]
-    unchanged: string[]
-  }
   createVisibilityRefreshController: (args: {
     isVisible: () => boolean
     isActive: () => boolean
@@ -211,10 +209,7 @@ describe("extension restyle helpers", () => {
     expect(mergeStatus(null, "queued")).toBe("queued")
     expect(mergeStatus("queued", "downloaded")).toBe("downloaded")
     expect(mergeStatus("downloaded", "queued")).toBe("downloaded")
-    expect(STATUS_TITLES).toEqual({
-      downloaded: "Downloaded in Tsundoku",
-      queued: "In Tsundoku",
-    })
+    expect(Object.keys(STATE_TITLES)).toEqual(["downloaded", "pending", "downloading", "needs-you"])
   })
 
   it("styles the page only with dimming and tints, never anything that moves it", () => {
@@ -695,7 +690,7 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       const owner = createMockEl("A")
       const img = createMockEl("IMG", { left: 24, top: 36, width: 240, height: 140 })
 
-      manager.setTarget(img, owner, "downloaded")
+      manager.setTarget(img, owner, { status: "downloaded", state: "downloaded" })
       expect(manager.size()).toBe(1)
       expect(img.getAttribute(overlayApi.MEDIA_MARKER_ATTR)).toBe("1")
       expect(rootEl.children.length).toBe(1)
@@ -739,8 +734,24 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       expect(winListeners.get("scroll")?.size ?? 0).toBe(0)
 
       img.isConnected = true
-      manager.setTarget(img, owner, "queued")
+      manager.setTarget(img, owner, { status: "queued", state: "downloading", progress: 0.5 })
       expect(manager.size()).toBe(1)
+      manager.syncNow()
+      const downloading = rootEl.children[0].shadowChildren[1].children[0]
+      expect(downloading.getAttribute("data-tone")).toBe("queued")
+      const badge = downloading.children[0].children[0]
+      const ring = badge.children[0].children[1]
+      expect(ring.getAttribute("stroke-dasharray")).toBe("31.42 62.83")
+      manager.setProgress(owner, 1)
+      expect(ring.getAttribute("stroke-dasharray")).toBe("62.83 62.83")
+      expect(badge.getAttribute("data-turns")).toBe("0")
+      manager.setProgress(owner, null)
+      expect(badge.getAttribute("data-turns")).toBe("1")
+
+      manager.setTarget(img, owner, { status: "queued", state: "needs-you" })
+      manager.syncNow()
+      expect(downloading.getAttribute("data-tone")).toBe("needs-you")
+      expect(badge.getAttribute("data-turns")).toBe("0")
       manager.clear()
       expect(manager.size()).toBe(0)
       expect(img.getAttribute(overlayApi.MEDIA_MARKER_ATTR)).toBeNull()
@@ -775,33 +786,6 @@ describe("extension restyle overlay geometry and lifecycle", () => {
     expect(partitionRestyleTabs(tabs, activeSettings)).toEqual({
       activeTabIds: [1],
       hiddenTabIds: [2, 6],
-    })
-  })
-
-  it("diffs canonical statuses for additions, upgrades, downgrades, and live unmarking", () => {
-    const previous = new Map<string, "downloaded" | "queued" | null>([
-      ["https://a.test/new", null],
-      ["https://a.test/upgrade", "queued"],
-      ["https://a.test/downgrade", "downloaded"],
-      ["https://a.test/removed-q", "queued"],
-      ["https://a.test/removed-d", "downloaded"],
-      ["https://a.test/same-d", "downloaded"],
-      ["https://a.test/same-none", null],
-    ])
-    const incoming = {
-      "https://a.test/new": "queued",
-      "https://a.test/upgrade": "downloaded",
-      "https://a.test/downgrade": "queued",
-      "https://a.test/same-d": "downloaded",
-    }
-    expect(overlayApi.diffCanonicalStatuses(previous.keys(), previous, incoming)).toEqual({
-      toStamp: [
-        { url: "https://a.test/new", status: "queued" },
-        { url: "https://a.test/upgrade", status: "downloaded" },
-        { url: "https://a.test/downgrade", status: "queued" },
-      ],
-      toUnmark: ["https://a.test/removed-q", "https://a.test/removed-d"],
-      unchanged: ["https://a.test/same-d", "https://a.test/same-none"],
     })
   })
 

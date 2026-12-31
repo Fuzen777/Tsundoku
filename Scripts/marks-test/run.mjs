@@ -34,6 +34,9 @@ const HEAD = `<script>
   const makeShadow = Element.prototype.attachShadow
   Element.prototype.attachShadow = function (options) { return makeShadow.call(this, { ...options, mode: 'open' }) }
   window.__changed = []
+  window.__heard = []
+  window.__sent = {}
+  window.__running = 0
   window.__style = { images: 'outline', imagesBadge: true, links: 'tint', linksBadge: true }
   window.__config = () => window.__restyle.then(({ buildStyleCss }) => window.__style
     ? { active: true, style: window.__style, styleCss: buildStyleCss(window.__style), customCss: '' }
@@ -46,15 +49,31 @@ const HEAD = `<script>
         await window.__ready
         const statuses = {}
         const works = {}
+        const marks = {}
         for (const url of message.urls) {
-          const known = /\\/work\\/([dq])-/.exec(url)
+          if (window.__sent[url]) {
+            statuses[url] = 'queued'
+            marks[url] = window.__sent[url]
+            continue
+          }
+          const [, known] = /\\/work\\/([dqrna])-/.exec(url) ?? []
           if (!known) continue
-          statuses[url] = known[1] === 'd' ? 'downloaded' : 'queued'
+          statuses[url] = known === 'd' ? 'downloaded' : 'queued'
+          if (known === 'r') {
+            // A download that goes on each time it's asked about, then is done.
+            window.__running = Math.min(1, window.__running + 0.2)
+            if (window.__running === 1) statuses[url] = 'downloaded'
+            else marks[url] = { state: 'downloading', progress: window.__running }
+          } else if (known === 'a') {
+            marks[url] = { state: 'downloading' }
+          } else {
+            marks[url] = { state: { d: 'downloaded', q: 'pending', n: 'needs-you' }[known] }
+          }
           works[url] = 'test:' + new URL(url).pathname
         }
-        return { statuses, works }
+        return { statuses, works, marks }
       },
-      onMessage: { addListener() {} },
+      onMessage: { addListener: (listener) => window.__heard.push(listener) },
     },
     storage: {
       local: { get: async () => ({ restyleEnabled: true }) },
@@ -98,6 +117,8 @@ const FOOT = `<script type="module">
 </script>`
 
 function serve() {
+  /** What each browser still waits for. */
+  const late = new Map()
   const server = http.createServer((request, response) => {
     const { pathname } = new URL(request.url, 'http://127.0.0.1')
     const answer = (type, body, status = 200) => {
@@ -113,8 +134,13 @@ function serve() {
       return answer('text/javascript', fs.readFileSync(path.join(extension, path.basename(pathname))))
     }
     if (pathname === '/pic.svg') return answer('image/svg+xml', PICTURE)
-    // Late enough for the cases that look at a picture on its way.
-    if (pathname === '/slow.svg') return setTimeout(() => answer('image/svg+xml', PICTURE), 6000)
+    // A picture on its way until the cases ask for it.
+    const browser = request.headers['user-agent']
+    if (pathname === '/slow.svg') return void late.set(browser, () => answer('image/svg+xml', PICTURE))
+    if (pathname === '/release') {
+      late.get(browser)?.()
+      return answer('text/plain', '')
+    }
     return answer('text/plain', 'Not here', 404)
   })
   return new Promise((resolve) => server.listen(Number(flag('--port') ?? 0), '127.0.0.1', () => resolve(server)))

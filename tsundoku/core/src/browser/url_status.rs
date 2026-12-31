@@ -2,13 +2,14 @@
 //! page restyling (`downloaded` > `queued`). Never launches Tsundoku when closed.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
-use crate::downloads::{DownloadQueue, QueueItem, QueueState};
+use crate::downloads::{DownloadQueue, Hold, QueueItem, QueueState};
 use crate::history::History;
-use crate::pending::{PendingLink, PendingLinks};
+use crate::pending::{PendingLink, PendingLinks, PendingState};
 use crate::sites;
 use crate::torrents::links::MagnetLink;
 use crate::torrents::{self, Torrent, TorrentState, Torrents};
@@ -61,15 +62,191 @@ pub enum UrlStatus {
     Queued,
 }
 
+/// What is happening to a link that's in Tsundoku. When several of its downloads differ, the last one here wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkState {
+    /// It waits in Pending, Downloads or Torrents.
+    Pending,
+    /// It's paused, it failed, or it waits for something only the person can give, such as a password.
+    NeedsYou,
+    Downloading,
+    Downloaded,
+}
+
+/// A link's state, and how far its download is.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkMark {
+    pub state: LinkState,
+    /// From 0 to 1 while it downloads, when it's known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f64>,
+}
+
+impl LinkMark {
+    fn new(state: LinkState) -> Self {
+        Self {
+            state,
+            progress: None,
+        }
+    }
+
+    fn downloading(progress: Option<f64>) -> Self {
+        Self {
+            state: LinkState::Downloading,
+            progress: progress
+                .filter(|fraction| fraction.is_finite())
+                .map(|fraction| fraction.clamp(0.0, 1.0)),
+        }
+    }
+
+    fn of_pending(state: PendingState) -> Self {
+        Self::new(match state {
+            PendingState::Failed | PendingState::NeedsPassword => LinkState::NeedsYou,
+            PendingState::Waiting
+            | PendingState::Reading
+            | PendingState::Ready
+            | PendingState::NeedsPicking => LinkState::Pending,
+        })
+    }
+
+    /// `None` once it's done: History says whether it's still there.
+    fn of_download(item: &QueueItem) -> Option<Self> {
+        Some(match item.state {
+            QueueState::Done => return None,
+            QueueState::Running => Self::downloading(
+                item.progress
+                    .as_ref()
+                    .and_then(|progress| progress.fraction),
+            ),
+            QueueState::Stopped | QueueState::Failed => Self::new(LinkState::NeedsYou),
+            QueueState::Waiting => Self::new(match &item.hold {
+                Some(
+                    Hold::BrowserCheck { .. } | Hold::NeedsPassword { .. } | Hold::PixivWarning,
+                ) => LinkState::NeedsYou,
+                _ => LinkState::Pending,
+            }),
+        })
+    }
+
+    /// `None` once its files are complete: History says whether they're still there.
+    fn of_torrent(torrent: &Torrent) -> Option<Self> {
+        Some(match torrent.state {
+            TorrentState::Finished | TorrentState::Seeding | TorrentState::FilesMissing => {
+                return None;
+            }
+            TorrentState::Checking | TorrentState::Downloading => {
+                Self::downloading(torrent.progress.as_ref().and_then(|progress| {
+                    if torrent.state == TorrentState::Checking {
+                        progress.checked.map(f64::from)
+                    } else {
+                        (progress.wanted > 0)
+                            .then_some(progress.done as f64 / progress.wanted as f64)
+                    }
+                }))
+            }
+            TorrentState::Stopped | TorrentState::NeedsAttention => Self::new(LinkState::NeedsYou),
+            TorrentState::GettingFileList
+            | TorrentState::Ready
+            | TorrentState::Waiting
+            | TorrentState::Moving => Self::new(LinkState::Pending),
+        })
+    }
+}
+
 /// What Tsundoku knows of the links on a page, for Page Restyling.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageCheck {
     /// The links that are in Tsundoku.
     pub statuses: HashMap<String, UrlStatus>,
+    /// The same links, with their state in full.
+    pub marks: HashMap<String, LinkMark>,
     /// What each link leads to, the same for every address of one work: for those in Tsundoku, and for those a site
     /// known here gives an ID to, in Tsundoku or not.
     pub works: HashMap<String, String>,
+}
+
+/// What's in Pending, Downloads and Torrents, by each way a link can name it.
+#[derive(Default)]
+struct Queued {
+    hashes: HashMap<String, LinkMark>,
+    site_ids: HashMap<(String, String), LinkMark>,
+    exact: HashMap<String, LinkMark>,
+    canonical: HashMap<String, LinkMark>,
+}
+
+/// Keeps `mark` under `key`, unless what's there wins over it.
+fn keep<K: Eq + Hash>(marks: &mut HashMap<K, LinkMark>, key: K, mark: LinkMark) {
+    marks
+        .entry(key)
+        .and_modify(|kept| {
+            if mark.state > kept.state {
+                *kept = mark;
+            }
+        })
+        .or_insert(mark);
+}
+
+impl Queued {
+    fn add_site_id(&mut self, site: &str, id: &str, mark: LinkMark) {
+        if site.is_empty() || id.is_empty() {
+            return;
+        }
+        if site == torrents::SITE {
+            self.add_hash(id, mark);
+        } else {
+            keep(&mut self.site_ids, (site.to_owned(), id.to_owned()), mark);
+        }
+    }
+
+    fn add_hash(&mut self, hash: &str, mark: LinkMark) {
+        keep(&mut self.hashes, hash.to_ascii_lowercase(), mark);
+    }
+
+    /// A page's or a file's address, or a magnet link.
+    fn add_url(&mut self, url: &str, mark: LinkMark) {
+        for hash in magnet_hashes(url) {
+            self.add_hash(&hash, mark);
+        }
+        if let Some((site, id)) = extract_site_id(url) {
+            self.add_site_id(&site, &id, mark);
+        }
+        self.add_file_url(url, mark);
+    }
+
+    /// An address only the file itself has.
+    fn add_file_url(&mut self, url: &str, mark: LinkMark) {
+        if let Some(exact) = normalize_exact_url(url) {
+            keep(&mut self.exact, exact, mark);
+        }
+        if let Some(canonical) = normalize_canonical_url(url) {
+            keep(&mut self.canonical, canonical, mark);
+        }
+    }
+
+    fn mark_of(&self, candidate: &Candidate) -> Option<LinkMark> {
+        candidate
+            .hashes
+            .iter()
+            .filter_map(|hash| self.hashes.get(hash))
+            .chain(
+                candidate
+                    .site_id
+                    .as_ref()
+                    .and_then(|pair| self.site_ids.get(pair)),
+            )
+            .chain(candidate.exact.as_ref().and_then(|url| self.exact.get(url)))
+            .chain(
+                candidate
+                    .canonical
+                    .as_ref()
+                    .and_then(|url| self.canonical.get(url)),
+            )
+            .max_by_key(|mark| mark.state)
+            .copied()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -453,84 +630,48 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         }
     }
 
-    let mut queued_site_ids = HashSet::new();
-    let mut queued_hashes = HashSet::new();
-    let mut queued_exact = HashSet::new();
-    let mut queued_canonical = HashSet::new();
-
+    let mut queued = Queued::default();
     for item in pending {
-        index_any_url(
-            &item.link,
-            &mut queued_hashes,
-            &mut queued_site_ids,
-            &mut queued_exact,
-            &mut queued_canonical,
-        );
+        let mark = LinkMark::of_pending(item.state);
+        queued.add_url(&item.link, mark);
         if let Some(preview) = &item.preview {
             let video = &preview.video;
-            if !video.site.is_empty() && !video.video_id.is_empty() {
-                queued_site_ids.insert((video.site.clone(), video.video_id.clone()));
-            }
-            index_http_or_site(
-                &video.url,
-                &mut queued_site_ids,
-                &mut queued_exact,
-                &mut queued_canonical,
-            );
-            if let Some(thumb) = &video.thumbnail_url {
-                index_http_only(thumb, &mut queued_exact, &mut queued_canonical);
+            queued.add_site_id(&video.site, &video.video_id, mark);
+            queued.add_url(&video.url, mark);
+            if let Some(thumbnail) = &video.thumbnail_url {
+                queued.add_file_url(thumbnail, mark);
             }
         }
     }
-
     for item in queue {
-        if item.state == QueueState::Done {
+        let Some(mark) = LinkMark::of_download(item) else {
             continue;
-        }
+        };
         let video = &item.video;
-        if !video.site.is_empty() && !video.video_id.is_empty() {
-            if video.site == torrents::SITE {
-                queued_hashes.insert(video.video_id.to_ascii_lowercase());
-            } else {
-                queued_site_ids.insert((video.site.clone(), video.video_id.clone()));
-            }
-        }
-        index_http_or_site(
-            &video.url,
-            &mut queued_site_ids,
-            &mut queued_exact,
-            &mut queued_canonical,
-        );
-        if let Some(thumb) = &video.thumbnail_url {
-            index_http_only(thumb, &mut queued_exact, &mut queued_canonical);
+        queued.add_site_id(&video.site, &video.video_id, mark);
+        queued.add_url(&video.url, mark);
+        if let Some(thumbnail) = &video.thumbnail_url {
+            queued.add_file_url(thumbnail, mark);
         }
         if let Some(direct) = &item.direct {
-            index_http_only(
-                &direct.download_url,
-                &mut queued_exact,
-                &mut queued_canonical,
-            );
+            queued.add_file_url(&direct.download_url, mark);
         }
     }
-
     for torrent in torrents {
-        if matches!(
-            torrent.state,
-            TorrentState::Finished | TorrentState::Seeding | TorrentState::FilesMissing
-        ) {
+        let Some(mark) = LinkMark::of_torrent(torrent) else {
             continue;
-        }
+        };
         for hash in torrent
             .info_hash
             .iter()
             .chain(torrent.v1_hash.iter())
             .chain(torrent.v2_hash.iter())
         {
-            queued_hashes.insert(hash.to_ascii_lowercase());
+            queued.add_hash(hash, mark);
         }
         if let Some(link) = &torrent.link {
             for hash in magnet_hashes(link) {
-                queued_hashes.insert(hash);
+                queued.add_hash(&hash, mark);
             }
         }
     }
@@ -554,53 +695,29 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
                 .canonical
                 .as_ref()
                 .is_some_and(|url| downloaded_canonical.contains(url));
-        let is_queued = !is_downloaded
-            && (candidate
-                .hashes
-                .iter()
-                .any(|hash| queued_hashes.contains(hash))
-                || candidate
-                    .site_id
-                    .as_ref()
-                    .is_some_and(|pair| queued_site_ids.contains(pair))
-                || candidate
-                    .exact
-                    .as_ref()
-                    .is_some_and(|url| queued_exact.contains(url))
-                || candidate
-                    .canonical
-                    .as_ref()
-                    .is_some_and(|url| queued_canonical.contains(url)));
-        let status = match (is_downloaded, is_queued) {
-            (true, _) => Some(UrlStatus::Downloaded),
-            (false, true) => Some(UrlStatus::Queued),
-            (false, false) => None,
+        let mark = if is_downloaded {
+            Some(LinkMark::new(LinkState::Downloaded))
+        } else {
+            queued.mark_of(&candidate)
         };
         let work = known_work.or_else(|| {
-            status?;
+            mark?;
             candidate.canonical.or(candidate.exact)
         });
         if let Some(work) = work {
             result.works.insert(candidate.raw.clone(), work);
         }
-        if let Some(status) = status {
-            result.statuses.insert(candidate.raw, status);
+        if let Some(mark) = mark {
+            let status = if is_downloaded {
+                UrlStatus::Downloaded
+            } else {
+                UrlStatus::Queued
+            };
+            result.statuses.insert(candidate.raw.clone(), status);
+            result.marks.insert(candidate.raw, mark);
         }
     }
     result
-}
-
-fn index_any_url(
-    url: &str,
-    hashes: &mut HashSet<String>,
-    site_ids: &mut HashSet<(String, String)>,
-    exact: &mut HashSet<String>,
-    canonical: &mut HashSet<String>,
-) {
-    for hash in magnet_hashes(url) {
-        hashes.insert(hash);
-    }
-    index_http_or_site(url, site_ids, exact, canonical);
 }
 
 fn index_http_or_site(
@@ -731,10 +848,9 @@ mod tests {
 
     use super::*;
     use crate::database::Database;
-    use crate::downloads::{DirectFile, FolderFrom};
+    use crate::downloads::{DirectFile, DownloadProgress, DownloadStage, FolderFrom};
     use crate::history::NewDownload;
     use crate::metadata::{DirectDetails, FileContents, VideoInfo};
-    use crate::pending::PendingState;
     use crate::presets::built_in_presets;
     use crate::preview::VideoPreview;
     use crate::rules::DownloadKind;
@@ -764,6 +880,74 @@ mod tests {
             trackers: Vec::new(),
             direct: None,
             checksum: None,
+        }
+    }
+
+    fn sample_pending(id: i64, link: &str) -> PendingLink {
+        PendingLink {
+            id,
+            link: link.to_owned(),
+            state: PendingState::Waiting,
+            preview: None,
+            error: None,
+            preset_id: None,
+            folder: None,
+            rule_id: None,
+            start_when_read: false,
+            added_at: 2,
+            caught: false,
+            from_file: false,
+            from_page: false,
+            hold: None,
+            listing: None,
+            creator: None,
+            creator_picture: None,
+            saved_listing: None,
+            custom_name: None,
+            prefetch_state: None,
+            prefetch_error: None,
+            load_more_state: None,
+            load_more_error: None,
+            package_id: None,
+            cookie_source: None,
+            removed_before: false,
+            mirrors: Vec::new(),
+        }
+    }
+
+    fn sample_queue_item(id: i64, video: VideoInfo) -> QueueItem {
+        QueueItem {
+            id,
+            video,
+            preset: Some(built_in_presets()[0].clone()),
+            folder: "out".to_owned(),
+            folder_chosen: false,
+            rule_id: None,
+            folder_from: Some(FolderFrom::DownloadFolder),
+            source: None,
+            file_name: None,
+            custom_name: None,
+            original_title: None,
+            move_when_done: None,
+            state: QueueState::Waiting,
+            overwrite: false,
+            added_at: 2,
+            result: None,
+            error: None,
+            progress: None,
+            hold: None,
+            recovery: Default::default(),
+            caught_links: Vec::new(),
+            unpack_files: None,
+            password: None,
+            archive_password: None,
+            direct: None,
+            previous_download: None,
+            package_id: None,
+            cookie_source: None,
+            mirrors: Vec::new(),
+            clip_range: None,
+            exact_cut: false,
         }
     }
 
@@ -1013,8 +1197,6 @@ mod tests {
         let pending = vec![
             // Same YouTube ID already in History: History must win as Downloaded.
             PendingLink {
-                id: 1,
-                link: "https://youtu.be/dQw4w9WgXcQ".to_owned(),
                 state: PendingState::Ready,
                 preview: Some(VideoPreview {
                     video: yt.clone(),
@@ -1023,89 +1205,15 @@ mod tests {
                     missing_js_runtime: false,
                     mirrors: Vec::new(),
                 }),
-                error: None,
-                preset_id: None,
-                folder: None,
-                rule_id: None,
-                start_when_read: false,
-                added_at: 1,
-                caught: false,
-                from_file: false,
-                from_page: false,
-                hold: None,
-                listing: None,
-                creator: None,
-                creator_picture: None,
-                saved_listing: None,
-                custom_name: None,
-                prefetch_state: None,
-                prefetch_error: None,
-                load_more_state: None,
-                load_more_error: None,
-                package_id: None,
-                cookie_source: None,
-                removed_before: false,
-                mirrors: Vec::new(),
+                ..sample_pending(1, "https://youtu.be/dQw4w9WgXcQ")
             },
             // Unread X link in Pending: Queued.
-            PendingLink {
-                id: 2,
-                link: "https://x.com/someone/status/999000111".to_owned(),
-                state: PendingState::Waiting,
-                preview: None,
-                error: None,
-                preset_id: None,
-                folder: None,
-                rule_id: None,
-                start_when_read: false,
-                added_at: 2,
-                caught: false,
-                from_file: false,
-                from_page: false,
-                hold: None,
-                listing: None,
-                creator: None,
-                creator_picture: None,
-                saved_listing: None,
-                custom_name: None,
-                prefetch_state: None,
-                prefetch_error: None,
-                load_more_state: None,
-                load_more_error: None,
-                package_id: None,
-                cookie_source: None,
-                removed_before: false,
-                mirrors: Vec::new(),
-            },
+            sample_pending(2, "https://x.com/someone/status/999000111"),
         ];
 
-        let preset = built_in_presets().into_iter().next().unwrap();
         let queue = vec![
             QueueItem {
-                id: 1,
-                video: sample_video("pixiv", "778899", "https://www.pixiv.net/artworks/778899"),
-                preset: Some(preset.clone()),
-                folder: "out".to_owned(),
-                folder_chosen: false,
-                rule_id: None,
-                folder_from: Some(FolderFrom::DownloadFolder),
-                source: None,
-                file_name: None,
-                custom_name: None,
-                original_title: None,
-                move_when_done: None,
                 state: QueueState::Running,
-                overwrite: false,
-                added_at: 1,
-                result: None,
-                error: None,
-                progress: None,
-                hold: None,
-                recovery: Default::default(),
-                caught_links: Vec::new(),
-                unpack_files: None,
-                password: None,
-                archive_password: None,
                 direct: Some(DirectFile {
                     download_url: "https://files.example.org/pack.zip?sig=one".to_owned(),
                     file_name: "pack.zip".to_owned(),
@@ -1113,46 +1221,18 @@ mod tests {
                     browser: None,
                     store_id: None,
                 }),
-                previous_download: None,
-                package_id: None,
-                cookie_source: None,
-                mirrors: Vec::new(),
-                clip_range: None,
-                exact_cut: false,
+                ..sample_queue_item(
+                    1,
+                    sample_video("pixiv", "778899", "https://www.pixiv.net/artworks/778899"),
+                )
             },
             // Done queue item must NOT be marked Queued if not in History.
             QueueItem {
-                id: 2,
-                video: sample_video("pixiv", "111222", "https://www.pixiv.net/artworks/111222"),
-                preset: Some(preset),
-                folder: "out".to_owned(),
-                folder_chosen: false,
-                rule_id: None,
-                folder_from: Some(FolderFrom::DownloadFolder),
-                source: None,
-                file_name: None,
-                custom_name: None,
-                original_title: None,
-                move_when_done: None,
                 state: QueueState::Done,
-                overwrite: false,
-                added_at: 2,
-                result: None,
-                error: None,
-                progress: None,
-                hold: None,
-                recovery: Default::default(),
-                caught_links: Vec::new(),
-                unpack_files: None,
-                password: None,
-                archive_password: None,
-                direct: None,
-                previous_download: None,
-                package_id: None,
-                cookie_source: None,
-                mirrors: Vec::new(),
-                clip_range: None,
-                exact_cut: false,
+                ..sample_queue_item(
+                    2,
+                    sample_video("pixiv", "111222", "https://www.pixiv.net/artworks/111222"),
+                )
             },
         ];
 
@@ -1254,6 +1334,98 @@ mod tests {
         assert_eq!(
             work("https://example.com/download.php?file=unmatched.zip"),
             None
+        );
+    }
+
+    #[test]
+    fn says_what_is_happening_to_each_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let history = History::new(Arc::clone(&db), dir.path().join("archive.txt")).unwrap();
+        let link = |id: u32| format!("https://www.pixiv.net/en/artworks/{id}");
+        let video = |id: u32| sample_video("pixiv", &id.to_string(), &link(id));
+
+        let pending = [
+            (1, PendingState::Ready),
+            (2, PendingState::NeedsPicking),
+            (3, PendingState::Failed),
+            (4, PendingState::NeedsPassword),
+            // Sent again while it downloads: the download wins.
+            (12, PendingState::Ready),
+        ]
+        .map(|(id, state)| PendingLink {
+            state,
+            ..sample_pending(i64::from(id), &link(id))
+        });
+        let queue = [
+            (10, QueueState::Waiting, None, None),
+            (11, QueueState::Running, None, None),
+            (12, QueueState::Running, None, Some(0.25)),
+            (13, QueueState::Stopped, None, Some(0.5)),
+            (14, QueueState::Failed, None, None),
+            (15, QueueState::Waiting, Some(Hold::PixivWarning), None),
+            // Done, and since removed from History: it isn't in Tsundoku any more.
+            (16, QueueState::Done, None, None),
+        ]
+        .map(|(id, state, hold, fraction)| QueueItem {
+            state,
+            hold,
+            progress: fraction.map(|fraction| DownloadProgress {
+                fraction: Some(fraction),
+                ..DownloadProgress::at(DownloadStage::Downloading)
+            }),
+            ..sample_queue_item(i64::from(id), video(id))
+        });
+        let hash = |digit: char| digit.to_string().repeat(40);
+        let magnet = |digit: char| format!("magnet:?xt=urn:btih:{}", hash(digit));
+        let torrents = [
+            ('a', TorrentState::Ready),
+            ('b', TorrentState::Downloading),
+            ('c', TorrentState::Stopped),
+            ('d', TorrentState::NeedsAttention),
+            ('e', TorrentState::Seeding),
+        ]
+        .map(|(digit, state)| Torrent {
+            v1_hash: Some(hash(digit)),
+            ..sample_torrent(1, state)
+        });
+
+        let query: Vec<String> = (1..=20)
+            .map(link)
+            .chain("abcde".chars().map(magnet))
+            .collect();
+        let check =
+            resolve_url_statuses_with_snapshots(&query, &history, &pending, &queue, &torrents);
+        let mark = |url: String| {
+            check
+                .marks
+                .get(&url)
+                .map(|mark| (mark.state, mark.progress))
+        };
+
+        for id in [1, 2, 10] {
+            assert_eq!(mark(link(id)), Some((LinkState::Pending, None)), "{id}");
+        }
+        for id in [3, 4, 13, 14, 15] {
+            assert_eq!(mark(link(id)), Some((LinkState::NeedsYou, None)), "{id}");
+        }
+        assert_eq!(mark(link(11)), Some((LinkState::Downloading, None)));
+        assert_eq!(mark(link(12)), Some((LinkState::Downloading, Some(0.25))));
+        assert_eq!(mark(link(16)), None);
+        assert_eq!(mark(link(20)), None);
+        assert_eq!(mark(magnet('a')), Some((LinkState::Pending, None)));
+        assert_eq!(mark(magnet('b')), Some((LinkState::Downloading, None)));
+        assert_eq!(mark(magnet('c')), Some((LinkState::NeedsYou, None)));
+        assert_eq!(mark(magnet('d')), Some((LinkState::NeedsYou, None)));
+        assert_eq!(mark(magnet('e')), None);
+
+        // Every one of them keeps the two states Custom CSS knows.
+        assert_eq!(check.statuses.len(), check.marks.len());
+        assert!(
+            check
+                .statuses
+                .values()
+                .all(|status| *status == UrlStatus::Queued)
         );
     }
 }

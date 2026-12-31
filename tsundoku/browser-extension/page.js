@@ -473,7 +473,12 @@
     'restyleCustomCss',
     'restylePausedSites',
   ]
-  const STATUS_TITLES = { downloaded: 'Downloaded in Tsundoku', queued: 'In Tsundoku' }
+  const STATE_TITLES = {
+    downloaded: 'Downloaded in Tsundoku',
+    pending: 'Pending in Tsundoku',
+    downloading: 'Downloading in Tsundoku',
+    'needs-you': 'Needs You in Tsundoku',
+  }
   const SCAN_DEBOUNCE_MS = 250
   const CHECK_CHUNK_SIZE = 200
 
@@ -484,12 +489,18 @@
   let pendingResizeObserver = null
   let loadListenerAttached = false
   const pendingRoots = new Set()
-  /** @type {Map<string, 'downloaded' | 'queued' | null>} */
-  const statusCache = new Map()
+  /**
+   * What Tsundoku knows of a link: `status` as Custom CSS finds it, `state` in full, and how far its download is (0 to
+   * 1), when that's known.
+   * @typedef {{ status: 'downloaded' | 'queued', state: 'downloaded' | 'pending' | 'downloading' | 'needs-you', progress: number | null }} Mark
+   */
+  /** Each address asked about, `null` for one that isn't in Tsundoku.
+   * @type {Map<string, Mark | null>} */
+  const marks = new Map()
   /** @type {Map<string, Set<Element>>} */
   const elementsByUrl = new Map()
   /** The images and videos too small to be their link's picture for now, watched in case they grow into it.
-   * @type {Map<Element, { owner: Element, status: 'downloaded' | 'queued', arriving: boolean }>} */
+   * @type {Map<Element, { owner: Element, arriving: boolean }>} */
   const pendingMedia = new Map()
   /** What each address leads to, as Tsundoku names it: the same for every address of one work.
    * @type {Map<string, string>} */
@@ -571,10 +582,86 @@
     for (const kind of SHEETS) setSheetText(kind, '')
   }
 
-  function mergeRestyleStatus(existing, incoming) {
-    if (existing === 'downloaded' || incoming === 'downloaded') return 'downloaded'
-    if (existing === 'queued' || incoming === 'queued') return 'queued'
-    return null
+  /** The states in the order they win when a link has several, as the core has them. */
+  const STATES = ['pending', 'needs-you', 'downloading', 'downloaded']
+
+  /** An address's mark in an answer of Tsundoku's, or `null` when it isn't in Tsundoku.
+   * @returns {Mark | null} */
+  function markIn(reply, url) {
+    const status = reply?.statuses?.[url]
+    if (status !== 'downloaded' && status !== 'queued') return null
+    const details = reply.marks?.[url]
+    const state = STATES.includes(details?.state) ? details.state : status === 'downloaded' ? 'downloaded' : 'pending'
+    return { status, state, progress: typeof details?.progress === 'number' ? details.progress : null }
+  }
+
+  function markOf(element) {
+    return marks.get(elementUrl.get(element)) ?? null
+  }
+
+  function sameMark(a, b) {
+    return a?.state === b?.state && a?.status === b?.status
+  }
+
+  /** Keeps an address's mark and shows it on every element that leads there. */
+  function setMark(url, mark) {
+    const before = marks.get(url)
+    marks.set(url, mark)
+    const elements = elementsByUrl.get(url) ?? []
+    if (sameMark(before, mark) && before?.progress !== mark.progress) {
+      for (const element of elements) overlayManager?.setProgress(element, mark.progress)
+    } else {
+      for (const element of elements) applyStamp(element, mark)
+    }
+    if (mark.state === 'downloading') followDownloads()
+  }
+
+  /** Takes an address's marks away: it left Tsundoku. */
+  function dropMark(url) {
+    marks.set(url, null)
+    for (const element of elementsByUrl.get(url) ?? []) {
+      clearElementStamp(element)
+      if (!element.matches?.('a, area')) continue
+      for (const nestedImg of element.querySelectorAll('img[src]')) {
+        const mark = marks.get(candidateUrlOf(nestedImg))
+        if (mark) applyStamp(nestedImg, mark)
+      }
+    }
+  }
+
+  /** How often the downloads on the page are asked about, in milliseconds. */
+  const FOLLOW_EVERY_MS = 1000
+  let followTimer = null
+
+  /** Follows the downloads marked on the page while it's looked at: their rings fill, and they change once done. */
+  function followDownloads() {
+    if (followTimer !== null || !restyleActive || document.visibilityState !== 'visible') return
+    followTimer = setTimeout(async () => {
+      const urls = Array.from(marks)
+        .filter(([url, mark]) => mark?.state === 'downloading' && elementsByUrl.has(url))
+        .map(([url]) => url)
+        .slice(0, CHECK_CHUNK_SIZE)
+      const reply = urls.length > 0 && restyleActive && document.visibilityState === 'visible' ? await askTsundoku(urls) : null
+      followTimer = null
+      if (!reply || reply.offline === true || !restyleActive) return
+      for (const url of urls) {
+        const mark = markIn(reply, url)
+        if (mark) setMark(url, mark)
+        else dropMark(url)
+      }
+      followDownloadsLeft()
+    }, FOLLOW_EVERY_MS)
+  }
+
+  function followDownloadsLeft() {
+    for (const [url, mark] of marks) {
+      if (mark?.state === 'downloading' && elementsByUrl.has(url)) return followDownloads()
+    }
+    return undefined
+  }
+
+  function askTsundoku(urls) {
+    return browser.runtime.sendMessage({ type: 'checkUrls', urls }).catch(() => null)
   }
 
   function candidateUrlOf(element) {
@@ -636,10 +723,8 @@
     }
     // Still too small to be the link's picture, and still on its way.
     if (!isPicture(node) && pending.arriving === isArriving(node)) return
-    const url = elementUrl.get(pending.owner)
-    const cached = url ? statusCache.get(url) : null
-    const merged = mergeRestyleStatus(cached, pending.status)
-    if (merged) applyStamp(pending.owner, merged)
+    const mark = markOf(pending.owner)
+    if (mark) applyStamp(pending.owner, mark)
   }
 
   function onMediaLoadCapture(event) {
@@ -670,8 +755,8 @@
     if (since !== undefined) return performance.now() - since < FRAME_WAIT_MS
     framesSince.set(element, performance.now())
     setTimeout(() => {
-      const status = statusCache.get(elementUrl.get(element))
-      if (status) applyStamp(element, status)
+      const mark = markOf(element)
+      if (mark) applyStamp(element, mark)
     }, FRAME_WAIT_MS + 50)
     return true
   }
@@ -712,25 +797,26 @@
     }
   }
 
-  function watchPendingMedia(node, owner, status) {
+  function watchPendingMedia(node, owner) {
     ensurePendingWatchers()
     const known = pendingMedia.has(node)
-    pendingMedia.set(node, { owner, status, arriving: isArriving(node) })
+    pendingMedia.set(node, { owner, arriving: isArriving(node) })
     // Watching it again would tell its size again, and so on.
     if (!known) pendingResizeObserver?.observe(node)
   }
 
   /** Watches the images and videos of `owner` that aren't its picture, and no others of it. */
-  function watchPendingOf(owner, status, nodes) {
+  function watchPendingOf(owner, nodes) {
     const kept = new Set(nodes)
     for (const [node, entry] of Array.from(pendingMedia.entries())) {
       if (entry.owner === owner && !kept.has(node)) unwatchPendingMedia(node)
     }
-    for (const node of nodes) watchPendingMedia(node, owner, status)
+    for (const node of nodes) watchPendingMedia(node, owner)
   }
 
   function clearElementStamp(element) {
     element.removeAttribute('data-tsundoku-status')
+    element.removeAttribute('data-tsundoku-state')
     element.removeAttribute('data-tsundoku-kind')
     element.removeAttribute('data-tsundoku-pos')
     element.removeAttribute('data-tsundoku-inline-media')
@@ -797,34 +883,30 @@
     }
   }
 
-  function applyStamp(element, status, options = {}) {
+  /** Marks an element as its address's mark says, or leaves it unmarked while it can't show one.
+   * @param {Element} element
+   * @param {Mark} mark */
+  function applyStamp(element, mark) {
     if (!restyleActive || !element.isConnected) return
     if (element.tagName === 'IMG' && element.closest('a[data-tsundoku-status], area[data-tsundoku-status]')) {
       return
     }
-    const validIncoming = status === 'downloaded' || status === 'queued' ? status : null
-    if (!validIncoming) return
-    const current = element.getAttribute('data-tsundoku-status')
-    const merged = options.replace
-      ? validIncoming
-      : mergeRestyleStatus(current === 'downloaded' || current === 'queued' ? current : null, validIncoming)
-    if (!merged) return
-
     const inspection = inspectCandidateMedia(element)
     if (inspection.kind === 'skip' || inspection.kind === 'media-pending') {
       if (touchedElements.has(element)) clearElementStamp(element)
-      watchPendingOf(element, merged, inspection.smallMedia)
+      watchPendingOf(element, inspection.smallMedia)
       if (inspection.kind === 'media-pending') awaitingPicture.add(element)
       scheduleSettleTitles()
       return
     }
     awaitingPicture.delete(element)
-    watchPendingOf(element, merged, inspection.smallMedia)
+    watchPendingOf(element, inspection.smallMedia)
     scheduleSettleTitles()
 
     element.removeAttribute('data-tsundoku-pos')
     element.removeAttribute('data-tsundoku-inline-media')
-    element.setAttribute('data-tsundoku-status', merged)
+    element.setAttribute('data-tsundoku-status', mark.status)
+    element.setAttribute('data-tsundoku-state', mark.state)
     element.setAttribute('data-tsundoku-kind', inspection.kind)
 
     if (inspection.kind === 'media') {
@@ -840,11 +922,11 @@
         if (!targetSet.has(existingNode)) overlayManager?.removeTarget(existingNode)
       }
       for (const mediaNode of targetMedia) {
-        overlayManager?.setTarget(mediaNode, element, merged, workOf(element))
+        overlayManager?.setTarget(mediaNode, element, mark, workOf(element))
       }
     } else {
       for (const node of element.querySelectorAll('[data-tsundoku-media="1"]')) overlayManager?.removeTarget(node)
-      overlayManager?.setLink(element, merged, workOf(element))
+      overlayManager?.setLink(element, mark, workOf(element))
     }
 
     if (!originalTitles.has(element)) {
@@ -854,7 +936,7 @@
       })
     }
     const base = originalTitles.get(element)
-    const label = STATUS_TITLES[merged]
+    const label = STATE_TITLES[mark.state]
     if (base.hasTitle && base.value.trim()) {
       element.setAttribute('title', `${base.value.trim()} — ${label}`)
     } else {
@@ -940,8 +1022,8 @@
       if (!element.isConnected) plainLinks.delete(element)
       else if (!besidePicture(element)) {
         plainLinks.delete(element)
-        const status = statusCache.get(elementUrl.get(element))
-        if (status) applyStamp(element, status, { replace: true })
+        const mark = markOf(element)
+        if (mark) applyStamp(element, mark)
       }
     }
   }
@@ -976,9 +1058,9 @@
         const url = candidateUrlOf(element)
         if (!url) continue
         trackElement(element, url)
-        if (statusCache.has(url)) {
-          const cached = statusCache.get(url)
-          if (cached) applyStamp(element, cached)
+        if (marks.has(url)) {
+          const known = marks.get(url)
+          if (known) applyStamp(element, known)
         } else if (!queuedSet.has(url)) {
           queuedSet.add(url)
           urlsToQuery.push(url)
@@ -989,23 +1071,14 @@
     for (let index = 0; index < urlsToQuery.length; index += CHECK_CHUNK_SIZE) {
       if (!restyleActive) return
       const chunk = urlsToQuery.slice(index, index + CHECK_CHUNK_SIZE)
-      const reply = await browser.runtime.sendMessage({ type: 'checkUrls', urls: chunk }).catch(() => null)
+      const reply = await askTsundoku(chunk)
       if (!restyleActive) return
-      const statuses = reply?.statuses ?? {}
       const offline = reply?.offline === true
       rememberWorks(reply)
       for (const url of chunk) {
-        const nextStatus = statuses[url] === 'downloaded' || statuses[url] === 'queued' ? statuses[url] : null
-        if (nextStatus) {
-          const merged = mergeRestyleStatus(statusCache.get(url), nextStatus)
-          statusCache.set(url, merged)
-          const matches = elementsByUrl.get(url)
-          if (matches) {
-            for (const el of matches) applyStamp(el, merged)
-          }
-        } else if (!offline) {
-          statusCache.set(url, null)
-        }
+        const mark = markIn(reply, url)
+        if (mark) setMark(url, mark)
+        else if (!offline) marks.set(url, null)
       }
     }
   }
@@ -1082,6 +1155,8 @@
       clearTimeout(pruneTimer)
       pruneTimer = null
     }
+    if (followTimer) clearTimeout(followTimer)
+    followTimer = null
     pendingRoots.clear()
     stopPendingWatchers()
     if (observer) {
@@ -1148,47 +1223,27 @@
     if (!restyleActive) return
     pruneDisconnectedNodes()
     const trackedUrls = Array.from(elementsByUrl.keys())
-    if (trackedUrls.length === 0) return
 
-    const incomingStatuses = {}
+    const answered = []
     for (let index = 0; index < trackedUrls.length; index += CHECK_CHUNK_SIZE) {
       if (!restyleActive) return
       const chunk = trackedUrls.slice(index, index + CHECK_CHUNK_SIZE)
-      const reply = await browser.runtime.sendMessage({ type: 'checkUrls', urls: chunk }).catch(() => null)
+      const reply = await askTsundoku(chunk)
       if (!restyleActive || !reply || reply.offline === true) return
-      Object.assign(incomingStatuses, reply.statuses ?? {})
       rememberWorks(reply)
+      for (const url of chunk) answered.push([url, markIn(reply, url)])
     }
 
-    if (!restyleActive || !overlay?.diffCanonicalStatuses) return
-    const { toStamp, toUnmark } = overlay.diffCanonicalStatuses(trackedUrls, statusCache, incomingStatuses)
-
-    for (const url of toUnmark) {
-      statusCache.set(url, null)
-      const elements = elementsByUrl.get(url)
-      if (!elements) continue
-      for (const element of elements) {
-        clearElementStamp(element)
-        if (element.matches?.('a, area')) {
-          for (const nestedImg of element.querySelectorAll('img[src]')) {
-            const imgUrl = candidateUrlOf(nestedImg)
-            const imgStatus = imgUrl ? statusCache.get(imgUrl) : null
-            if (imgStatus === 'downloaded' || imgStatus === 'queued') {
-              applyStamp(nestedImg, imgStatus, { replace: true })
-            }
-          }
-        }
+    for (const [url, mark] of answered) {
+      const before = marks.get(url) ?? null
+      if (!mark) {
+        if (before) dropMark(url)
+        else marks.set(url, null)
+      } else if (!sameMark(before, mark) || before?.progress !== mark.progress) {
+        setMark(url, mark)
       }
     }
-
-    for (const { url, status } of toStamp) {
-      statusCache.set(url, status)
-      const elements = elementsByUrl.get(url)
-      if (!elements) continue
-      for (const element of elements) {
-        applyStamp(element, status, { replace: true })
-      }
-    }
+    followDownloadsLeft()
   }
 
   const refreshController = overlay?.createVisibilityRefreshController
@@ -1201,6 +1256,7 @@
 
   document.addEventListener('visibilitychange', () => {
     refreshController?.onVisibilityChange()
+    followDownloadsLeft()
   })
 
   browser.runtime.onMessage.addListener((message) => {
@@ -1209,19 +1265,16 @@
       return undefined
     }
     if (message?.type !== 'tsundokuUrlStatus' || !message.statuses) return undefined
-    for (const [url, incoming] of Object.entries(message.statuses)) {
-      if (incoming !== 'downloaded' && incoming !== 'queued') continue
-      const merged = mergeRestyleStatus(statusCache.get(url), incoming)
-      statusCache.set(url, merged)
+    for (const url of Object.keys(message.statuses)) {
+      const mark = markIn(message, url)
+      if (!mark) continue
       const stripped = url.split('#')[0]
-      for (const [trackedUrl, elements] of elementsByUrl) {
-        if (trackedUrl === url || trackedUrl.split('#')[0] === stripped) {
-          const trackedMerged = mergeRestyleStatus(statusCache.get(trackedUrl), merged)
-          statusCache.set(trackedUrl, trackedMerged)
-          if (restyleActive) {
-            for (const element of elements) applyStamp(element, trackedMerged)
-          }
-        }
+      for (const tracked of new Set([url, ...elementsByUrl.keys()])) {
+        if (tracked !== url && tracked.split('#')[0] !== stripped) continue
+        // The extension saying a link was just sent knows less than Tsundoku's own answer, which may have come first.
+        if (marks.get(tracked) && mark.status !== 'downloaded') continue
+        if (restyleActive) setMark(tracked, mark)
+        else marks.set(tracked, mark)
       }
     }
     return undefined

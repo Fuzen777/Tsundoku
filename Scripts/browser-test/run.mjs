@@ -361,6 +361,7 @@ function startTestServer() {
     'post.bin': fileBytes('post.bin', 64 * 1024),
     'slow-slot.bin': fileBytes('slow-slot.bin', 512 * 1024),
     'slow-direct.bin': fileBytes('slow-direct.bin', 512 * 1024),
+    'marks-slow.bin': fileBytes('marks-slow.bin', 2 * 1024 * 1024),
     'wait-cookie.bin': fileBytes('wait-cookie.bin', 64 * 1024),
     'small-rule.bin': fileBytes('small-rule.bin', 32 * 1024),
     'leave-me.bin': fileBytes('leave-me.bin', 48 * 1024),
@@ -451,7 +452,10 @@ function startTestServer() {
         return sendHtml(res, 200, `<p style="width:400px">Before <a id="done" href="/file/pasted-direct.zip">a file I have</a> and after.
           <a id="none" href="/file/never-seen.bin">One I don't</a></p>
           <div><a id="pic" href="/file/pasted-direct.zip"><img src="/page/pic.svg" width="160" height="120" alt=""></a>
-          <a id="title" href="/file/pasted-direct.zip?from=title">Its title</a></div>`)
+          <a id="title" href="/file/pasted-direct.zip?from=title">Its title</a></div>
+          <p><a id="waiting" href="/file/take-plain.bin">One waiting in Pending</a></p>
+          <p><a id="unread" href="/page/send-me.html">A page that couldn't be read</a></p>
+          <p><a id="slow" href="/file/marks-slow.bin">A slow one</a></p>`)
       case '/page/pic.svg':
         res.writeHead(200, { 'content-type': 'image/svg+xml' })
         return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#f7b27a"/></svg>')
@@ -552,6 +556,8 @@ function startTestServer() {
         }
         return sendAttachment(res, 'slow-slot.bin', files['slow-slot.bin'])
       }
+      case '/file/marks-slow.bin':
+        return sendSlowFile(res, files['marks-slow.bin'], { name: 'marks-slow.bin', chunkDelayMs: 400, chunkSize: 64 * 1024 })
       case '/file/slow-direct.bin': {
         if (fromApp) {
           return setTimeout(() => sendAttachment(res, 'slow-direct.bin', files['slow-direct.bin']), 4200)
@@ -1391,6 +1397,9 @@ async function main() {
           JSON.stringify(Object.entries({ restyleEnabled: true, restyleImages: 'outline', restyleImagesBadge: true, restyleLinks: 'tint', restyleLinksBadge: true }).sort()),
         JSON.stringify(optionsMarked?.value),
       )
+      // In a tab of its own: Zen hides the empty one it starts with from extensions, so its marks would never change.
+      const opened = await remote.send('WebDriver:NewWindow', { type: 'tab', focus: true })
+      await remote.send('WebDriver:SwitchToWindow', { handle: opened.handle ?? opened.value?.handle, focus: true })
       await go(`${testServer.base}/page/marks.html`)
       // The marks are in a closed shadow root, which only the browser's own code opens.
       const marksOnPage = async () => {
@@ -1408,6 +1417,8 @@ async function main() {
               around: Boolean(mark) && Math.abs(mark.getBoundingClientRect().left - image.left) < 1 && Math.abs(mark.getBoundingClientRect().bottom - image.bottom) < 1,
               none: document.getElementById('none').hasAttribute('data-tsundoku-status'),
               title: document.getElementById('title').hasAttribute('data-tsundoku-status'),
+              states: Object.fromEntries(['done', 'waiting', 'unread', 'slow'].map((id) => [id, document.getElementById(id).getAttribute('data-tsundoku-state')])),
+              ring: Number.parseFloat(items.find((item) => item.dataset.state === 'downloading')?.querySelector('.ring')?.getAttribute('stroke-dasharray') ?? 'NaN'),
               tint: getComputedStyle(document.getElementById('done')).backgroundImage,
             };
           `,
@@ -1416,12 +1427,45 @@ async function main() {
         return read.value
       }
       let marks = null
-      for (const until = Date.now() + 15_000; Date.now() < until && (marks?.items.length ?? 0) < 2; await pause(300)) marks = await marksOnPage()
+      for (const until = Date.now() + 15_000; Date.now() < until && (marks?.items.length ?? 0) < 4; await pause(300)) marks = await marksOnPage()
       check(
         "27b. A downloaded file has its link and its picture marked, not the title beside the picture, nor another file's link",
-        marks?.items.sort().join() === 'link downloaded tint,media downloaded outline' && marks.link && marks.around && !marks.none && !marks.title && marks.tint.includes('gradient'),
+        marks?.items.sort().join() === 'link downloaded tint,link queued tint,link queued tint,media downloaded outline' && marks.link && marks.around && !marks.none && !marks.title && marks.tint.includes('gradient'),
         JSON.stringify(marks),
       )
+
+      // 27c. The states, as a download goes on
+      const waitForMarks = async (holds) => {
+        let read = null
+        for (const until = Date.now() + 15_000; Date.now() < until; await pause(250)) {
+          read = await marksOnPage()
+          if (holds(read)) return read
+        }
+        return read
+      }
+      check(
+        "27c. A link in Pending is pending, and one that couldn't be read needs you",
+        marks?.states.waiting === 'pending' && marks.states.unread === 'needs-you',
+        JSON.stringify(marks?.states),
+      )
+      await remote.send('WebDriver:ExecuteScript', { script: `document.getElementById('slow').click()`, args: [] })
+      const started = await waitForMarks((read) => read.states.slow === 'downloading' && read.ring > 1)
+      const further = await waitForMarks((read) => read.ring > started.ring + 4)
+      check(
+        '27d. A running download fills its ring on the page',
+        started?.states.slow === 'downloading' && further?.ring > started.ring + 4,
+        JSON.stringify([
+          started?.states,
+          started?.ring,
+          further?.ring,
+          (await seen()).find((entry) => entry.name === 'marks-slow.bin'),
+          (await queueItems()).filter((item) => item.video.title === 'marks-slow.bin').map((item) => [item.state, item.progress, item.direct?.downloadUrl]),
+        ]),
+      )
+      const slowItem = (await queueItems()).find((item) => item.video.title === 'marks-slow.bin')
+      if (slowItem) await invoke('stop_download', { id: slowItem.id })
+      const paused = await waitForMarks((read) => read.states.slow === 'needs-you')
+      check('27e. Paused, it needs you', paused?.states.slow === 'needs-you', JSON.stringify(paused?.states))
     }
 
     // 19. Check zero .torrent entries leaked into History

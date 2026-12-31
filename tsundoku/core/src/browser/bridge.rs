@@ -2541,6 +2541,13 @@ mod tests {
                     .filter_map(|url| map.get(url).map(|status| (url.clone(), *status)))
                     .collect(),
                 works: HashMap::from([(urls[0].clone(), "example:done".to_owned())]),
+                marks: HashMap::from([(
+                    urls[1].clone(),
+                    super::super::LinkMark {
+                        state: super::super::LinkState::NeedsYou,
+                        progress: None,
+                    },
+                )]),
             }
         }
         fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
@@ -3126,6 +3133,10 @@ mod tests {
         assert_eq!(
             checked["works"]["https://example.com/done.zip"],
             "example:done"
+        );
+        assert_eq!(
+            checked["marks"]["https://example.com/queued.zip"],
+            json!({ "state": "needs-you" })
         );
         assert_eq!(
             checked["statuses"]["https://example.com/done.zip"],

@@ -132,8 +132,9 @@
       }
 
       .preview-thumb {
-        width: 148px;
-        height: 84px;
+        flex: 1 1 120px;
+        max-width: 148px;
+        height: 80px;
         border-radius: 6px;
         overflow: hidden;
         text-decoration: none;
@@ -150,8 +151,8 @@
 
       .preview-links-row {
         display: flex;
-        flex-direction: column;
-        gap: 6px;
+        flex-wrap: wrap;
+        gap: 8px 22px;
       }
 
       .preview-links-row a {
@@ -427,42 +428,24 @@
               <div class="preview-card">
                 <div class="preview-label">Preview</div>
                 <div class="preview-media-row">
-                  <a
-                    class="preview-thumb"
-                    href="#preview-downloaded"
-                    data-tsundoku-status="downloaded"
-                    data-tsundoku-kind="media"
-                    title="Downloaded in Tsundoku"
-                  >
-                    <img id="preview-downloaded-img" data-tsundoku-media="1" alt="Downloaded sample thumbnail" />
+                  <a class="preview-thumb" href="#preview" data-state="downloaded" data-tsundoku-status="downloaded" data-tsundoku-kind="media" title="Downloaded in Tsundoku">
+                    <img alt="Downloaded" />
                   </a>
-                  <a
-                    class="preview-thumb"
-                    href="#preview-queued"
-                    data-tsundoku-status="queued"
-                    data-tsundoku-kind="media"
-                    title="In Tsundoku"
-                  >
-                    <img id="preview-queued-img" data-tsundoku-media="1" alt="Queued sample thumbnail" />
+                  <a class="preview-thumb" href="#preview" data-state="pending" data-tsundoku-status="queued" data-tsundoku-kind="media" title="Pending in Tsundoku">
+                    <img alt="Pending" />
+                  </a>
+                  <a class="preview-thumb" href="#preview" data-state="downloading" data-tsundoku-status="queued" data-tsundoku-kind="media" title="Downloading in Tsundoku">
+                    <img alt="Downloading" />
+                  </a>
+                  <a class="preview-thumb" href="#preview" data-state="needs-you" data-tsundoku-status="queued" data-tsundoku-kind="media" title="Needs You in Tsundoku">
+                    <img alt="Needs You" />
                   </a>
                 </div>
                 <div class="preview-links-row">
-                  <a
-                    href="#preview-link-downloaded"
-                    data-tsundoku-status="downloaded"
-                    data-tsundoku-kind="link"
-                    title="Downloaded in Tsundoku"
-                  >
-                    Sample Downloaded Link
-                  </a>
-                  <a
-                    href="#preview-link-queued"
-                    data-tsundoku-status="queued"
-                    data-tsundoku-kind="link"
-                    title="In Tsundoku"
-                  >
-                    Sample Pending Link
-                  </a>
+                  <a href="#preview" data-state="downloaded" data-tsundoku-status="downloaded" data-tsundoku-kind="link" title="Downloaded in Tsundoku">Downloaded Link</a>
+                  <a href="#preview" data-state="pending" data-tsundoku-status="queued" data-tsundoku-kind="link" title="Pending in Tsundoku">Pending Link</a>
+                  <a href="#preview" data-state="downloading" data-tsundoku-status="queued" data-tsundoku-kind="link" title="Downloading in Tsundoku">Downloading Link</a>
+                  <a href="#preview" data-state="needs-you" data-tsundoku-status="queued" data-tsundoku-kind="link" title="Needs You in Tsundoku">Needs You Link</a>
                 </div>
               </div>
             </section>
@@ -473,7 +456,8 @@
             <section class="ts-card card-pad">
               <p class="field-hint">
                 Optional rules added after the style. Target <code>[data-tsundoku-status="downloaded"]</code> or
-                <code>[data-tsundoku-status="queued"]</code>.
+                <code>[data-tsundoku-status="queued"]</code>, or one state, such as
+                <code>[data-tsundoku-state="needs-you"]</code>.
               </p>
               <textarea
                 id="custom-css"

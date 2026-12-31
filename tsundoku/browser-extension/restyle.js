@@ -23,9 +23,11 @@ export const MIN_MEDIA_SIZE = 48
 
 export const CHECK_CHUNK_SIZE = 200
 
-export const STATUS_TITLES = {
+export const STATE_TITLES = {
   downloaded: 'Downloaded in Tsundoku',
-  queued: 'In Tsundoku',
+  pending: 'Pending in Tsundoku',
+  downloading: 'Downloading in Tsundoku',
+  'needs-you': 'Needs You in Tsundoku',
 }
 
 export const RESTYLE_STORAGE_KEYS = [
@@ -281,6 +283,9 @@ ${link}${active} {
 }
 [data-tsundoku-tint="downloaded"] {
   --tsundoku-tint: color-mix(in srgb, #15803d 13%, transparent);
+}
+[data-tsundoku-tint="needs-you"] {
+  --tsundoku-tint: color-mix(in srgb, #b45309 15%, transparent);
 }
 `
   }

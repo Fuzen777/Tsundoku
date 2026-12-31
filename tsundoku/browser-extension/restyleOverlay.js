@@ -7,7 +7,7 @@
   const MIN_MEDIA_SIZE = 48
   const OVERLAY_HOST_ATTR = 'data-tsundoku-restyle-overlay-host'
   const MEDIA_MARKER_ATTR = 'data-tsundoku-media'
-  /** On the element that carries a text link's tint, with its status. */
+  /** On the element that carries a text link's tint, with its color (`toneOf`). */
   const TINT_ATTR = 'data-tsundoku-tint'
   /** On the element that leaves room for a text link's badge, with that room in pixels (its whole end padding). */
   const ROOM_ATTR = 'data-tsundoku-room'
@@ -413,27 +413,41 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg'
 
-  /** The badges' signs, drawn in a 24 by 24 box. */
+  /** The length of a ring's circle, for how much of it is drawn. */
+  const RING = 2 * Math.PI * 10
+
+  /** Each state's sign, drawn in a 34 by 34 box: the badge's own. */
   const SIGNS = {
-    downloaded: [{ d: 'M5.5 12.6l4.3 4.3 8.7-9.3', stroke: true }],
-    queued: [{ d: 'M6 12h.01M12 12h.01M18 12h.01', stroke: true }],
+    downloaded: [['path', { d: 'M9.8 17.6l5.1 5.3 9.4-10.6', class: 'line', 'stroke-width': 3.6 }]],
+    pending: [
+      ['circle', { cx: 17, cy: 17, r: 8.5, class: 'line', 'stroke-width': 2.4 }],
+      ['path', { d: 'M17 12v5l3.4 2.4', class: 'line', 'stroke-width': 2.4 }],
+    ],
+    downloading: [
+      ['circle', { cx: 17, cy: 17, r: 10, class: 'line track', 'stroke-width': 3.6 }],
+      ['circle', { cx: 17, cy: 17, r: 10, class: 'line ring', 'stroke-width': 3.6, transform: 'rotate(-90 17 17)' }],
+    ],
+    'needs-you': [
+      ['path', { d: 'M17 9.4v8.8', class: 'line', 'stroke-width': 3.4 }],
+      ['circle', { cx: 17, cy: 24.2, r: 2.1, class: 'fill' }],
+    ],
   }
 
-  function drawSign(doc, status) {
+  function drawSign(doc, state) {
     const svg = doc.createElementNS(SVG_NS, 'svg')
-    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('viewBox', '0 0 34 34')
     svg.setAttribute('class', 'sign')
-    for (const part of SIGNS[status] ?? []) {
-      const path = doc.createElementNS(SVG_NS, 'path')
-      path.setAttribute('d', part.d)
-      path.setAttribute('class', part.stroke ? 'line' : 'fill')
-      svg.append(path)
+    for (const [name, attributes] of SIGNS[state] ?? []) {
+      const part = doc.createElementNS(SVG_NS, name)
+      for (const [key, value] of Object.entries(attributes)) part.setAttribute(key, String(value))
+      svg.append(part)
     }
     return svg
   }
 
-  function isMarkStatus(status) {
-    return status === 'downloaded' || status === 'queued'
+  /** The color a mark has: green once downloaded, amber when it needs the person, blue otherwise. */
+  function toneOf(mark) {
+    return mark.state === 'needs-you' ? 'needs-you' : mark.status
   }
 
   /** What one pass over the page measured, so that nothing is measured twice in it. */
@@ -555,11 +569,17 @@
         position: absolute;
         box-sizing: border-box;
       }
-      .item[data-highlight="outline"][data-status="downloaded"] .frame {
-        box-shadow: inset 0 0 0 2.5px #15803d;
+      .item {
+        --tone: #165e83;
       }
-      .item[data-highlight="outline"][data-status="queued"] .frame {
-        box-shadow: inset 0 0 0 2.5px #165e83;
+      .item[data-tone="downloaded"] {
+        --tone: #15803d;
+      }
+      .item[data-tone="needs-you"] {
+        --tone: #b45309;
+      }
+      .item[data-highlight="outline"] .frame {
+        box-shadow: inset 0 0 0 2.5px var(--tone);
       }
       .badge {
         position: absolute;
@@ -568,6 +588,7 @@
         justify-content: center;
         box-sizing: border-box;
         border-radius: 9999px;
+        background: var(--tone);
         color: #ffffff;
       }
       .item[data-badge="0"] .badge {
@@ -589,23 +610,39 @@
       .item[data-kind="link"] .badge {
         inset: 0;
       }
-      .item[data-status="downloaded"] .badge {
-        background: #15803d;
-      }
-      .item[data-status="queued"] .badge {
-        background: #165e83;
-      }
       .sign {
-        width: 72%;
-        height: 72%;
+        width: 100%;
+        height: 100%;
         display: block;
       }
       .sign .line {
         fill: none;
         stroke: currentColor;
-        stroke-width: 3.4;
         stroke-linecap: round;
         stroke-linejoin: round;
+      }
+      .sign .track {
+        opacity: 0.3;
+      }
+      .sign .ring {
+        transition: stroke-dasharray 900ms linear;
+      }
+      /* How far it is isn't known: the ring turns instead of filling. */
+      .badge[data-turns="1"] .sign {
+        animation: turn 1.4s linear infinite;
+      }
+      @keyframes turn {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .sign .ring {
+          transition: none;
+        }
+        .badge[data-turns="1"] .sign {
+          animation: none;
+        }
       }
       .sign .fill {
         fill: currentColor;
@@ -861,7 +898,7 @@
       if (entry.tintEl && entry.tintEl !== wanted) clearTint(entry)
       entry.tintEl = wanted
       if (!wanted) return
-      setAttr(wanted, TINT_ATTR, entry.status)
+      setAttr(wanted, TINT_ATTR, toneOf(entry.mark))
       if (width === (entry.tintWidth ?? null)) return
       entry.tintWidth = width
       if (width === null) dropTintWidth(wanted)
@@ -1262,15 +1299,18 @@
       const { itemEl, frameEl, layout, window: shown } = entry
       if (itemEl.parentNode !== layer) layer.append(itemEl)
       const media = entry.kind === 'media'
-      setAttr(itemEl, 'data-status', entry.status)
+      setAttr(itemEl, 'data-status', entry.mark.status)
+      setAttr(itemEl, 'data-state', entry.mark.state)
+      setAttr(itemEl, 'data-tone', toneOf(entry.mark))
       setAttr(itemEl, 'data-highlight', media ? current.images : current.links)
       setAttr(itemEl, 'data-badge', (media ? current.imagesBadge : current.linksBadge) ? '1' : '0')
       setAttr(itemEl, 'data-compact', layout.compact ? '1' : '0')
       setAttr(itemEl, 'data-visible', '1')
-      if (entry.drawn !== entry.status) {
-        entry.badgeEl.replaceChildren(drawSign(doc, entry.status))
-        entry.drawn = entry.status
+      if (entry.drawn !== entry.mark.state) {
+        entry.badgeEl.replaceChildren(drawSign(doc, entry.mark.state))
+        entry.drawn = entry.mark.state
       }
+      drawProgress(entry)
       const place = (el, left, top, width, height) => {
         el.style.left = `${roundPx(left)}px`
         el.style.top = `${roundPx(top)}px`
@@ -1281,6 +1321,27 @@
       place(frameEl, layout.left - shown.left, layout.top - shown.top, layout.width, layout.height)
       frameEl.style.borderRadius = layout.borderRadius ?? ''
       itemEl.style.clipPath = entry.clip ?? ''
+    }
+
+    /** Fills a downloading badge's ring. */
+    function drawProgress({ badgeEl, mark }) {
+      const known = typeof mark.progress === 'number'
+      setAttr(badgeEl, 'data-turns', mark.state === 'downloading' && !known ? '1' : '0')
+      if (mark.state !== 'downloading') return
+      const filled = RING * Math.min(1, Math.max(0, known ? mark.progress : 0.25))
+      // A sliver at least, so that it's told from a ring that isn't there.
+      const dashes = `${roundPx(Math.max(filled, 1))} ${roundPx(RING)}`
+      const ring = badgeEl.children[0]?.children[1]
+      if (ring) setAttr(ring, 'stroke-dasharray', dashes)
+    }
+
+    /** How far the download of what `ownerEl` leads to is, 0 to 1, or `null` when it isn't known. */
+    function setProgress(ownerEl, progress) {
+      for (const entry of entries.values()) {
+        if (entry.owner !== ownerEl) continue
+        entry.mark = { ...entry.mark, progress }
+        if (entry.drawn === 'downloading') drawProgress(entry)
+      }
     }
 
     function makeItem(entry) {
@@ -1300,22 +1361,22 @@
       return kind === 'media' ? current.images === 'outline' || current.imagesBadge : current.linksBadge
     }
 
-    function setMark(kind, el, owner, status, work) {
-      if (!doc || !el || !owner || !isMarkStatus(status)) return
+    function setMark(kind, el, owner, mark, work) {
+      if (!doc || !el || !owner || !Object.hasOwn(SIGNS, mark?.state)) return
       let entry = entries.get(el)
       if (entry && entry.kind !== kind) {
         removeTarget(el)
         entry = undefined
       }
       if (!entry) {
-        entry = { kind, el, owner, status, work, intersecting: true, itemEl: null }
+        entry = { kind, el, owner, mark, work, intersecting: true, itemEl: null }
         entries.set(el, entry)
         ensureObservers()
         ensureListeners()
         watch(entry)
       }
       entry.owner = owner
-      entry.status = status
+      entry.mark = mark
       entry.work = work ?? null
       if (kind === 'media') el.setAttribute?.(MEDIA_MARKER_ATTR, '1')
       else setTint(entry, entry.tintEl ?? el)
@@ -1324,13 +1385,13 @@
     }
 
     /** Marks a picture, for the link or the picture itself (`ownerEl`) that leads to `work`. */
-    function setTarget(mediaEl, ownerEl, status, work = null) {
-      setMark('media', mediaEl, ownerEl, status, work)
+    function setTarget(mediaEl, ownerEl, mark, work = null) {
+      setMark('media', mediaEl, ownerEl, mark, work)
     }
 
     /** Marks a text link. */
-    function setLink(linkEl, status, work = null) {
-      setMark('link', linkEl, linkEl, status, work)
+    function setLink(linkEl, mark, work = null) {
+      setMark('link', linkEl, linkEl, mark, work)
     }
 
     function watch(entry) {
@@ -1424,6 +1485,7 @@
       setStyle,
       setTarget,
       setLink,
+      setProgress,
       removeTarget,
       removeOwner,
       pruneDisconnected,
@@ -1441,34 +1503,6 @@
       .sort((a, b) => a - b)
       .map((value) => `[${ROOM_ATTR}="${value}"] { padding-inline-end: ${value}px !important; }`)
     return `[${ROOM_BOX_ATTR}="1"] { box-sizing: border-box !important; }\n${rules.join('\n')}\n`
-  }
-
-  /**
-   * Diffs canonical `checkUrls` statuses against previously cached statuses so additions, upgrades, downgrades, and
-   * removals (live unmarking) all apply accurately.
-   * @param {Iterable<string>} trackedUrls
-   * @param {Map<string, 'downloaded' | 'queued' | null>} previousCache
-   * @param {Record<string, unknown> | null | undefined} incomingStatuses
-   * @returns {{ toStamp: Array<{ url: string, status: 'downloaded' | 'queued' }>, toUnmark: string[], unchanged: string[] }}
-   */
-  function diffCanonicalStatuses(trackedUrls, previousCache, incomingStatuses) {
-    const toStamp = []
-    const toUnmark = []
-    const unchanged = []
-    for (const url of trackedUrls) {
-      const raw = incomingStatuses ? incomingStatuses[url] : null
-      const nextStatus = raw === 'downloaded' || raw === 'queued' ? raw : null
-      const prevRaw = previousCache.get(url)
-      const prevStatus = prevRaw === 'downloaded' || prevRaw === 'queued' ? prevRaw : null
-      if (nextStatus !== null && nextStatus !== prevStatus) {
-        toStamp.push({ url, status: nextStatus })
-      } else if (nextStatus === null && prevStatus !== null) {
-        toUnmark.push(url)
-      } else {
-        unchanged.push(url)
-      }
-    }
-    return { toStamp, toUnmark, unchanged }
   }
 
   /**
@@ -1560,7 +1594,6 @@
     planLinkBadge,
     classifyCandidateElement,
     createOverlayManager,
-    diffCanonicalStatuses,
     createVisibilityRefreshController,
   }
 })()

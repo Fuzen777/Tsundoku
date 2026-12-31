@@ -128,6 +128,37 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   mark = markOf($('#decorated img'))
   check("The site's own caption and labels on a picture don't cut its marks", mark && !mark.style.clipPath, mark?.style.clipPath)
 
+  // ---- States
+  $('#states').scrollIntoView({ block: 'center' })
+  await until(() => markOf($('#running img')))
+  const badgeOf = (item) => item?.querySelector('.badge')
+  const colorOf = (item) => item && getComputedStyle(badgeOf(item)).backgroundColor
+  check('What waits has a blue badge', colorOf(markOf($('#pending img'))) === 'rgb(22, 94, 131)' && markOf($('#pending img')).dataset.state === 'pending')
+  check('What needs you has an amber badge and outline', colorOf(markOf($('#needs-you img'))) === 'rgb(180, 83, 9)' && getComputedStyle(markOf($('#needs-you img')).querySelector('.frame')).boxShadow.includes('rgb(180, 83, 9)'))
+  check('Its link has the same badge', colorOf(badgeBeside($('#needs-you-link'))) === 'rgb(180, 83, 9)')
+  check('The tooltip names the state', $('#needs-you').title === 'Needs You in Tsundoku' && $('#pending').title === 'Pending in Tsundoku')
+  check("Custom CSS still finds only its two states", $('#needs-you').dataset.tsundokuStatus === 'queued' && $('#needs-you').dataset.tsundokuState === 'needs-you')
+  check("A download of an unknown size turns", badgeOf(badgeBeside($('#unknown-link')))?.dataset.turns === '1')
+  const filled = () => Number.parseFloat(badgeOf(markOf($('#running img')))?.querySelector('.ring')?.getAttribute('stroke-dasharray') ?? 'NaN')
+  const start = filled()
+  check('A ring fills as the download goes on', await until(() => filled() > start + 5, 4000), `${start} → ${filled()}`)
+  check('Once done, it turns into a green check', await until(() => markOf($('#running img'))?.dataset.state === 'downloaded' && colorOf(markOf($('#running img'))) === 'rgb(21, 128, 61)', 6000))
+  const fresh = $('#new')
+  check("A link that isn't in Tsundoku has no mark", kindOf(fresh) === null)
+  const tell = (message) => window.__heard.forEach((listener) => listener(message))
+  window.__sent[fresh.href] = { state: 'pending' }
+  tell({ type: 'tsundokuRefreshStatuses', revision: 1 })
+  check('It gets one once Tsundoku has it', await until(() => fresh.dataset.tsundokuState === 'pending' && badgeBeside(fresh)))
+  window.__sent[fresh.href] = { state: 'downloading', progress: 0.5 }
+  tell({ type: 'tsundokuRefreshStatuses', revision: 2 })
+  check('The mark follows its download', await until(() => fresh.dataset.tsundokuState === 'downloading'))
+  tell({ type: 'tsundokuUrlStatus', statuses: { [fresh.href]: 'queued' } })
+  check("The extension's own word that it was sent doesn't undo that", fresh.dataset.tsundokuState === 'downloading')
+  window.__sent[fresh.href] = undefined
+  check('It goes once Tsundoku no longer has it', await until(() => kindOf(fresh) === null && !badgeBeside(fresh)))
+  window.scrollTo(0, 0)
+  await until(() => markOf($('#covered img')))
+
   // ---- One mark a work
   const title = $('#covered-title')
   check("A marked picture's title stays plain", kindOf(title) === null && !title.hasAttribute('data-tsundoku-tint') && !badgeBeside(title) && !title.title)
@@ -181,6 +212,7 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   const late = $('#late')
   check('A picture on its way leaves its link unmarked', kindOf(late) === null)
   const added = $('#added')
+  added.scrollIntoView({ block: 'center' })
   const img = document.createElement('img')
   img.src = '/pic.svg'
   added.prepend(img)
@@ -189,7 +221,8 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   check("Which never had the text link's", !statusesSeen.get('boxed')?.has('link'), Array.from(statusesSeen.get('boxed') ?? []).join())
   check('No text badge is left on it', !added.hasAttribute('data-tsundoku-tint') && !badgeBeside(added.querySelector('span')))
   late.scrollIntoView({ block: 'center' })
-  check('Once loaded, a late picture gets its marks', await until(() => kindOf(late) === 'media' && markOf(late.querySelector('img')), 6000))
+  await fetch('/release')
+  check('Once loaded, a late picture gets its marks', await until(() => kindOf(late) === 'media' && markOf(late.querySelector('img'))))
   check("It never had the text link's", !statusesSeen.get('late')?.has('link'), Array.from(statusesSeen.get('late') ?? []).join())
   check('A link whose picture is missing is a text link', kindOf($('#broken')) === 'link')
   check('A link with a small icon is a text link', kindOf($('#icon')) === 'link')

@@ -47,23 +47,19 @@ function makePreviewSvgUrl(accent, label) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
-const downloadedImg = document.getElementById('preview-downloaded-img')
-const queuedImg = document.getElementById('preview-queued-img')
-const downloadedThumb = document.querySelector('.preview-thumb[data-tsundoku-status="downloaded"]')
-const queuedThumb = document.querySelector('.preview-thumb[data-tsundoku-status="queued"]')
-if (downloadedImg) downloadedImg.src = makePreviewSvgUrl('#15803d', 'Downloaded')
-if (queuedImg) queuedImg.src = makePreviewSvgUrl('#165e83', 'Pending')
-if (downloadedImg && downloadedThumb) {
-  previewOverlay?.setTarget(downloadedImg, downloadedThumb, 'downloaded')
-  downloadedImg.addEventListener('load', () => previewOverlay?.syncNow())
-}
-if (queuedImg && queuedThumb) {
-  previewOverlay?.setTarget(queuedImg, queuedThumb, 'queued')
-  queuedImg.addEventListener('load', () => previewOverlay?.syncNow())
-}
-
-for (const link of document.querySelectorAll('.preview-links-row a[data-tsundoku-status]')) {
-  previewOverlay?.setLink(link, link.dataset.tsundokuStatus)
+/** One of each state, each a picture and a link. */
+const PREVIEW_COLORS = { downloaded: '#15803d', pending: '#165e83', downloading: '#165e83', 'needs-you': '#b45309' }
+for (const el of document.querySelectorAll('.preview-card [data-state]')) {
+  const { state, tsundokuStatus: status } = el.dataset
+  const mark = { status, state, progress: state === 'downloading' ? 0.65 : null }
+  const image = el.querySelector('img')
+  if (!image) {
+    previewOverlay?.setLink(el, mark)
+    continue
+  }
+  image.addEventListener('load', () => previewOverlay?.syncNow())
+  image.src = makePreviewSvgUrl(PREVIEW_COLORS[state], image.alt)
+  previewOverlay?.setTarget(image, el, mark)
 }
 
 let currentPausedSites = []
