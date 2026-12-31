@@ -463,7 +463,16 @@
   // Opt-in page restyling for links and images already in Tsundoku (never runs when disabled or in private windows).
   if (!/^https?:$/i.test(location.protocol)) return
 
-  const RESTYLE_KEYS = ['restyleEnabled', 'restylePreset', 'restyleCustomCss', 'restylePausedSites']
+  const RESTYLE_KEYS = [
+    'restyleEnabled',
+    'restyleImages',
+    'restyleImagesBadge',
+    'restyleLinks',
+    'restyleLinksBadge',
+    'restylePreset',
+    'restyleCustomCss',
+    'restylePausedSites',
+  ]
   const STATUS_TITLES = { downloaded: 'Downloaded in Tsundoku', queued: 'In Tsundoku' }
   const SCAN_DEBOUNCE_MS = 250
   const CHECK_CHUNK_SIZE = 200
@@ -479,76 +488,77 @@
   const statusCache = new Map()
   /** @type {Map<string, Set<Element>>} */
   const elementsByUrl = new Map()
-  /** @type {Map<Element, { owner: Element, status: 'downloaded' | 'queued' }>} */
+  /** The images and videos too small to be their link's picture for now, watched in case they grow into it.
+   * @type {Map<Element, { owner: Element, status: 'downloaded' | 'queued', arriving: boolean }>} */
   const pendingMedia = new Map()
   const elementUrl = new WeakMap()
   const originalTitles = new WeakMap()
   const touchedElements = new Set()
 
   const overlay = globalThis.TsundokuRestyleOverlay ?? null
-  const overlayManager = overlay?.createOverlayManager?.({ doc: document, win: window }) ?? null
+  const overlayManager =
+    overlay?.createOverlayManager?.({
+      doc: document,
+      win: window,
+      applyRoomCss: (css) => setSheetText('room', css),
+    }) ?? null
 
-  let presetSheet = null
-  let customSheet = null
-  let presetStyleEl = null
-  let customStyleEl = null
+  /** The page's stylesheets of ours, in the order they apply: the chosen style, the room badges need, Custom CSS. */
+  const SHEETS = ['style', 'room', 'custom']
+  /** @type {Map<string, { sheet: CSSStyleSheet | null, element: HTMLStyleElement | null }>} */
+  const sheets = new Map(SHEETS.map((kind) => [kind, { sheet: null, element: null }]))
 
   function setSheetText(kind, cssText) {
-    const isPreset = kind === 'preset'
-    let sheet = isPreset ? presetSheet : customSheet
-    let styleEl = isPreset ? presetStyleEl : customStyleEl
+    const own = sheets.get(kind)
     const hasCss = typeof cssText === 'string' && cssText.trim().length > 0
 
     if (!hasCss) {
-      if (sheet && Array.isArray(document.adoptedStyleSheets)) {
-        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet)
+      if (own.sheet && Array.isArray(document.adoptedStyleSheets)) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== own.sheet)
       }
-      if (styleEl) styleEl.textContent = ''
+      if (own.element) own.element.textContent = ''
       return
     }
 
     if (typeof CSSStyleSheet !== 'undefined' && Array.isArray(document.adoptedStyleSheets)) {
       try {
-        if (!sheet) {
-          sheet = new CSSStyleSheet()
-          if (isPreset) presetSheet = sheet
-          else customSheet = sheet
+        own.sheet ??= new CSSStyleSheet()
+        own.sheet.replaceSync(cssText)
+        if (!document.adoptedStyleSheets.includes(own.sheet)) {
+          const ours = SHEETS.map((name) => sheets.get(name).sheet)
+          const kept = document.adoptedStyleSheets.filter((s) => !ours.includes(s))
+          const used = ours.filter((s) => s && (s === own.sheet || document.adoptedStyleSheets.includes(s)))
+          document.adoptedStyleSheets = [...kept, ...used]
         }
-        sheet.replaceSync(cssText)
-        if (!document.adoptedStyleSheets.includes(sheet)) {
-          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
-        }
-        if (styleEl) {
-          styleEl.remove()
-          if (isPreset) presetStyleEl = null
-          else customStyleEl = null
-        }
+        own.element?.remove()
+        own.element = null
         return
       } catch {
         // Fall through to <style> element if constructed stylesheets are unsupported here.
+        own.sheet = null
       }
     }
 
     const parent = document.head ?? document.documentElement
     if (!parent) return
-    if (!styleEl || !styleEl.isConnected) {
-      styleEl = document.createElement('style')
-      styleEl.setAttribute('data-tsundoku-restyle', kind)
-      parent.append(styleEl)
-      if (isPreset) presetStyleEl = styleEl
-      else customStyleEl = styleEl
+    if (!own.element?.isConnected) {
+      own.element = document.createElement('style')
+      own.element.setAttribute('data-tsundoku-restyle', kind)
+      const after = SHEETS.slice(SHEETS.indexOf(kind) + 1)
+        .map((name) => sheets.get(name).element)
+        .find((element) => element?.isConnected && element.parentNode === parent)
+      parent.insertBefore(own.element, after ?? null)
     }
-    styleEl.textContent = cssText
+    own.element.textContent = cssText
   }
 
   function applyStylesheets(config) {
-    setSheetText('preset', config.presetCss || '')
+    setSheetText('style', config.styleCss || '')
     setSheetText('custom', config.customCss || '')
   }
 
   function removeStylesheets() {
-    setSheetText('preset', '')
-    setSheetText('custom', '')
+    for (const kind of SHEETS) setSheetText(kind, '')
   }
 
   function mergeRestyleStatus(existing, incoming) {
@@ -614,6 +624,8 @@
       unwatchPendingMedia(node)
       return
     }
+    // Still too small to be the link's picture, and still on its way.
+    if (!isPicture(node) && pending.arriving === isArriving(node)) return
     const url = elementUrl.get(pending.owner)
     const cached = url ? statusCache.get(url) : null
     const merged = mergeRestyleStatus(cached, pending.status)
@@ -627,6 +639,41 @@
     }
   }
 
+  /** Whether an image or a video is large enough to carry a picture's marks. */
+  function isPicture(node) {
+    const rect = overlay?.measureMediaRect ? overlay.measureMediaRect(node, window) : node.getBoundingClientRect()
+    const minSize = overlay?.MIN_MEDIA_SIZE ?? 48
+    return overlay?.isEligibleMediaRect
+      ? overlay.isEligibleMediaRect(rect, minSize)
+      : rect.width >= minSize && rect.height >= minSize
+  }
+
+  /** How long a box kept for a picture is given to get one, in milliseconds, before its link counts as text. */
+  const FRAME_WAIT_MS = 4000
+  /** @type {WeakMap<Element, number>} */
+  const framesSince = new WeakMap()
+
+  /** Whether a link looks like the box a site keeps for a picture it adds later: large, with a page count at most. */
+  function isEmptyFrame(element, textLength, rect) {
+    if (textLength === 0 || textLength > 8 || rect.width < 96 || rect.height < 96) return false
+    const since = framesSince.get(element)
+    if (since !== undefined) return performance.now() - since < FRAME_WAIT_MS
+    framesSince.set(element, performance.now())
+    setTimeout(() => {
+      const status = statusCache.get(elementUrl.get(element))
+      if (status) applyStamp(element, status)
+    }, FRAME_WAIT_MS + 50)
+    return true
+  }
+
+  /** Whether an image or a video has no size yet because it hasn't loaded: it may still become its link's picture. */
+  function isArriving(node) {
+    const rect = node.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) return false
+    if (node.tagName === 'IMG') return !node.complete && Boolean(node.currentSrc || node.getAttribute('src') || node.srcset)
+    return node.tagName === 'VIDEO' && node.readyState === 0 && node.networkState !== 3
+  }
+
   function ensurePendingWatchers() {
     if (!pendingResizeObserver && typeof ResizeObserver === 'function') {
       pendingResizeObserver = new ResizeObserver((entries) => {
@@ -637,6 +684,7 @@
     }
     if (!loadListenerAttached) {
       document.addEventListener('load', onMediaLoadCapture, true)
+      document.addEventListener('error', onMediaLoadCapture, true)
       loadListenerAttached = true
     }
   }
@@ -649,14 +697,26 @@
     }
     if (loadListenerAttached) {
       document.removeEventListener('load', onMediaLoadCapture, true)
+      document.removeEventListener('error', onMediaLoadCapture, true)
       loadListenerAttached = false
     }
   }
 
   function watchPendingMedia(node, owner, status) {
     ensurePendingWatchers()
-    pendingMedia.set(node, { owner, status })
-    pendingResizeObserver?.observe(node)
+    const known = pendingMedia.has(node)
+    pendingMedia.set(node, { owner, status, arriving: isArriving(node) })
+    // Watching it again would tell its size again, and so on.
+    if (!known) pendingResizeObserver?.observe(node)
+  }
+
+  /** Watches the images and videos of `owner` that aren't its picture, and no others of it. */
+  function watchPendingOf(owner, status, nodes) {
+    const kept = new Set(nodes)
+    for (const [node, entry] of Array.from(pendingMedia.entries())) {
+      if (entry.owner === owner && !kept.has(node)) unwatchPendingMedia(node)
+    }
+    for (const node of nodes) watchPendingMedia(node, owner, status)
   }
 
   function clearElementStamp(element) {
@@ -688,28 +748,12 @@
   function inspectCandidateMedia(element) {
     const isAnchor = element.matches('a, area')
     const mediaNodes = isAnchor ? Array.from(element.querySelectorAll('img, video')) : [element]
-    const eligibleMedia = []
-    const pendingNodes = []
-
-    for (const node of mediaNodes) {
-      const rect = overlay?.measureMediaRect
-        ? overlay.measureMediaRect(node, window)
-        : node.getBoundingClientRect()
-      const minSize = overlay?.MIN_MEDIA_SIZE ?? 48
-      const isEligible = overlay?.isEligibleMediaRect
-        ? overlay.isEligibleMediaRect(rect, minSize)
-        : rect.width >= minSize && rect.height >= minSize
-      if (isEligible) {
-        eligibleMedia.push(node)
-      } else if (rect.width === 0 && rect.height === 0) {
-        const incompleteImg = node.tagName === 'IMG' && (!node.complete || node.naturalWidth === 0)
-        const pendingVideo = node.tagName === 'VIDEO' && node.readyState === 0
-        if (incompleteImg || pendingVideo) pendingNodes.push(node)
-      }
-    }
+    const eligibleMedia = mediaNodes.filter(isPicture)
+    const smallMedia = mediaNodes.filter((node) => !eligibleMedia.includes(node))
 
     const textLength = isAnchor ? (element.textContent || '').trim().length : 0
     const ownRect = isAnchor ? element.getBoundingClientRect() : null
+    const awaitsPicture = isAnchor && mediaNodes.length === 0 && isEmptyFrame(element, textLength, ownRect)
     const bg = isAnchor ? window.getComputedStyle(element).backgroundImage : ''
     const hasBackgroundImage = Boolean(bg && bg !== 'none')
     const kind = overlay?.classifyCandidateElement
@@ -717,7 +761,7 @@
           isAnchor,
           hasMediaNodes: mediaNodes.length > 0,
           eligibleMediaCount: eligibleMedia.length,
-          hasPendingZeroMedia: pendingNodes.length > 0,
+          hasPendingZeroMedia: awaitsPicture || smallMedia.some(isArriving),
           textLength,
           ownRect,
           hasBackgroundImage,
@@ -732,7 +776,7 @@
       isAnchor,
       kind,
       eligibleMedia,
-      pendingNodes,
+      smallMedia,
       usesBackgroundMedia: isAnchor && eligibleMedia.length === 0 && kind === 'media',
     }
   }
@@ -751,17 +795,12 @@
     if (!merged) return
 
     const inspection = inspectCandidateMedia(element)
-    if (inspection.kind === 'skip') {
-      clearElementStamp(element)
-      return
-    }
-    if (inspection.kind === 'media-pending') {
+    if (inspection.kind === 'skip' || inspection.kind === 'media-pending') {
       if (touchedElements.has(element)) clearElementStamp(element)
-      for (const pendingNode of inspection.pendingNodes) {
-        watchPendingMedia(pendingNode, element, merged)
-      }
+      watchPendingOf(element, merged, inspection.smallMedia)
       return
     }
+    watchPendingOf(element, merged, inspection.smallMedia)
 
     element.removeAttribute('data-tsundoku-pos')
     element.removeAttribute('data-tsundoku-inline-media')
@@ -769,10 +808,7 @@
     element.setAttribute('data-tsundoku-kind', inspection.kind)
 
     if (inspection.kind === 'media') {
-      unwatchPendingOwner(element)
-      for (const pendingNode of inspection.pendingNodes) {
-        watchPendingMedia(pendingNode, element, merged)
-      }
+      if (!inspection.usesBackgroundMedia) overlayManager?.removeTarget(element)
       if (inspection.isAnchor) {
         for (const nestedImg of element.querySelectorAll('img[data-tsundoku-status]')) {
           clearElementStamp(nestedImg)
@@ -784,11 +820,11 @@
         if (!targetSet.has(existingNode)) overlayManager?.removeTarget(existingNode)
       }
       for (const mediaNode of targetMedia) {
-        overlayManager?.setTarget(mediaNode, element, merged)
+        overlayManager?.setTarget(mediaNode, element, merged, elementUrl.get(element))
       }
     } else {
-      unwatchPendingOwner(element)
-      overlayManager?.removeOwner(element)
+      for (const node of element.querySelectorAll('[data-tsundoku-media="1"]')) overlayManager?.removeTarget(node)
+      overlayManager?.setLink(element, merged, elementUrl.get(element))
     }
 
     if (!originalTitles.has(element)) {
@@ -810,6 +846,9 @@
   function collectElementsFromRoot(root) {
     const collected = []
     if (!(root instanceof Element || root instanceof Document)) return collected
+    // A picture added to a link later is the link's: it's looked at again.
+    const around = root instanceof Element ? root.parentElement?.closest('a[href], area[href]') : null
+    if (around) collected.push(around)
     if (root instanceof Element && root.matches('a[href], area[href], img[src]')) {
       collected.push(root)
     }
@@ -956,7 +995,7 @@
     }
     const wasActive = restyleActive
     restyleActive = true
-    overlayManager?.setPreset(config.preset)
+    overlayManager?.setStyle(config.style)
     applyStylesheets(config)
     startObserver()
     if (!wasActive && document.documentElement) {

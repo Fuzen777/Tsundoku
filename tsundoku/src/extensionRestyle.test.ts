@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
   CHECK_CHUNK_SIZE,
-  DEFAULT_RESTYLE_PRESET,
+  DEFAULT_RESTYLE_STYLE,
   MIN_MEDIA_SIZE,
-  RESTYLE_PRESETS,
   STATUS_TITLES,
-  buildPresetCss,
+  buildStyleCss,
   chunkUrls,
   isHostPaused,
   isRestyleTargetTab,
@@ -14,6 +13,7 @@ import {
   normalizeRestyleSettings,
   partitionRestyleTabs,
   shouldScanUrl,
+  storedRestyleStyle,
   togglePausedSite,
 } from "../browser-extension/restyle.js"
 import "../browser-extension/restyleOverlay.js"
@@ -34,11 +34,18 @@ interface OverlayLayoutResult {
   height?: number
   borderRadius?: string
   compact?: boolean
-  clipPath?: string | null
+  window?: Box
+}
+
+interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
 }
 
 interface OverlayManager {
-  setPreset: (preset: string) => void
+  setStyle: (style: Record<string, string | boolean>) => void
   setTarget: (mediaEl: unknown, ownerEl: unknown, status: "downloaded" | "queued") => void
   removeTarget: (mediaEl: unknown) => void
   removeOwner: (ownerEl: unknown) => void
@@ -67,9 +74,21 @@ interface RestyleOverlayApi {
       radii?: OverlayRadii | null
     }>
     viewport?: { width: number; height: number }
+    bounds?: Box | null
+    ahead?: number
     minSize?: number
-    blocker?: { kind: "full" } | { kind: "top"; bottom: number } | null
   }) => OverlayLayoutResult
+  buildCoverClip: (window: Box, holes: Array<Box & { radius?: number }>) => string | null
+  colorAlpha: (color: string) => number
+  isOpaqueBackgroundImage: (value: string) => boolean
+  planLinkBadge: (args: {
+    line: { left: number; right: number }
+    box: { left: number; right: number }
+    need: number
+    inline?: boolean
+    cut?: boolean
+    rtl?: boolean
+  }) => "link" | "block" | null
   classifyCandidateElement: (args: {
     isAnchor: boolean
     hasMediaNodes?: boolean
@@ -84,7 +103,7 @@ interface RestyleOverlayApi {
     doc: unknown
     win: unknown
     minSize?: number
-    preset?: string
+    style?: Record<string, string | boolean>
   }) => OverlayManager
   diffCanonicalStatuses: (
     trackedUrls: Iterable<string>,
@@ -118,7 +137,7 @@ describe("extension restyle helpers", () => {
 
     expect(normalizeRestyleSettings(undefined)).toEqual({
       enabled: false,
-      preset: DEFAULT_RESTYLE_PRESET,
+      style: DEFAULT_RESTYLE_STYLE,
       customCss: "",
       pausedSites: [],
     })
@@ -132,14 +151,35 @@ describe("extension restyle helpers", () => {
       }),
     ).toEqual({
       enabled: true,
-      preset: "outline-badge",
+      style: { images: "outline", imagesBadge: true, links: "tint", linksBadge: true },
       customCss: "a { opacity: 0.5; }",
       pausedSites: ["example.org", "x.com"],
     })
 
-    expect(normalizeRestyleSettings({ restylePreset: "unknown-preset" }).preset).toBe(
-      DEFAULT_RESTYLE_PRESET,
-    )
+  })
+
+  it("carries the older single style over until images and links have choices of their own", () => {
+    const styleOf = (stored: Record<string, unknown>) => normalizeRestyleSettings(stored).style
+    expect(styleOf({ restylePreset: "dimmed-badge" })).toEqual(DEFAULT_RESTYLE_STYLE)
+    expect(styleOf({ restylePreset: "badge-only" })).toEqual({
+      images: "none",
+      imagesBadge: true,
+      links: "none",
+      linksBadge: true,
+    })
+    expect(styleOf({ restylePreset: "unknown-preset" })).toEqual(DEFAULT_RESTYLE_STYLE)
+    expect(styleOf({ restylePreset: "constructor" })).toEqual(DEFAULT_RESTYLE_STYLE)
+
+    // One choice made: the others stay as the older style had them.
+    expect(styleOf({ restylePreset: "outline-badge", restyleImagesBadge: false })).toEqual({
+      images: "outline",
+      imagesBadge: false,
+      links: "tint",
+      linksBadge: true,
+    })
+    const chosen = { images: "none", imagesBadge: true, links: "dim", linksBadge: false } as const
+    expect(styleOf({ restylePreset: "outline-badge", ...storedRestyleStyle(chosen) })).toEqual(chosen)
+    expect(styleOf({ restyleImages: "tint", restyleLinks: "outline" })).toEqual(DEFAULT_RESTYLE_STYLE)
   })
 
   it("manages per-site pause toggles accurately", () => {
@@ -177,38 +217,31 @@ describe("extension restyle helpers", () => {
     })
   })
 
-  it("generates non-invasive CSS for all three presets without touching host layout rules", () => {
+  it("styles the page only with dimming and tints, never anything that moves it", () => {
     expect(MIN_MEDIA_SIZE).toBe(48)
-    expect(RESTYLE_PRESETS).toEqual(["dimmed-badge", "outline-badge", "badge-only"])
+    const none = { images: "none", imagesBadge: true, links: "none", linksBadge: true } as const
+    expect(buildStyleCss(none)).toBe("")
+    expect(buildStyleCss({ ...none, images: "outline" })).toBe("")
 
-    const dimmed = buildPresetCss("dimmed-badge")
-    const outline = buildPresetCss("outline-badge")
-    const badgeOnly = buildPresetCss("badge-only")
-
-    for (const css of [dimmed, outline, badgeOnly]) {
-      expect(css).not.toContain("data-tsundoku-pos")
-      expect(css).not.toContain("data-tsundoku-inline-media")
-      expect(css).not.toContain("position: relative")
-      expect(css).not.toContain("display: inline-block")
-      expect(css).not.toContain('a[data-tsundoku-kind="media"][data-tsundoku-status]::after')
-      expect(css).not.toContain('area[data-tsundoku-kind="media"][data-tsundoku-status]::after')
-      expect(css).not.toContain("outline:")
-      expect(css).toContain('a[data-tsundoku-kind="link"][data-tsundoku-status="downloaded"]::after')
-      expect(css).toContain('a[data-tsundoku-kind="link"][data-tsundoku-status="queued"]::after')
+    const dimmed = buildStyleCss(DEFAULT_RESTYLE_STYLE)
+    const tinted = buildStyleCss({ ...none, links: "tint" })
+    for (const css of [dimmed, tinted]) {
+      expect(css).not.toMatch(/position|display|margin|padding|outline|::after/)
     }
 
     expect(dimmed).toContain('[data-tsundoku-media="1"]')
     expect(dimmed).toContain("opacity: 0.48 !important")
-    expect(dimmed).toContain("opacity: 1 !important")
+    expect(dimmed).toContain("opacity: 0.65 !important")
     expect(dimmed).toContain(":is(:hover, :focus-visible)")
     expect(dimmed).toContain("prefers-reduced-motion: reduce")
 
-    expect(outline).toContain("color-mix(in srgb, #15803d 13%, transparent)")
-    expect(outline).toContain("color-mix(in srgb, #165e83 13%, transparent)")
-    expect(outline).not.toContain("opacity: 0.48")
+    expect(tinted).toContain("color-mix(in srgb, #15803d 13%, transparent)")
+    expect(tinted).toContain("color-mix(in srgb, #165e83 13%, transparent)")
+    expect(tinted).not.toContain("opacity")
 
-    expect(badgeOnly).not.toContain("opacity: 0.48")
-    expect(badgeOnly).not.toContain("color-mix")
+    const onlyImages = buildStyleCss({ ...none, images: "dim" })
+    expect(onlyImages).toContain("opacity: 0.48")
+    expect(onlyImages).not.toContain("opacity: 0.65")
   })
 })
 
@@ -264,6 +297,17 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       }),
     ).toBe("media-pending")
 
+    // Its picture is still loading and it already has a page count.
+    expect(
+      overlayApi.classifyCandidateElement({
+        isAnchor: true,
+        hasMediaNodes: true,
+        eligibleMediaCount: 0,
+        hasPendingZeroMedia: true,
+        textLength: 2,
+      }),
+    ).toBe("media-pending")
+
     expect(
       overlayApi.classifyCandidateElement({
         isAnchor: true,
@@ -311,7 +355,7 @@ describe("extension restyle overlay geometry and lifecycle", () => {
     ).toBe("skip")
   })
 
-  it("computes tight wrapper radius inheritance, scroll clipping, blockers, and compact sizing", () => {
+  it("computes tight wrapper radius inheritance, scroll clipping, page edges, and compact sizing", () => {
     const youtubeCard = overlayApi.computeOverlayLayout({
       mediaRect: { left: 40, top: 100, width: 320, height: 180 },
       mediaRadii: { topLeft: "0px", topRight: "0px", bottomRight: "0px", bottomLeft: "0px" },
@@ -334,7 +378,7 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       height: 180,
       borderRadius: "12px 12px 12px 12px",
       compact: false,
-      clipPath: null,
+      window: { left: 40, top: 100, right: 360, bottom: 280 },
     })
 
     const xSplitCorner = overlayApi.computeOverlayLayout({
@@ -395,7 +439,7 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       viewport: { width: 1280, height: 720 },
     })
     expect(scrolledPartially.visible).toBe(true)
-    expect(scrolledPartially.clipPath).toBe("inset(50px 0px 0px 0px)")
+    expect(scrolledPartially.window).toEqual({ left: 100, top: 80, right: 300, bottom: 230 })
 
     const scrolledOut = overlayApi.computeOverlayLayout({
       mediaRect: { left: 100, top: -250, width: 200, height: 200 },
@@ -403,19 +447,22 @@ describe("extension restyle overlay geometry and lifecycle", () => {
     })
     expect(scrolledOut).toEqual({ visible: false, eligible: true })
 
-    const stickyBlocked = overlayApi.computeOverlayLayout({
-      mediaRect: { left: 100, top: 40, width: 200, height: 200 },
+    // Just past the window's edge, it's drawn ahead of a scroll.
+    const ahead = overlayApi.computeOverlayLayout({
+      mediaRect: { left: 100, top: -250, width: 200, height: 200 },
       viewport: { width: 1280, height: 720 },
-      blocker: { kind: "top", bottom: 72 },
+      ahead: 100,
     })
-    expect(stickyBlocked.clipPath).toBe("inset(32px 0px 0px 0px)")
+    expect(ahead.window).toEqual({ left: 100, top: -250, right: 300, bottom: -50 })
 
-    const modalBlocked = overlayApi.computeOverlayLayout({
-      mediaRect: { left: 100, top: 100, width: 200, height: 200 },
+    // Never past the page's own edge, where it would add a scroll bar.
+    const atEdge = overlayApi.computeOverlayLayout({
+      mediaRect: { left: 1200, top: 40, width: 200, height: 200 },
       viewport: { width: 1280, height: 720 },
-      blocker: { kind: "full" },
+      bounds: { left: 0, top: 0, right: 1280, bottom: 3000 },
     })
-    expect(modalBlocked).toEqual({ visible: false, eligible: true })
+    expect(atEdge.width).toBe(200)
+    expect(atEdge.window).toEqual({ left: 1200, top: 40, right: 1280, bottom: 240 })
 
     const compactTile = overlayApi.computeOverlayLayout({
       mediaRect: { left: 10, top: 10, width: 64, height: 64 },
@@ -425,7 +472,62 @@ describe("extension restyle overlay geometry and lifecycle", () => {
     expect(compactTile.compact).toBe(true)
   })
 
-  it("manages Shadow DOM host lifecycle, IntersectionObserver, preset switches, and cleanup", () => {
+  it("cuts what covers a mark out of it", () => {
+    const mark = { left: 100, top: 100, right: 300, bottom: 300 }
+    expect(overlayApi.buildCoverClip(mark, [])).toBeNull()
+    expect(overlayApi.buildCoverClip(mark, [{ left: 300, top: 100, right: 400, bottom: 300 }])).toBeNull()
+    expect(overlayApi.buildCoverClip(mark, [{ left: 0, top: 0, right: 900, bottom: 900 }])).toBe("hidden")
+
+    // One popup keeps its rounded corners.
+    expect(overlayApi.buildCoverClip(mark, [{ left: 200, top: 200, right: 400, bottom: 400, radius: 10 }])).toBe(
+      'path(evenodd, "M0 0H200V200H0ZM100 110V290A10 10 0 0 0 110 300H290A10 10 0 0 0 300 290V110A10 10 0 0 0 290 100H110A10 10 0 0 0 100 110Z")',
+    )
+
+    // Where two overlap, the mark doesn't come back.
+    expect(
+      overlayApi.buildCoverClip(mark, [
+        { left: 100, top: 100, right: 300, bottom: 200 },
+        { left: 100, top: 150, right: 200, bottom: 300 },
+      ]),
+    ).toBe('path("M100 100V200H200V100Z")')
+    expect(
+      overlayApi.buildCoverClip(mark, [
+        { left: 100, top: 100, right: 300, bottom: 220 },
+        { left: 100, top: 180, right: 300, bottom: 300 },
+      ]),
+    ).toBe("hidden")
+  })
+
+  it("tells what hides the page behind it from what lets it through", () => {
+    expect(overlayApi.colorAlpha("rgb(255, 255, 255)")).toBe(1)
+    expect(overlayApi.colorAlpha("rgba(0, 0, 0, 0)")).toBe(0)
+    expect(overlayApi.colorAlpha("rgba(0, 0, 0, 0.6)")).toBe(0.6)
+    expect(overlayApi.colorAlpha("oklch(0.5 0.1 200 / 40%)")).toBe(0.4)
+    expect(overlayApi.colorAlpha("transparent")).toBe(0)
+
+    expect(overlayApi.isOpaqueBackgroundImage("none")).toBe(false)
+    expect(overlayApi.isOpaqueBackgroundImage('url("a.png")')).toBe(true)
+    expect(overlayApi.isOpaqueBackgroundImage("linear-gradient(rgb(0, 0, 0), rgb(9, 9, 9))")).toBe(true)
+    expect(overlayApi.isOpaqueBackgroundImage("linear-gradient(rgba(0, 0, 0, 0), rgb(9, 9, 9))")).toBe(false)
+  })
+
+  it("leaves room for a text link's badge only where there is none", () => {
+    const box = { left: 0, right: 200 }
+    const need = 22
+    // A title with room after it.
+    expect(overlayApi.planLinkBadge({ line: { left: 0, right: 120 }, box, need })).toBeNull()
+    // One that fills its line.
+    expect(overlayApi.planLinkBadge({ line: { left: 0, right: 190 }, box, need })).toBe("block")
+    // Words follow it.
+    expect(overlayApi.planLinkBadge({ line: { left: 0, right: 120 }, box, need, inline: true })).toBe("link")
+    // The site cuts it with an ellipsis.
+    expect(overlayApi.planLinkBadge({ line: { left: 0, right: 200 }, box, need, inline: true, cut: true })).toBe("block")
+    // Right to left, its end is on the left.
+    expect(overlayApi.planLinkBadge({ line: { left: 80, right: 200 }, box, need, rtl: true })).toBeNull()
+    expect(overlayApi.planLinkBadge({ line: { left: 10, right: 200 }, box, need, rtl: true })).toBe("block")
+  })
+
+  it("manages Shadow DOM host lifecycle, IntersectionObserver, style switches, and cleanup", () => {
     interface MockEl {
       tagName: string
       className: string
@@ -441,6 +543,7 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       getAttribute: (k: string) => string | null
       removeAttribute: (k: string) => void
       append: (...nodes: MockEl[]) => void
+      replaceChildren: (...nodes: MockEl[]) => void
       remove: () => void
       attachShadow: () => { append: (...nodes: MockEl[]) => void }
       getBoundingClientRect: () => Record<string, number>
@@ -475,6 +578,10 @@ describe("extension restyle overlay geometry and lifecycle", () => {
             node.isConnected = el.isConnected
             el.children.push(node)
           }
+        },
+        replaceChildren(...nodes) {
+          el.children = []
+          el.append(...nodes)
         },
         remove() {
           if (el.parentNode) {
@@ -541,7 +648,9 @@ describe("extension restyle overlay geometry and lifecycle", () => {
         documentElement: rootEl,
         body: rootEl,
         fullscreenElement: null,
-        createElement: (tag: string) => createMockEl(tag.toUpperCase()),
+        createElement: (tag: string) =>
+          createMockEl(tag.toUpperCase(), tag === "div" ? { left: 0, top: 0, width: 0, height: 0 } : undefined),
+        createElementNS: (_namespace: string, tag: string) => createMockEl(tag),
         addEventListener: (name: string, fn: () => void) => {
           const set = docListeners.get(name) ?? new Set()
           set.add(fn)
@@ -578,7 +687,11 @@ describe("extension restyle overlay geometry and lifecycle", () => {
         cancelAnimationFrame: () => {},
       }
 
-      const manager = overlayApi.createOverlayManager({ doc, win, preset: "dimmed-badge" })
+      const manager = overlayApi.createOverlayManager({
+        doc,
+        win,
+        style: { images: "dim", imagesBadge: true, links: "dim", linksBadge: true },
+      })
       const owner = createMockEl("A")
       const img = createMockEl("IMG", { left: 24, top: 36, width: 240, height: 140 })
 
@@ -592,13 +705,16 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       const itemEl = layer.children[0]
       expect(itemEl.getAttribute("data-visible")).toBe("1")
       expect(itemEl.getAttribute("data-status")).toBe("downloaded")
-      expect(itemEl.getAttribute("data-preset")).toBe("dimmed-badge")
+      expect(itemEl.getAttribute("data-highlight")).toBe("dim")
+      expect(itemEl.getAttribute("data-badge")).toBe("1")
       expect(itemEl.style.left).toBe("24px")
       expect(itemEl.style.top).toBe("36px")
-      expect(itemEl.style.borderRadius).toBe("10px 10px 10px 10px")
+      expect(itemEl.children[0].style.borderRadius).toBe("10px 10px 10px 10px")
 
-      manager.setPreset("outline-badge")
-      expect(itemEl.getAttribute("data-preset")).toBe("outline-badge")
+      manager.setStyle({ images: "outline", imagesBadge: false })
+      manager.syncNow()
+      expect(itemEl.getAttribute("data-highlight")).toBe("outline")
+      expect(itemEl.getAttribute("data-badge")).toBe("0")
 
       const notifyIo = (items: Array<{ target: unknown; isIntersecting: boolean }>) => {
         if (!ioCallback) throw new Error("IntersectionObserver callback was not registered")
@@ -607,9 +723,11 @@ describe("extension restyle overlay geometry and lifecycle", () => {
 
       notifyIo([{ target: img, isIntersecting: false }])
       expect(itemEl.getAttribute("data-visible")).toBeNull()
+      manager.syncNow()
       expect(rootEl.children.length).toBe(0)
 
       notifyIo([{ target: img, isIntersecting: true }])
+      manager.syncNow()
       expect(rootEl.children.length).toBe(1)
       const reattachedItem = rootEl.children[0].shadowChildren[1].children[0]
       expect(reattachedItem.getAttribute("data-visible")).toBe("1")

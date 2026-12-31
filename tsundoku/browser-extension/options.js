@@ -1,10 +1,12 @@
-// Page Restyling Options: live theme/accent sync, preset selector + live overlay preview, Custom CSS editor, and Paused Sites chips.
+// Page Restyling Options: live theme/accent sync, image and link styles + live overlay preview, Custom CSS editor, and Paused Sites chips.
 
 import {
+  DEFAULT_RESTYLE_STYLE,
   RESTYLE_STORAGE_KEYS,
-  buildPresetCss,
+  buildStyleCss,
   normalizeHost,
   normalizeRestyleSettings,
+  storedRestyleStyle,
   togglePausedSite,
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, normalizeStreamSettings } from './streams.js'
@@ -25,12 +27,19 @@ import {
 
 const extBrowser = typeof globalThis.browser !== 'undefined' ? globalThis.browser : null
 
-const previewPresetStyle = document.createElement('style')
+const previewStyle = document.createElement('style')
+const previewRoomStyle = document.createElement('style')
 const previewCustomStyle = document.createElement('style')
-document.head.append(previewPresetStyle, previewCustomStyle)
+document.head.append(previewStyle, previewRoomStyle, previewCustomStyle)
 
 const previewOverlay =
-  globalThis.TsundokuRestyleOverlay?.createOverlayManager?.({ doc: document, win: window }) ?? null
+  globalThis.TsundokuRestyleOverlay?.createOverlayManager?.({
+    doc: document,
+    win: window,
+    applyRoomCss: (css) => {
+      previewRoomStyle.textContent = css
+    },
+  }) ?? null
 
 /** Builds an SVG preview image data URL in pure strings without touching DOM markup parsers. */
 function makePreviewSvgUrl(accent, label) {
@@ -43,7 +52,7 @@ const queuedImg = document.getElementById('preview-queued-img')
 const downloadedThumb = document.querySelector('.preview-thumb[data-tsundoku-status="downloaded"]')
 const queuedThumb = document.querySelector('.preview-thumb[data-tsundoku-status="queued"]')
 if (downloadedImg) downloadedImg.src = makePreviewSvgUrl('#15803d', 'Downloaded')
-if (queuedImg) queuedImg.src = makePreviewSvgUrl('#165e83', 'Queued')
+if (queuedImg) queuedImg.src = makePreviewSvgUrl('#165e83', 'Pending')
 if (downloadedImg && downloadedThumb) {
   previewOverlay?.setTarget(downloadedImg, downloadedThumb, 'downloaded')
   downloadedImg.addEventListener('load', () => previewOverlay?.syncNow())
@@ -53,7 +62,12 @@ if (queuedImg && queuedThumb) {
   queuedImg.addEventListener('load', () => previewOverlay?.syncNow())
 }
 
+for (const link of document.querySelectorAll('.preview-links-row a[data-tsundoku-status]')) {
+  previewOverlay?.setLink(link, link.dataset.tsundokuStatus)
+}
+
 let currentPausedSites = []
+let currentStyle = DEFAULT_RESTYLE_STYLE
 let currentHiddenVideoSites = []
 let statusTimer = null
 let positionsStatusTimer = null
@@ -129,10 +143,13 @@ function render(stored) {
   const enabledBox = document.getElementById('restyle-enabled')
   if (enabledBox) enabledBox.checked = settings.enabled
 
-  for (const input of document.querySelectorAll('input[name="preset"]')) {
-    const selected = input.value === settings.preset
-    input.checked = selected
-    input.closest('.preset-tile')?.setAttribute('data-selected', selected ? 'true' : 'false')
+  currentStyle = settings.style
+  const styleForm = document.getElementById('style-form')
+  if (styleForm) {
+    styleForm.elements.restyleImages.value = settings.style.images
+    styleForm.elements.restyleLinks.value = settings.style.links
+    styleForm.elements.restyleImagesBadge.checked = settings.style.imagesBadge
+    styleForm.elements.restyleLinksBadge.checked = settings.style.linksBadge
   }
 
   const customCssBox = document.getElementById('custom-css')
@@ -140,9 +157,9 @@ function render(stored) {
     customCssBox.value = settings.customCss
   }
 
-  previewPresetStyle.textContent = buildPresetCss(settings.preset)
+  previewStyle.textContent = buildStyleCss(settings.style)
   previewCustomStyle.textContent = settings.customCss
-  previewOverlay?.setPreset(settings.preset)
+  previewOverlay?.setStyle(settings.style)
   previewOverlay?.syncNow()
 
   const list = document.getElementById('paused-sites-list')
@@ -257,10 +274,10 @@ document.getElementById('restyle-enabled')?.addEventListener('change', (event) =
   void writeStorage({ restyleEnabled: event.target.checked })
 })
 
-document.getElementById('preset-form')?.addEventListener('change', (event) => {
-  if (event.target.name === 'preset') {
-    void writeStorage({ restylePreset: event.target.value })
-  }
+document.getElementById('style-form')?.addEventListener('change', (event) => {
+  const { name, type, checked, value } = event.target
+  // All four at once: from then on, the older single style no longer counts.
+  void writeStorage({ ...storedRestyleStyle(currentStyle), [name]: type === 'checkbox' ? checked : value })
 })
 
 document.getElementById('save-css')?.addEventListener('click', async () => {

@@ -1,10 +1,31 @@
-// Non-invasive floating Shadow DOM overlay layer and pure layout geometry helpers for page restyling.
+// Page restyling's marks: outlines and badges on images, and badges after text links. They're drawn in a layer of the
+// extension's own (a closed Shadow DOM) over the page, so that neither the site's styles nor its layout are touched. The
+// layer is in the page's coordinates, so the marks scroll with the page by themselves. What the site shows over a
+// picture or a link (a popup, a menu, a sticky header) is cut out of its marks.
 
 (() => {
   const MIN_MEDIA_SIZE = 48
   const OVERLAY_HOST_ATTR = 'data-tsundoku-restyle-overlay-host'
   const MEDIA_MARKER_ATTR = 'data-tsundoku-media'
+  /** On the element that carries a text link's tint, with its status. */
+  const TINT_ATTR = 'data-tsundoku-tint'
+  /** On the element that leaves room for a text link's badge, with that room in pixels (its whole end padding). */
+  const ROOM_ATTR = 'data-tsundoku-room'
+  /** On one that keeps its width doing so. */
+  const ROOM_BOX_ATTR = 'data-tsundoku-room-box'
+  /** How much of a block a tint takes, when its text is shorter. */
+  const TINT_WIDTH = '--tsundoku-tint-width'
   const UNBOUNDED = 1e9
+  /** How far around the window marks are drawn ahead of a scroll, in pixels. */
+  const AHEAD = 240
+  /** How often what covers the marks is looked for at most, in milliseconds, and for how long after something changed:
+   * a popup may fade or slide in. */
+  const LOOK_EVERY = 100
+  const SETTLES_IN = 420
+  const DEFAULT_STYLE = { images: 'dim', imagesBadge: true, links: 'dim', linksBadge: true }
+  /** Between a link's text and its badge, and after the badge, in pixels. */
+  const BADGE_GAP = 4
+  const BADGE_AFTER = 2
 
   function normalizeRect(rect) {
     if (!rect) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }
@@ -141,13 +162,18 @@
     )
   }
 
+  /**
+   * Where a picture's marks go: its frame, and the part of it that shows (`window`), cut by what the page scrolls or
+   * clips it in and by `bounds` (the page itself: a mark past its edge would add a scroll bar).
+   */
   function computeOverlayLayout({
     mediaRect,
     mediaRadii = null,
     clipAncestors = [],
     viewport = { width: 1280, height: 720 },
+    bounds = null,
+    ahead = 0,
     minSize = MIN_MEDIA_SIZE,
-    blocker = null,
   }) {
     let frameRect = normalizeRect(mediaRect)
     let radii = normalizeRadii(mediaRadii)
@@ -180,53 +206,135 @@
       return { visible: false, eligible: false }
     }
 
-    if (blocker?.kind === 'full') {
-      return { visible: false, eligible: true }
-    }
-    if (blocker?.kind === 'top' && Number.isFinite(blocker.bottom)) {
-      outerClip.top = Math.max(outerClip.top, blocker.bottom)
-    }
-
-    const viewportRect = {
-      left: 0,
-      top: 0,
-      right: Math.max(0, Number(viewport?.width) || 0),
-      bottom: Math.max(0, Number(viewport?.height) || 0),
-    }
-
-    const effectiveClip = intersectBounds(outerClip, viewportRect)
-    const onScreen = intersectRects(frameRect, effectiveClip)
-    if (onScreen.width <= 0 || onScreen.height <= 0) {
-      return { visible: false, eligible: true }
-    }
-
-    const insetTop = Math.max(0, outerClip.top - frameRect.top)
-    const insetRight = Math.max(0, frameRect.right - outerClip.right)
-    const insetBottom = Math.max(0, frameRect.bottom - outerClip.bottom)
-    const insetLeft = Math.max(0, outerClip.left - frameRect.left)
-
-    if (insetLeft + insetRight >= frameRect.width || insetTop + insetBottom >= frameRect.height) {
-      return { visible: false, eligible: true }
-    }
-
-    const needsClipPath =
-      insetTop > 0.5 || insetRight > 0.5 || insetBottom > 0.5 || insetLeft > 0.5
-    const roundInset = (n) => `${Math.round(n * 100) / 100}px`
-    const clipPath = needsClipPath
-      ? `inset(${roundInset(insetTop)} ${roundInset(insetRight)} ${roundInset(insetBottom)} ${roundInset(insetLeft)})`
-      : null
+    const shown = visiblePart(frameRect, outerClip, { viewport, bounds, ahead })
+    if (!shown) return { visible: false, eligible: true }
 
     return {
       visible: true,
       eligible: true,
-      left: Math.round(frameRect.left * 100) / 100,
-      top: Math.round(frameRect.top * 100) / 100,
-      width: Math.round(frameRect.width * 100) / 100,
-      height: Math.round(frameRect.height * 100) / 100,
+      left: roundPx(frameRect.left),
+      top: roundPx(frameRect.top),
+      width: roundPx(frameRect.width),
+      height: roundPx(frameRect.height),
       borderRadius: formatBorderRadius(radii),
       compact: frameRect.width < 72 || frameRect.height < 72,
-      clipPath,
+      window: shown,
     }
+  }
+
+  function roundPx(value) {
+    return Math.round(value * 100) / 100
+  }
+
+  /** The part of `rect` that shows through `clip`, within the page and near the window, or `null`. */
+  function visiblePart(rect, clip, { viewport, bounds, ahead }) {
+    const near = {
+      left: -ahead,
+      top: -ahead,
+      right: Math.max(0, Number(viewport?.width) || 0) + ahead,
+      bottom: Math.max(0, Number(viewport?.height) || 0) + ahead,
+    }
+    const nearby = intersectRects(rect, intersectBounds(clip, near))
+    if (nearby.width <= 0 || nearby.height <= 0) return null
+    const shown = intersectRects(rect, bounds ? intersectBounds(clip, bounds) : clip)
+    if (shown.width <= 0 || shown.height <= 0) return null
+    return {
+      left: roundPx(shown.left),
+      top: roundPx(shown.top),
+      right: roundPx(shown.right),
+      bottom: roundPx(shown.bottom),
+    }
+  }
+
+  /** `rect` without `hole`, as up to four rectangles. */
+  function subtractRect(rect, hole) {
+    const left = Math.max(rect.left, hole.left)
+    const top = Math.max(rect.top, hole.top)
+    const right = Math.min(rect.right, hole.right)
+    const bottom = Math.min(rect.bottom, hole.bottom)
+    if (left >= right || top >= bottom) return [rect]
+    const parts = []
+    if (top > rect.top) parts.push({ ...rect, bottom: top })
+    if (bottom < rect.bottom) parts.push({ ...rect, top: bottom })
+    if (left > rect.left) parts.push({ left: rect.left, top, right: left, bottom })
+    if (right < rect.right) parts.push({ left: right, top, right: rect.right, bottom })
+    return parts
+  }
+
+  /** The path of a rounded rectangle, counterclockwise when it's a hole. */
+  function roundedRectPath({ left, top, right, bottom }, radius) {
+    const r = Math.max(0, Math.min(radius || 0, (right - left) / 2, (bottom - top) / 2))
+    const n = roundPx
+    if (r < 0.5) return `M${n(left)} ${n(top)}V${n(bottom)}H${n(right)}V${n(top)}Z`
+    return (
+      `M${n(left)} ${n(top + r)}V${n(bottom - r)}A${n(r)} ${n(r)} 0 0 0 ${n(left + r)} ${n(bottom)}` +
+      `H${n(right - r)}A${n(r)} ${n(r)} 0 0 0 ${n(right)} ${n(bottom - r)}V${n(top + r)}` +
+      `A${n(r)} ${n(r)} 0 0 0 ${n(right - r)} ${n(top)}H${n(left + r)}A${n(r)} ${n(r)} 0 0 0 ${n(left)} ${n(top + r)}Z`
+    )
+  }
+
+  /**
+   * The CSS `clip-path` that cuts `holes` out of a mark shown in `window`, in the window's own coordinates: `null` when
+   * nothing covers it, `'hidden'` when nothing is left of it.
+   */
+  function buildCoverClip(window, holes) {
+    const crossing = holes.filter(
+      (hole) =>
+        Math.min(hole.right, window.right) - Math.max(hole.left, window.left) > 0.5 &&
+        Math.min(hole.bottom, window.bottom) - Math.max(hole.top, window.top) > 0.5,
+    )
+    if (crossing.length === 0) return null
+    let left = [{ left: window.left, top: window.top, right: window.right, bottom: window.bottom }]
+    for (const hole of crossing) left = left.flatMap((part) => subtractRect(part, hole))
+    left = left.filter((part) => part.right - part.left > 0.5 && part.bottom - part.top > 0.5)
+    if (left.length === 0) return 'hidden'
+    const local = (rect) => ({
+      left: rect.left - window.left,
+      top: rect.top - window.top,
+      right: rect.right - window.left,
+      bottom: rect.bottom - window.top,
+    })
+    if (crossing.length === 1) {
+      // One popup, the usual case: its rounded corners are followed.
+      const width = roundPx(window.right - window.left)
+      const height = roundPx(window.bottom - window.top)
+      return `path(evenodd, "M0 0H${width}V${height}H0Z${roundedRectPath(local(crossing[0]), crossing[0].radius)}")`
+    }
+    return `path("${left.map((part) => roundedRectPath(local(part), 0)).join('')}")`
+  }
+
+  /** How opaque a computed CSS color is, 0 to 1. */
+  function colorAlpha(color) {
+    if (typeof color !== 'string' || !color || color === 'transparent') return 0
+    const inside = /\(([^)]*)\)/.exec(color)
+    if (!inside) return 1
+    const slash = inside[1].split('/')
+    const parts = inside[1].split(',')
+    const last = slash.length > 1 ? slash[1] : parts.length === 4 ? parts[3] : null
+    if (last === null) return 1
+    const value = Number.parseFloat(last)
+    if (!Number.isFinite(value)) return 1
+    return last.includes('%') ? value / 100 : value
+  }
+
+  /** Whether a computed `background-image` hides what's behind it: a picture does, a gradient that fades out doesn't. */
+  function isOpaqueBackgroundImage(value) {
+    if (typeof value !== 'string' || !value || value === 'none') return false
+    if (/url\(/i.test(value)) return true
+    const colors = value.match(/(?:rgba?|hsla?|color|oklab|oklch|lab|lch)\([^)]*\)|transparent/gi) ?? []
+    return colors.length > 0 && colors.every((color) => colorAlpha(color) >= 0.5)
+  }
+
+  /**
+   * Where a text link's badge goes, from its last visible line and the box of the block its text is in. `room` says who
+   * leaves room for it: the link itself inside a sentence, the block when the text is cut with "…" or fills its last
+   * line, or nobody (`null`) when there's room already.
+   */
+  function planLinkBadge({ line, box, need, inline = false, cut = false, rtl = false }) {
+    if (cut) return 'block'
+    if (inline) return 'link'
+    const free = rtl ? line.left - box.left : box.right - line.right
+    return free >= need ? null : 'block'
   }
 
   function classifyCandidateElement({
@@ -245,7 +353,9 @@
       return 'skip'
     }
     if (eligibleMediaCount > 0) return 'media'
-    if (hasPendingZeroMedia && textLength === 0) return 'media-pending'
+    // A picture on its way gets the picture's marks once it's there, even when the link also has text, such as a page
+    // count.
+    if (hasPendingZeroMedia) return 'media-pending'
     if (textLength > 0) return 'link'
     if (!hasMediaNodes && hasBackgroundImage && isEligibleMediaRect(ownRect, minSize)) return 'media'
     return 'skip'
@@ -300,144 +410,204 @@
     return frameRect
   }
 
-  function detectOverlayBlocker(doc, win, mediaEl, mediaRect) {
-    if (!doc || typeof doc.elementFromPoint !== 'function' || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
-      return null
-    }
-    const vw = Number(win?.innerWidth) || 0
-    const vh = Number(win?.innerHeight) || 0
-    if (vw <= 0 || vh <= 0) return null
+  const SVG_NS = 'http://www.w3.org/2000/svg'
 
-    const x = Math.min(vw - 1, Math.max(0, mediaRect.left + mediaRect.width / 2))
-    const centerY = Math.min(vh - 1, Math.max(0, mediaRect.top + mediaRect.height / 2))
-    const centerHit = doc.elementFromPoint(x, centerY)
-    if (
-      centerHit &&
-      centerHit !== mediaEl &&
-      !mediaEl.contains?.(centerHit) &&
-      !centerHit.contains?.(mediaEl)
-    ) {
-      if (isExternalOverlayLayer(centerHit, mediaEl, win)) {
-        return { kind: 'full' }
-      }
-    }
+  /** The badges' signs, drawn in a 24 by 24 box. */
+  const SIGNS = {
+    downloaded: [{ d: 'M5.5 12.6l4.3 4.3 8.7-9.3', stroke: true }],
+    queued: [{ d: 'M6 12h.01M12 12h.01M18 12h.01', stroke: true }],
+  }
 
-    const topY = mediaRect.top + 4
-    if (topY >= 0 && topY < vh) {
-      const topHit = doc.elementFromPoint(x, topY)
-      if (topHit && topHit !== mediaEl && !mediaEl.contains?.(topHit) && !topHit.contains?.(mediaEl)) {
-        const blockingLayer = findFixedOrStickyAncestor(topHit, mediaEl, win)
-        if (blockingLayer) {
-          const blockRect = blockingLayer.getBoundingClientRect?.()
-          if (blockRect && blockRect.bottom > mediaRect.top && blockRect.bottom < mediaRect.bottom) {
-            return { kind: 'top', bottom: blockRect.bottom }
-          }
-          if (blockRect && blockRect.bottom >= mediaRect.bottom) {
-            return { kind: 'full' }
-          }
+  function drawSign(doc, status) {
+    const svg = doc.createElementNS(SVG_NS, 'svg')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('class', 'sign')
+    for (const part of SIGNS[status] ?? []) {
+      const path = doc.createElementNS(SVG_NS, 'path')
+      path.setAttribute('d', part.d)
+      path.setAttribute('class', part.stroke ? 'line' : 'fill')
+      svg.append(path)
+    }
+    return svg
+  }
+
+  function isMarkStatus(status) {
+    return status === 'downloaded' || status === 'queued'
+  }
+
+  /** What one pass over the page measured, so that nothing is measured twice in it. */
+  function createPass(win) {
+    const rects = new Map()
+    const styles = new Map()
+    return {
+      rectOf(el) {
+        let rect = rects.get(el)
+        if (!rect) {
+          rect = normalizeRect(el.getBoundingClientRect?.())
+          rects.set(el, rect)
         }
-      }
+        return rect
+      },
+      styleOf(el) {
+        let style = styles.get(el)
+        if (!style) {
+          style = win.getComputedStyle?.(el) ?? {}
+          styles.set(el, style)
+        }
+        return style
+      },
     }
-    return null
   }
 
-  function findFixedOrStickyAncestor(el, targetMedia, win) {
-    let cur = el
-    let depth = 0
-    while (cur && cur.nodeType === 1 && depth < 12) {
-      if (cur === targetMedia || cur.contains?.(targetMedia)) return null
-      const style = win?.getComputedStyle?.(cur)
-      const pos = style?.position
-      if (pos === 'fixed' || pos === 'sticky' || cur.getAttribute?.('role') === 'dialog') {
-        return cur
-      }
-      cur = cur.parentElement
-      depth += 1
-    }
-    return null
+  const PICTURE_TAGS = /^(img|video|canvas|iframe|embed|object|picture)$/i
+
+  /** Whether `el` hides what's behind it by itself. A veil over the whole window counts even when it's light. */
+  function paintsOver(el, pass, viewport) {
+    const style = pass.styleOf(el)
+    if (PICTURE_TAGS.test(el.tagName ?? '')) return true
+    const alpha = colorAlpha(style.backgroundColor)
+    if (alpha >= 0.5 || isOpaqueBackgroundImage(style.backgroundImage)) return true
+    if (alpha < 0.08 || style.position !== 'fixed') return false
+    const rect = pass.rectOf(el)
+    return rect.width >= viewport.width * 0.9 && rect.height >= viewport.height * 0.9
   }
 
-  function isExternalOverlayLayer(el, targetMedia, win) {
-    return Boolean(findFixedOrStickyAncestor(el, targetMedia, win))
+  /** Whether `el` floats over the page rather than being part of it. */
+  function floats(el, pass) {
+    const position = pass.styleOf(el).position
+    if (position === 'fixed' || position === 'sticky') return true
+    const role = el.getAttribute?.('role')
+    return (
+      role === 'dialog' || role === 'menu' || role === 'tooltip' || role === 'listbox' || /^dialog$/i.test(el.tagName ?? '')
+    )
+  }
+
+  /**
+   * What covers `target` where `hit`, an element drawn over it, is: the outermost element around `hit` that isn't
+   * around `target` and hides what's behind it. `null` when nothing there does. `branch` is the outermost element
+   * around `hit` that isn't around `target`, and `floating` says whether something in between floats over the page.
+   */
+  function coverAt(hit, target, pass, viewport) {
+    let surface = null
+    let branch = null
+    let floating = false
+    for (let cur = hit; cur && cur.nodeType === 1 && !cur.contains(target); cur = cur.parentElement) {
+      const opacity = Number.parseFloat(pass.styleOf(cur).opacity)
+      if (Number.isFinite(opacity) && opacity < 0.1) return null
+      if (paintsOver(cur, pass, viewport)) surface = cur
+      if (floats(cur, pass)) floating = true
+      branch = cur
+    }
+    return surface ? { surface, branch, floating } : null
   }
 
   function createOverlayManager({
     doc = typeof document !== 'undefined' ? document : null,
     win = typeof window !== 'undefined' ? window : null,
     minSize = MIN_MEDIA_SIZE,
-    preset = 'dimmed-badge',
+    style = DEFAULT_STYLE,
+    applyRoomCss = null,
   } = {}) {
-    let currentPreset = preset
+    let current = { ...DEFAULT_STYLE, ...style }
     let host = null
-    let shadow = null
     let layer = null
+    /** The site's dialog, popover or full-screen element the layer was put above, if any. */
+    let raisedOver = null
     let rafId = null
+    let lookTimer = null
+    let lookWanted = false
+    let lookedAt = -Infinity
+    let lookEvery = LOOK_EVERY
+    let settlesAt = -Infinity
     let listenersAttached = false
     let intersectionObserver = null
     let resizeObserver = null
+    let changeObserver = null
+    /** What covered marks when it was last looked for. */
+    let covers = []
+    const roomValues = new Set()
 
-    /** @type {Map<Element, { owner: Element, status: 'downloaded' | 'queued', itemEl: HTMLElement, badgeEl: HTMLElement, intersecting: boolean }>} */
+    /**
+     * The marks, by the picture or the link they're for.
+     * @type {Map<Element, any>}
+     */
     const entries = new Map()
+    /** The entries by the element that's watched for each. */
+    const watched = new Map()
+
+    const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
     function buildShadowCss() {
       return `
-      :host {
-        pointer-events: none;
-      }
-      .layer {
-        position: fixed;
-        inset: 0;
-        width: 100vw;
-        height: 100vh;
-        pointer-events: none;
-        overflow: hidden;
-      }
       .item {
-        position: fixed;
-        box-sizing: border-box;
-        pointer-events: none;
+        position: absolute;
+        display: none;
+        overflow: hidden;
         margin: 0;
         padding: 0;
-        display: none;
+        pointer-events: none;
       }
       .item[data-visible="1"] {
         display: block;
       }
-      .item[data-preset="outline-badge"][data-status="downloaded"] {
+      .frame {
+        position: absolute;
+        box-sizing: border-box;
+      }
+      .item[data-highlight="outline"][data-status="downloaded"] .frame {
         box-shadow: inset 0 0 0 2.5px #15803d;
       }
-      .item[data-preset="outline-badge"][data-status="queued"] {
+      .item[data-highlight="outline"][data-status="queued"] .frame {
         box-shadow: inset 0 0 0 2.5px #165e83;
       }
       .badge {
         position: absolute;
-        top: 6px;
-        right: 6px;
-        display: inline-flex;
+        display: flex;
         align-items: center;
         justify-content: center;
-        min-width: 18px;
-        height: 18px;
-        padding: 0 5px;
         box-sizing: border-box;
         border-radius: 9999px;
-        font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-        font-size: 11px;
-        font-weight: 700;
-        line-height: 1;
         color: #ffffff;
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
-        pointer-events: none;
       }
-      .item[data-compact="1"] .badge {
-        top: 4px;
-        right: 4px;
+      .item[data-badge="0"] .badge {
+        display: none;
+      }
+      .item[data-kind="media"] .badge {
+        left: 7px;
+        bottom: 7px;
+        width: 20px;
+        height: 20px;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+      }
+      .item[data-kind="media"][data-compact="1"] .badge {
+        left: 5px;
+        bottom: 5px;
+        width: 17px;
+        height: 17px;
+      }
+      .item[data-kind="link"] .badge {
+        inset: 0;
       }
       .item[data-status="downloaded"] .badge {
         background: #15803d;
       }
       .item[data-status="queued"] .badge {
         background: #165e83;
+      }
+      .sign {
+        width: 72%;
+        height: 72%;
+        display: block;
+      }
+      .sign .line {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 3.4;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .sign .fill {
+        fill: currentColor;
       }
       `
     }
@@ -449,24 +619,53 @@
       host = doc.createElement('div')
       host.setAttribute(OVERLAY_HOST_ATTR, '1')
       host.style.cssText =
-        'position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;z-index:2147483640!important;contain:layout style!important;'
-      shadow = host.attachShadow({ mode: 'closed' })
+        'display:block!important;position:absolute!important;inset:auto!important;left:0!important;top:0!important;width:0!important;height:0!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;overflow:visible!important;pointer-events:none!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;opacity:1!important;visibility:visible!important;transform:none!important;filter:none!important;z-index:2147483640!important;contain:layout style!important;'
+      const shadow = host.attachShadow({ mode: 'closed' })
       const styleEl = doc.createElement('style')
       styleEl.textContent = buildShadowCss()
       layer = doc.createElement('div')
       layer.className = 'layer'
       shadow.append(styleEl, layer)
       parent.append(host)
+      raisedOver = null
       return layer
     }
 
     function teardownHost() {
-      if (host) {
-        host.remove?.()
-      }
+      host?.remove?.()
       host = null
-      shadow = null
       layer = null
+      raisedOver = null
+    }
+
+    /** The element in the browser's top layer (a dialog, a popover, a full-screen element) that `el` is in, if any. */
+    function topLayerOf(el) {
+      const fullscreen = doc.fullscreenElement
+      if (fullscreen && fullscreen !== el && fullscreen.contains?.(el)) return fullscreen
+      try {
+        return el.closest?.('dialog:modal, :popover-open') ?? null
+      } catch {
+        return null
+      }
+    }
+
+    /** Puts the layer over the site's own dialog or full-screen element when marked pictures are in it, as only what's
+     * in the browser's top layer shows there. */
+    function raiseOver(top) {
+      if (!host || top === raisedOver || typeof host.showPopover !== 'function') return
+      try {
+        if (raisedOver) host.hidePopover()
+        if (top) {
+          host.setAttribute('popover', 'manual')
+          host.showPopover()
+        } else {
+          host.removeAttribute('popover')
+        }
+        raisedOver = top
+      } catch {
+        host.removeAttribute('popover')
+        raisedOver = null
+      }
     }
 
     function ensureObservers() {
@@ -475,47 +674,61 @@
           (ioEntries) => {
             let changed = false
             for (const ioEntry of ioEntries) {
-              const tracked = entries.get(ioEntry.target)
-              if (!tracked) continue
-              const nextIntersecting = ioEntry.isIntersecting === true
-              if (tracked.intersecting !== nextIntersecting) {
-                tracked.intersecting = nextIntersecting
-                if (!nextIntersecting) {
-                  tracked.itemEl.removeAttribute('data-visible')
-                }
-                changed = true
-              }
+              const entry = watched.get(ioEntry.target)
+              if (!entry) continue
+              const intersecting = ioEntry.isIntersecting === true
+              if (entry.intersecting === intersecting) continue
+              entry.intersecting = intersecting
+              if (!intersecting) hideItem(entry)
+              changed = true
             }
-            if (changed) scheduleSync()
+            if (changed) scheduleLook()
           },
-          { root: null, rootMargin: '0px', threshold: 0 },
+          { root: null, rootMargin: `${AHEAD}px`, threshold: 0 },
         )
       }
       if (!resizeObserver && typeof ResizeObserver === 'function') {
-        resizeObserver = new ResizeObserver(() => {
-          scheduleSync()
-        })
+        resizeObserver = new ResizeObserver(() => scheduleSync())
         if (doc?.documentElement) resizeObserver.observe(doc.documentElement)
+      }
+      if (!changeObserver && typeof MutationObserver === 'function' && doc?.documentElement) {
+        changeObserver = new MutationObserver(() => scheduleLook())
+        changeObserver.observe(doc.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-hidden', 'aria-expanded', 'data-state'],
+        })
       }
     }
 
-    function onViewportChange() {
-      scheduleSync()
+    function disconnectObservers() {
+      intersectionObserver?.disconnect()
+      intersectionObserver = null
+      resizeObserver?.disconnect()
+      resizeObserver = null
+      changeObserver?.disconnect()
+      changeObserver = null
     }
+
+    const onScroll = () => scheduleSync()
+    const onChange = () => scheduleLook()
+    /** What may open, move or close something over the page without changing its HTML, such as a menu CSS shows. */
+    const CHANGE_EVENTS = ['pointerover', 'focusin', 'focusout', 'transitionend', 'animationend', 'toggle', 'fullscreenchange']
 
     function ensureListeners() {
       if (listenersAttached || !doc || !win) return
-      win.addEventListener('scroll', onViewportChange, { capture: true, passive: true })
-      win.addEventListener('resize', onViewportChange, { passive: true })
-      doc.addEventListener('fullscreenchange', onViewportChange, true)
+      win.addEventListener('scroll', onScroll, { capture: true, passive: true })
+      win.addEventListener('resize', onChange, { passive: true })
+      for (const name of CHANGE_EVENTS) doc.addEventListener(name, onChange, { capture: true, passive: true })
       listenersAttached = true
     }
 
     function detachListeners() {
       if (!listenersAttached || !doc || !win) return
-      win.removeEventListener('scroll', onViewportChange, true)
-      win.removeEventListener('resize', onViewportChange)
-      doc.removeEventListener('fullscreenchange', onViewportChange, true)
+      win.removeEventListener('scroll', onScroll, { capture: true })
+      win.removeEventListener('resize', onChange)
+      for (const name of CHANGE_EVENTS) doc.removeEventListener(name, onChange, { capture: true })
       listenersAttached = false
     }
 
@@ -526,27 +739,426 @@
         syncNow()
         return
       }
-      let executedSync = false
+      let ran = false
       const id = raf(() => {
-        executedSync = true
+        ran = true
         rafId = null
         syncNow()
       })
-      if (!executedSync) {
-        rafId = id
-      }
+      if (!ran) rafId = id
     }
 
-    function cancelScheduledSync() {
+    /** Places the marks again and looks for what covers them, soon and until the page settles. */
+    function scheduleLook() {
+      if (entries.size === 0) return
+      settlesAt = now() + SETTLES_IN
+      lookWanted = true
+      queueLook()
+    }
+
+    function queueLook() {
+      if (lookTimer !== null || !lookWanted) return
+      const wait = lookedAt + lookEvery - now()
+      if (wait <= 0) {
+        scheduleSync()
+        return
+      }
+      if (typeof setTimeout !== 'function') return
+      lookTimer = setTimeout(() => {
+        lookTimer = null
+        scheduleSync()
+      }, wait)
+    }
+
+    function cancelScheduled() {
+      if (lookTimer !== null) clearTimeout(lookTimer)
+      lookTimer = null
+      lookWanted = false
       if (rafId === null || !win) return
-      const cancel =
-        typeof win.cancelAnimationFrame === 'function' ? win.cancelAnimationFrame.bind(win) : null
-      if (cancel) cancel(rafId)
+      win.cancelAnimationFrame?.(rafId)
       rafId = null
     }
 
     function hideItem(entry) {
-      entry.itemEl.removeAttribute('data-visible')
+      entry.itemEl?.removeAttribute('data-visible')
+    }
+
+    // ---- Text links ----------------------------------------------------------------------------------------------
+
+    const ellipses = new Map()
+
+    /** How wide the "…" a site cuts its text with is. */
+    function ellipsisWidth(style) {
+      const font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      if (!ellipses.has(font)) {
+        const context = doc.createElement('canvas').getContext?.('2d')
+        if (context) context.font = font
+        ellipses.set(font, context?.measureText('\u2026').width ?? px(style.fontSize))
+      }
+      return ellipses.get(font)
+    }
+
+    /** Whether the end of `text` lies past the end of the box that cuts it. */
+    function endsPast(range, text, box, rtl) {
+      const end = text.data.trimEnd().length
+      range.setStart(text, end - 1)
+      range.setEnd(text, end)
+      const last = Array.from(range.getClientRects()).at(-1)
+      if (!last) return true
+      return rtl ? last.left < box.left - 1 : last.right > box.right + 1
+    }
+
+    /** The lines a text node shows, those the block it's in cuts off left out. */
+    function visibleLines(range, text, bottom) {
+      range.selectNodeContents(text)
+      return Array.from(range.getClientRects?.() ?? [])
+        .map(normalizeRect)
+        .filter((rect) => rect.width > 0.5 && rect.height > 0.5 && rect.top + rect.height / 2 < bottom)
+    }
+
+    /** The block `el`'s text is laid out in. */
+    function blockOf(el, pass) {
+      let cur = el
+      while (cur.parentElement && /^(inline|contents)$/.test(pass.styleOf(cur).display || 'inline')) {
+        cur = cur.parentElement
+      }
+      return cur
+    }
+
+    function textNodesOf(link) {
+      const nodes = []
+      const walk = (node) => {
+        for (const child of node.childNodes ?? []) {
+          if (child.nodeType === 3) {
+            if (/\S/.test(child.data)) nodes.push(child)
+          } else if (child.nodeType === 1 && !/^(script|style|template|noscript|svg|select|textarea)$/i.test(child.tagName)) {
+            walk(child)
+          }
+        }
+      }
+      walk(link)
+      return nodes
+    }
+
+    function px(value) {
+      const number = Number.parseFloat(value)
+      return Number.isFinite(number) ? number : 0
+    }
+
+    function clearRoom(entry) {
+      if (!entry.roomEl) return
+      entry.roomEl.removeAttribute(ROOM_ATTR)
+      entry.roomEl.removeAttribute(ROOM_BOX_ATTR)
+      entry.roomEl = null
+    }
+
+    function setTint(entry, el, width = entry.tintWidth ?? null) {
+      const wanted = current.links === 'tint' && el ? el : null
+      if (entry.tintEl && entry.tintEl !== wanted) clearTint(entry)
+      entry.tintEl = wanted
+      if (!wanted) return
+      setAttr(wanted, TINT_ATTR, entry.status)
+      if (width === (entry.tintWidth ?? null)) return
+      entry.tintWidth = width
+      if (width === null) dropTintWidth(wanted)
+      else wanted.style?.setProperty(TINT_WIDTH, `${width}px`)
+    }
+
+    function dropTintWidth(el) {
+      el.style?.removeProperty(TINT_WIDTH)
+      if (el.getAttribute('style') === '') el.removeAttribute('style')
+    }
+
+    function clearTint(entry) {
+      if (!entry.tintEl) return
+      entry.tintEl.removeAttribute(TINT_ATTR)
+      if (entry.tintWidth) dropTintWidth(entry.tintEl)
+      entry.tintEl = null
+      entry.tintWidth = null
+    }
+
+    /** Whether a link's text, or the width it has, changed since its badge's place was worked out. */
+    function linkChanged(entry) {
+      const { place } = entry
+      if (!place) return true
+      if (!place.text.isConnected || place.text.data !== place.data || !entry.el.contains(place.text)) return true
+      return Math.abs(place.block.clientWidth - place.width) > 0.5
+    }
+
+    /** Works out where a text link's badge goes and who leaves room for it, from the page without that room. */
+    function measureLink(entry) {
+      const pass = createPass(win)
+      const link = entry.el
+      const texts = textNodesOf(link)
+      const range = entry.range ?? (entry.range = doc.createRange?.())
+      entry.plan = null
+      if (!range) return
+      for (let index = texts.length - 1; index >= 0; index -= 1) {
+        const text = texts[index]
+        const around = text.parentElement
+        const block = blockOf(around, pass)
+        const style = pass.styleOf(block)
+        const rect = pass.rectOf(block)
+        // Text only screen readers get.
+        if (rect.width <= 2 || rect.height <= 2 || pass.styleOf(around).visibility === 'hidden') continue
+        const clipsX = isTightOverflow(style.overflowX)
+        const clipsY = isTightOverflow(style.overflowY)
+        const bottom = clipsY ? rect.bottom - px(style.borderBottomWidth) : UNBOUNDED
+        const lines = visibleLines(range, text, bottom)
+        if (lines.length === 0) continue
+        const rtl = style.direction === 'rtl'
+        const box = {
+          left: rect.left + px(style.borderLeftWidth) + px(style.paddingLeft),
+          right: rect.right - px(style.borderRightWidth) - px(style.paddingRight),
+        }
+        const clamped =
+          clipsY && (index < texts.length - 1 || block.scrollHeight > block.clientHeight + 2) && /^\d/.test(style.webkitLineClamp ?? '')
+        const cut = clamped || (clipsX && block.scrollWidth > block.clientWidth + 1 && endsPast(range, text, box, rtl))
+        const line = lines[lines.length - 1]
+        const size = Math.round(Math.min(18, Math.max(13, px(pass.styleOf(around).fontSize) * 1.12)))
+        const need = BADGE_GAP + size + BADGE_AFTER
+        const inline = block !== link && !link.contains(block)
+        const plan = planLinkBadge({
+          line,
+          box,
+          need,
+          inline,
+          cut,
+          rtl,
+        })
+        const sides = px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth)
+        const roomEl = plan === 'block' ? block : plan === 'link' ? link : null
+        const oneLine = lines[0].top + lines[0].height / 2 > line.top
+        const tintEl = !inline && block !== link && /^(inline|contents)$/.test(pass.styleOf(link).display || '') ? block : link
+        const padding = roomEl ? px(pass.styleOf(roomEl)[rtl ? 'paddingLeft' : 'paddingRight']) : 0
+        entry.plan = {
+          text,
+          block,
+          size,
+          fontSize: px(pass.styleOf(around).fontSize),
+          rtl,
+          cut,
+          ellipsis: cut ? ellipsisWidth(pass.styleOf(around)) : 0,
+          bottomClips: clipsY,
+          roomEl,
+          room: Math.ceil(padding + need),
+          padding,
+          keepsWidth: roomEl === block && (sides < 0.5 || style.boxSizing === 'border-box'),
+          tintEl,
+          // The tint ends with the text, and its badge, where that's all there is.
+          tintWidth:
+            tintEl === block && oneLine && !cut && !rtl && Math.abs(line.left - box.left) < 1.5 && texts.length === 1
+              ? Math.ceil(line.right - rect.left + (current.linksBadge ? need : BADGE_AFTER))
+              : null,
+        }
+        return
+      }
+    }
+
+    function applyRoom(entry) {
+      const { plan } = entry
+      if (!plan) {
+        entry.place = null
+        setTint(entry, entry.el)
+        return
+      }
+      setTint(entry, plan.tintEl, plan.tintWidth)
+      if (current.linksBadge && plan.roomEl) {
+        entry.roomEl = plan.roomEl
+        plan.roomEl.setAttribute(ROOM_ATTR, String(plan.room))
+        if (plan.keepsWidth) plan.roomEl.setAttribute(ROOM_BOX_ATTR, '1')
+        if (!roomValues.has(plan.room)) {
+          roomValues.add(plan.room)
+          applyRoomCss?.(buildRoomCss(roomValues))
+        }
+      }
+    }
+
+    /** The links whose badge's place has to be worked out again: all measured first, then changed, so that the page is
+     * laid out once and not once a link. */
+    function settleLinks(links) {
+      const changed = links.filter(linkChanged)
+      if (changed.length === 0) return
+      for (const entry of changed) clearRoom(entry)
+      for (const entry of changed) measureLink(entry)
+      for (const entry of changed) applyRoom(entry)
+      for (const entry of changed) {
+        const { plan } = entry
+        if (plan) entry.place = { ...plan, data: plan.text.data, width: plan.block.clientWidth }
+      }
+    }
+
+    function linkBadgeRect(entry, pass) {
+      const { place } = entry
+      if (!place || !entry.range) return null
+      const block = pass.rectOf(place.block)
+      const style = pass.styleOf(place.block)
+      const lines = visibleLines(entry.range, place.text, place.bottomClips ? block.bottom : UNBOUNDED)
+      const line = lines[lines.length - 1]
+      if (!line) return null
+      const { size } = place
+      let left
+      if (place.cut) {
+        // After the "…", which a browser may leave out of the text's own box, or not past the block's end.
+        const past = BADGE_GAP + place.ellipsis
+        left = place.rtl
+          ? Math.max(block.left + px(style.borderLeftWidth) + place.padding + BADGE_AFTER, line.left - past - size)
+          : Math.min(block.right - px(style.borderRightWidth) - place.padding - BADGE_AFTER - size, line.right + past)
+      } else {
+        left = place.rtl ? line.left - BADGE_GAP - size : line.right + BADGE_GAP
+      }
+      // Centered on the letters, which sit a little low in their line.
+      const top = line.top + (line.height - size) / 2 + place.fontSize * 0.055
+      return normalizeRect({ left, top, width: size, height: size })
+    }
+
+    // ---- What covers the marks -----------------------------------------------------------------------------------
+
+    /** What's drawn over an entry's picture or link at a point, the top one first. */
+    function drawnOver({ el: target, owner }, x, y) {
+      const over = []
+      // Usually nothing is, which the top element alone tells: asking for all of them takes far longer.
+      const topmost = doc.elementFromPoint?.(x, y)
+      if (!topmost || owner.contains?.(topmost) || topmost.contains?.(target)) return over
+      for (const el of doc.elementsFromPoint?.(x, y) ?? []) {
+        if (el === host) continue
+        if (el === target || target.contains?.(el) || el.contains?.(target)) break
+        over.push(el)
+      }
+      return over
+    }
+
+    /** Whether `around` holds a mark for another work than `entry`'s, so what's in it isn't one card. */
+    function holdsOtherWork(around, entry) {
+      if (around === doc.body || around === doc.documentElement) return true
+      for (const other of entries.values()) {
+        if (other !== entry && other.owner !== entry.owner && other.work !== entry.work && around.contains(other.el)) return true
+      }
+      return false
+    }
+
+    /** Whether what covers a picture is the site's own decoration of it, such as a page count or a heart: marks go over
+     * those. */
+    function isDecoration({ surface, branch, floating }, entry, pass) {
+      if (entry.owner.contains(surface)) return true
+      if (floating) return false
+      const rect = pass.rectOf(surface)
+      const frame = entry.frame
+      const inside =
+        rect.left >= frame.left - 4 && rect.top >= frame.top - 4 && rect.right <= frame.right + 4 && rect.bottom <= frame.bottom + 4
+      return inside && !holdsOtherWork(branch.parentElement ?? doc.body, entry)
+    }
+
+    /** The points of a mark where something over it is looked for. */
+    function samplePoints(entry, viewport) {
+      const { left, top, right, bottom } = entry.window
+      const x = (left + right) / 2
+      const y = (top + bottom) / 2
+      const points =
+        entry.kind === 'link'
+          ? [[x, y]]
+          : [
+              [x, y],
+              [left + 4, top + 4],
+              [x, top + 4],
+              [right - 4, top + 4],
+              [left + 4, y],
+              [right - 4, y],
+              [left + 4, bottom - 4],
+              [x, bottom - 4],
+              [right - 4, bottom - 4],
+            ]
+      return points.filter(([px_, py]) => px_ >= 0 && py >= 0 && px_ < viewport.width && py < viewport.height)
+    }
+
+    function lookForCovers(shown, pass, viewport) {
+      const found = new Set()
+      for (const entry of shown) {
+        for (const [x, y] of samplePoints(entry, viewport)) {
+          for (const hit of drawnOver(entry, x, y)) {
+            const cover = coverAt(hit, entry.el, pass, viewport)
+            if (cover && !isDecoration(cover, entry, pass)) found.add(cover.surface)
+          }
+        }
+      }
+      covers = Array.from(found)
+    }
+
+    /** What's cut out of an entry's mark: each cover over it, where it is now. */
+    function holesOf(entry, pass, viewport) {
+      const holes = []
+      for (const surface of covers) {
+        if (!surface.isConnected || surface.contains(entry.el) || entry.owner.contains(surface)) continue
+        const rect = pass.rectOf(surface)
+        const left = Math.max(rect.left, entry.window.left, 0)
+        const top = Math.max(rect.top, entry.window.top, 0)
+        const right = Math.min(rect.right, entry.window.right, viewport.width)
+        const bottom = Math.min(rect.bottom, entry.window.bottom, viewport.height)
+        if (right - left < 0.5 || bottom - top < 0.5) continue
+        // It may be over another mark but under this one.
+        const over = drawnOver(entry, (left + right) / 2, (top + bottom) / 2)
+        const hit = over.find((el) => surface.contains(el))
+        if (!hit) continue
+        const cover = coverAt(hit, entry.el, pass, viewport)
+        if (!cover || isDecoration(cover, entry, pass)) continue
+        holes.push({ ...rect, radius: px(pass.styleOf(surface).borderTopLeftRadius) })
+      }
+      return holes
+    }
+
+    // ---- Placing -------------------------------------------------------------------------------------------------
+
+    function clipsOf(entry, pass, looking) {
+      if (looking || !entry.clips) {
+        const from = entry.kind === 'link' ? (entry.place?.block ?? entry.el) : entry.el
+        entry.clips = clippingAncestors(from, entry.kind === 'link', pass)
+      }
+      return entry.clips.map((clip) => ({ ...clip, rect: pass.rectOf(clip.el) }))
+    }
+
+    function clippingAncestors(el, itself, pass) {
+      const clips = []
+      let node = itself ? el : el.parentElement
+      for (let depth = 0; node && node.nodeType === 1 && depth < 24; depth += 1, node = node.parentElement) {
+        const style = pass.styleOf(node)
+        const overflowX = style.overflowX || style.overflow || 'visible'
+        const overflowY = style.overflowY || style.overflow || 'visible'
+        // The page's own scrolling, which the marks follow by themselves.
+        if (node === doc.documentElement || (node === doc.body && isPageScroller(pass))) continue
+        if (isClippingOverflow(overflowX) || isClippingOverflow(overflowY)) {
+          clips.push({ el: node, overflowX, overflowY, radii: readRadiiFromStyle(style) })
+        }
+      }
+      return clips
+    }
+
+    /** Whether the body's overflow is the page's, as it is while the root element has none of its own. */
+    function isPageScroller(pass) {
+      const root = pass.styleOf(doc.documentElement)
+      return (root.overflowX || 'visible') === 'visible' && (root.overflowY || 'visible') === 'visible'
+    }
+
+    function layoutOf(entry, pass, looking, viewport, bounds) {
+      if (entry.kind === 'media') {
+        const style = pass.styleOf(entry.el)
+        return computeOverlayLayout({
+          mediaRect: pass.rectOf(entry.el),
+          mediaRadii: readRadiiFromStyle(style),
+          clipAncestors: clipsOf(entry, pass, looking),
+          viewport,
+          bounds,
+          ahead: AHEAD,
+          minSize,
+        })
+      }
+      const rect = linkBadgeRect(entry, pass)
+      if (!rect) return { visible: false }
+      let clip = { left: -UNBOUNDED, top: -UNBOUNDED, right: UNBOUNDED, bottom: UNBOUNDED }
+      for (const ancestor of clipsOf(entry, pass, looking)) {
+        clip = intersectBounds(clip, buildAxisClipRect(ancestor.rect, ancestor.overflowX, ancestor.overflowY))
+      }
+      const shown = visiblePart(rect, clip, { viewport, bounds, ahead: AHEAD })
+      return shown ? { visible: true, ...rect, window: shown } : { visible: false }
     }
 
     function syncNow() {
@@ -555,197 +1167,258 @@
         teardownHost()
         return
       }
+      const started = now()
+      const viewport = { width: Number(win.innerWidth) || 0, height: Number(win.innerHeight) || 0 }
 
-      const fullscreenEl = doc.fullscreenElement ?? null
-      const viewport = {
-        width: Number(win.innerWidth) || 0,
-        height: Number(win.innerHeight) || 0,
+      for (const entry of Array.from(entries.values())) {
+        if (!entry.el.isConnected || !entry.owner.isConnected) removeTarget(entry.el)
+        else if (!entry.watchedEl.isConnected) watch(entry)
       }
-      let anyVisible = false
-
-      for (const [mediaEl, entry] of Array.from(entries.entries())) {
-        if (!mediaEl.isConnected || !entry.owner.isConnected) {
-          removeTarget(mediaEl)
-          continue
-        }
-        if (fullscreenEl && !fullscreenEl.contains?.(mediaEl)) {
-          hideItem(entry)
-          continue
-        }
-        if (!entry.intersecting) {
-          hideItem(entry)
-          continue
-        }
-
-        const mediaRect = mediaEl.getBoundingClientRect?.()
-        const style = win.getComputedStyle?.(mediaEl)
-        const mediaRadii = readRadiiFromStyle(style)
-        const clipAncestors = collectClipAncestors(mediaEl, win)
-        const blocker = detectOverlayBlocker(doc, win, mediaEl, mediaRect)
-
-        const layout = computeOverlayLayout({
-          mediaRect,
-          mediaRadii,
-          clipAncestors,
-          viewport,
-          minSize,
-          blocker,
-        })
-
-        if (!layout.visible) {
-          hideItem(entry)
-          continue
-        }
-
-        anyVisible = true
-        const targetLayer = ensureHost()
-        if (targetLayer && entry.itemEl.parentNode !== targetLayer) {
-          targetLayer.append(entry.itemEl)
-        }
-
-        entry.itemEl.setAttribute('data-status', entry.status)
-        entry.itemEl.setAttribute('data-preset', currentPreset)
-        entry.itemEl.setAttribute('data-visible', '1')
-        if (layout.compact) entry.itemEl.setAttribute('data-compact', '1')
-        else entry.itemEl.removeAttribute('data-compact')
-        entry.badgeEl.textContent = entry.status === 'downloaded' ? '\u2713' : '\u22ef'
-
-        entry.itemEl.style.left = `${layout.left}px`
-        entry.itemEl.style.top = `${layout.top}px`
-        entry.itemEl.style.width = `${layout.width}px`
-        entry.itemEl.style.height = `${layout.height}px`
-        entry.itemEl.style.borderRadius = layout.borderRadius
-        entry.itemEl.style.clipPath = layout.clipPath ?? ''
-      }
-
-      if (!anyVisible && entries.size === 0) {
-        detachListeners()
+      const near = Array.from(entries.values()).filter((entry) => entry.intersecting)
+      settleLinks(near.filter((entry) => entry.kind === 'link'))
+      const active = near.filter((entry) => entry.itemEl)
+      if (active.length === 0) {
         teardownHost()
-      } else if (!anyVisible) {
-        teardownHost()
-      }
-    }
-
-    function setTarget(mediaEl, ownerEl, status) {
-      if (!doc || !mediaEl || !ownerEl || (status !== 'downloaded' && status !== 'queued')) return
-      const existing = entries.get(mediaEl)
-      if (existing) {
-        existing.owner = ownerEl
-        existing.status = status
-        existing.itemEl.setAttribute('data-status', status)
-        existing.itemEl.setAttribute('data-preset', currentPreset)
-        existing.badgeEl.textContent = status === 'downloaded' ? '\u2713' : '\u22ef'
-        mediaEl.setAttribute?.(MEDIA_MARKER_ATTR, '1')
-        scheduleSync()
         return
       }
+      if (!ensureHost()) return
 
-      ensureObservers()
-      ensureListeners()
-      const targetLayer = ensureHost()
-      if (!targetLayer) return
+      const looking = started - lookedAt >= lookEvery
+      const pass = createPass(win)
+      const origin = pass.rectOf(host)
+      const root = doc.documentElement
+      const scrollX = Number(win.scrollX) || 0
+      const scrollY = Number(win.scrollY) || 0
+      const bounds = {
+        left: -scrollX,
+        top: -scrollY,
+        right: Math.max(viewport.width, Number(root?.scrollWidth) || 0) - scrollX,
+        bottom: Math.max(viewport.height, Number(root?.scrollHeight) || 0) - scrollY,
+      }
 
-      const itemEl = doc.createElement('div')
-      itemEl.className = 'item'
-      itemEl.setAttribute('data-status', status)
-      itemEl.setAttribute('data-preset', currentPreset)
+      const shown = []
+      for (const entry of active) {
+        const layout = layoutOf(entry, pass, looking, viewport, bounds)
+        entry.layout = layout
+        if (!layout.visible) continue
+        entry.window = layout.window
+        entry.frame = normalizeRect(layout)
+        shown.push(entry)
+      }
 
-      const badgeEl = doc.createElement('span')
-      badgeEl.className = 'badge'
-      badgeEl.textContent = status === 'downloaded' ? '\u2713' : '\u22ef'
-      itemEl.append(badgeEl)
-      targetLayer.append(itemEl)
+      const tops = new Set(shown.map((entry) => topLayerOf(entry.el)).filter(Boolean))
+      const top = tops.size > 0 ? Array.from(tops).at(-1) : null
+      const alone = top && (top === doc.fullscreenElement || /^dialog$/i.test(top.tagName ?? ''))
 
-      mediaEl.setAttribute?.(MEDIA_MARKER_ATTR, '1')
-      entries.set(mediaEl, {
-        owner: ownerEl,
-        status,
-        itemEl,
-        badgeEl,
-        intersecting: true,
-      })
+      if (looking) lookForCovers(shown, pass, viewport)
+      for (const entry of shown) {
+        // Behind the site's own dialog, a mark raised over it would show through.
+        const behind = alone && !top.contains(entry.el)
+        entry.clip = behind ? 'hidden' : buildCoverClip(entry.window, holesOf(entry, pass, viewport))
+      }
 
-      intersectionObserver?.observe(mediaEl)
-      resizeObserver?.observe(mediaEl)
-      scheduleSync()
+      raiseOver(top)
+      for (const entry of active) {
+        if (!entry.layout.visible || entry.clip === 'hidden') hideItem(entry)
+        else drawItem(entry, origin)
+      }
+
+      if (looking) {
+        lookedAt = now()
+        // A page heavy enough for this to take long is looked at less often.
+        lookEvery = Math.max(LOOK_EVERY, (lookedAt - started) * 16)
+        lookWanted = lookedAt < settlesAt
+      }
+      queueLook()
     }
 
-    function removeTarget(mediaEl) {
-      const existing = entries.get(mediaEl)
-      if (!existing) return
-      entries.delete(mediaEl)
-      existing.itemEl.remove?.()
-      mediaEl.removeAttribute?.(MEDIA_MARKER_ATTR)
-      intersectionObserver?.unobserve(mediaEl)
-      resizeObserver?.unobserve(mediaEl)
+    function setAttr(el, name, value) {
+      if (el.getAttribute(name) !== value) el.setAttribute(name, value)
+    }
+
+    function drawItem(entry, origin) {
+      const { itemEl, frameEl, layout, window: shown } = entry
+      if (itemEl.parentNode !== layer) layer.append(itemEl)
+      const media = entry.kind === 'media'
+      setAttr(itemEl, 'data-status', entry.status)
+      setAttr(itemEl, 'data-highlight', media ? current.images : current.links)
+      setAttr(itemEl, 'data-badge', (media ? current.imagesBadge : current.linksBadge) ? '1' : '0')
+      setAttr(itemEl, 'data-compact', layout.compact ? '1' : '0')
+      setAttr(itemEl, 'data-visible', '1')
+      if (entry.drawn !== entry.status) {
+        entry.badgeEl.replaceChildren(drawSign(doc, entry.status))
+        entry.drawn = entry.status
+      }
+      const place = (el, left, top, width, height) => {
+        el.style.left = `${roundPx(left)}px`
+        el.style.top = `${roundPx(top)}px`
+        el.style.width = `${roundPx(width)}px`
+        el.style.height = `${roundPx(height)}px`
+      }
+      place(itemEl, shown.left - origin.left, shown.top - origin.top, shown.right - shown.left, shown.bottom - shown.top)
+      place(frameEl, layout.left - shown.left, layout.top - shown.top, layout.width, layout.height)
+      frameEl.style.borderRadius = layout.borderRadius ?? ''
+      itemEl.style.clipPath = entry.clip ?? ''
+    }
+
+    function makeItem(entry) {
+      entry.itemEl = doc.createElement('div')
+      entry.itemEl.className = 'item'
+      entry.itemEl.setAttribute('data-kind', entry.kind)
+      entry.frameEl = doc.createElement('div')
+      entry.frameEl.className = 'frame'
+      entry.badgeEl = doc.createElement('span')
+      entry.badgeEl.className = 'badge'
+      entry.frameEl.append(entry.badgeEl)
+      entry.itemEl.append(entry.frameEl)
+    }
+
+    /** Whether marks of this kind draw anything in the layer: dimming and tinting are the page's own styles. */
+    function drawsItems(kind) {
+      return kind === 'media' ? current.images === 'outline' || current.imagesBadge : current.linksBadge
+    }
+
+    function setMark(kind, el, owner, status, work) {
+      if (!doc || !el || !owner || !isMarkStatus(status)) return
+      let entry = entries.get(el)
+      if (entry && entry.kind !== kind) {
+        removeTarget(el)
+        entry = undefined
+      }
+      if (!entry) {
+        entry = { kind, el, owner, status, work, intersecting: true, itemEl: null }
+        entries.set(el, entry)
+        ensureObservers()
+        ensureListeners()
+        watch(entry)
+      }
+      entry.owner = owner
+      entry.status = status
+      entry.work = work ?? null
+      if (kind === 'media') el.setAttribute?.(MEDIA_MARKER_ATTR, '1')
+      else setTint(entry, entry.tintEl ?? el)
+      if (!entry.itemEl && drawsItems(kind)) makeItem(entry)
+      scheduleLook()
+    }
+
+    /** Marks a picture, for the link or the picture itself (`ownerEl`) that leads to `work`. */
+    function setTarget(mediaEl, ownerEl, status, work = null) {
+      setMark('media', mediaEl, ownerEl, status, work)
+    }
+
+    /** Marks a text link. */
+    function setLink(linkEl, status, work = null) {
+      setMark('link', linkEl, linkEl, status, work)
+    }
+
+    function watch(entry) {
+      unwatch(entry)
+      // A link around a block has no box of its own to watch.
+      entry.watchedEl = entry.kind === 'link' ? (textNodesOf(entry.el).at(-1)?.parentElement ?? entry.el) : entry.el
+      watched.set(entry.watchedEl, entry)
+      intersectionObserver?.observe(entry.watchedEl)
+      resizeObserver?.observe(entry.watchedEl)
+    }
+
+    function unwatch(entry) {
+      const { watchedEl } = entry
+      if (!watchedEl) return
+      if (watched.get(watchedEl) === entry) watched.delete(watchedEl)
+      intersectionObserver?.unobserve(watchedEl)
+      resizeObserver?.unobserve(watchedEl)
+    }
+
+    function forget(entry) {
+      entry.itemEl?.remove?.()
+      clearRoom(entry)
+      clearTint(entry)
+      if (entry.kind === 'media') entry.el.removeAttribute?.(MEDIA_MARKER_ATTR)
+      unwatch(entry)
+    }
+
+    function removeTarget(el) {
+      const entry = entries.get(el)
+      if (!entry) return
+      entries.delete(el)
+      forget(entry)
       if (entries.size === 0) {
-        cancelScheduledSync()
+        cancelScheduled()
         detachListeners()
+        disconnectObservers()
         teardownHost()
       }
     }
 
     function removeOwner(ownerEl) {
-      for (const [mediaEl, entry] of Array.from(entries.entries())) {
-        if (entry.owner === ownerEl) {
-          removeTarget(mediaEl)
-        }
+      for (const entry of Array.from(entries.values())) {
+        if (entry.owner === ownerEl) removeTarget(entry.el)
       }
     }
 
     function pruneDisconnected() {
       let removed = 0
-      for (const [mediaEl, entry] of Array.from(entries.entries())) {
-        if (!mediaEl.isConnected || !entry.owner.isConnected) {
-          removeTarget(mediaEl)
+      for (const entry of Array.from(entries.values())) {
+        if (!entry.el.isConnected || !entry.owner.isConnected) {
+          removeTarget(entry.el)
           removed += 1
         }
       }
-      if (removed > 0 && entries.size > 0) scheduleSync()
+      if (removed > 0) scheduleLook()
       return removed
     }
 
-    function setPreset(nextPreset) {
-      if (typeof nextPreset === 'string' && nextPreset !== currentPreset) {
-        currentPreset = nextPreset
-        for (const entry of entries.values()) {
-          entry.itemEl.setAttribute('data-preset', currentPreset)
+    function setStyle(next) {
+      const merged = { ...DEFAULT_STYLE, ...next }
+      if (Object.keys(merged).every((key) => merged[key] === current[key])) return
+      current = merged
+      for (const entry of entries.values()) {
+        if (drawsItems(entry.kind)) {
+          if (!entry.itemEl) makeItem(entry)
+        } else {
+          entry.itemEl?.remove?.()
+          entry.itemEl = null
         }
-        scheduleSync()
+        if (entry.kind === 'link') {
+          clearRoom(entry)
+          entry.place = null
+          setTint(entry, entry.tintEl ?? entry.el)
+        }
       }
+      scheduleLook()
     }
 
     function clear() {
-      cancelScheduledSync()
-      for (const mediaEl of Array.from(entries.keys())) {
-        const entry = entries.get(mediaEl)
-        entry?.itemEl.remove?.()
-        mediaEl.removeAttribute?.(MEDIA_MARKER_ATTR)
-      }
+      cancelScheduled()
+      for (const entry of Array.from(entries.values())) forget(entry)
       entries.clear()
-      intersectionObserver?.disconnect()
-      intersectionObserver = null
-      resizeObserver?.disconnect()
-      resizeObserver = null
+      watched.clear()
+      covers = []
+      disconnectObservers()
       detachListeners()
       teardownHost()
     }
 
-    function size() {
-      return entries.size
-    }
-
     return {
-      setPreset,
+      setStyle,
       setTarget,
+      setLink,
       removeTarget,
       removeOwner,
       pruneDisconnected,
       scheduleSync,
+      scheduleLook,
       syncNow,
       clear,
-      size,
+      size: () => entries.size,
     }
+  }
+
+  /** The page's style for the elements that leave room for a badge. */
+  function buildRoomCss(values) {
+    const rules = Array.from(values)
+      .sort((a, b) => a - b)
+      .map((value) => `[${ROOM_ATTR}="${value}"] { padding-inline-end: ${value}px !important; }`)
+    return `[${ROOM_BOX_ATTR}="1"] { box-sizing: border-box !important; }\n${rules.join('\n')}\n`
   }
 
   /**
@@ -855,7 +1528,14 @@
     hasNonZeroRadius,
     formatBorderRadius,
     measureMediaRect,
+    DEFAULT_STYLE,
+    TINT_ATTR,
+    ROOM_ATTR,
     computeOverlayLayout,
+    buildCoverClip,
+    colorAlpha,
+    isOpaqueBackgroundImage,
+    planLinkBadge,
     classifyCandidateElement,
     createOverlayManager,
     diffCanonicalStatuses,

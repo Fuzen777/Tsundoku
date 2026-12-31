@@ -1,0 +1,219 @@
+// The cases of the Page Restyling test, run in the page itself: each says what it checked and whether it held.
+
+const results = []
+const check = (name, ok, detail = '') => results.push({ name, ok: Boolean(ok), detail: String(detail) })
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const $ = (selector) => document.querySelector(selector)
+const box = (el) => el.getBoundingClientRect()
+
+/** Waits until `condition` holds, for up to `ms`. */
+async function until(condition, ms = 3000) {
+  const end = performance.now() + ms
+  while (performance.now() < end) {
+    if (condition()) return true
+    await pause(30)
+  }
+  return Boolean(condition())
+}
+
+function items() {
+  const host = document.querySelector('[data-tsundoku-restyle-overlay-host]')
+  return host ? Array.from(host.shadowRoot.querySelectorAll('.item[data-visible="1"]')) : []
+}
+
+/** The marks inside the window: those past its edges are drawn ahead of a scroll. */
+function itemsInSight() {
+  return items().filter((item) => {
+    const rect = box(item)
+    return rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth
+  })
+}
+
+/** The marks drawn over a picture. */
+function markOf(img) {
+  const rect = box(img)
+  return items().find((item) => {
+    const frame = box(item.querySelector('.frame'))
+    return item.dataset.kind === 'media' && Math.abs(frame.left - rect.left) < 2 && Math.abs(frame.top - rect.top) < 2
+  })
+}
+
+/** The badge drawn on the same line as an element's text, near its end. */
+function badgeBeside(el) {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const lines = Array.from(range.getClientRects()).filter((rect) => rect.width > 1)
+  return items().find((item) => {
+    if (item.dataset.kind !== 'link') return false
+    const rect = box(item)
+    const y = rect.top + rect.height / 2
+    return lines.some((line) => y > line.top && y < line.bottom && rect.left > line.left - 30 && rect.right < line.right + 40)
+  })
+}
+
+const context = document.createElement('canvas').getContext('2d')
+
+/** Whether a mark shows at a point of the window, with what's cut out of it. */
+function showsAt(item, x, y) {
+  const rect = box(item)
+  if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false
+  const clip = item.style.clipPath
+  if (!clip) return true
+  const [, rule, data] = /path\((?:(evenodd|nonzero),\s*)?"([^"]+)"\)/.exec(clip) ?? []
+  return context.isPointInPath(new Path2D(data), x - rect.left, y - rect.top, rule ?? 'nonzero')
+}
+
+const kindOf = (el) => el.dataset.tsundokuKind ?? null
+
+export async function run({ setStyle, layoutBefore, statusesSeen }) {
+  await until(() => items().length > 10)
+  await pause(300)
+
+  // ---- Text links
+  const sentence = $('#sentence a')
+  let badge = badgeBeside(sentence)
+  const after = document.createRange()
+  after.selectNodeContents($('#sentence').lastChild)
+  check('A link in a sentence has its badge beside its last word', badge && Math.abs(box(badge).left - box(sentence).right + 22) < 8, badge && `${box(badge).left} / ${box(sentence).right}`)
+  check('The words after it leave room for the badge', badge && after.getClientRects()[0].left >= box(badge).right - 1)
+
+  const alone = $('#alone a div')
+  badge = badgeBeside(alone)
+  const text = document.createRange()
+  text.selectNodeContents(alone)
+  check('A block in a link has its badge on the same line', badge && box(badge).left - text.getBoundingClientRect().right < 8 && box(badge).top >= box(alone).top - 2)
+  check('It needs no room of its own', !alone.hasAttribute('data-tsundoku-room'))
+
+  for (const [name, el] of [['A title cut in the link', $('#cut')], ['A title cut around the link', $('#cut-outside')], ['A title cut after two lines', $('#clamp')]]) {
+    const cut = items().find((item) => item.dataset.kind === 'link' && box(item).left > box(el).left && box(item).right <= box(el).right + 1 && box(item).top >= box(el).top - 2 && box(item).bottom <= box(el).bottom + 2)
+    check(`${name} keeps its badge in sight`, cut, JSON.stringify(box(el)))
+    check(`${name} keeps its width`, Math.abs(box(el).width - layoutBefore.widths[el.id]) < 1, `${layoutBefore.widths[el.id]} → ${box(el).width}`)
+  }
+
+  const full = $('#full a')
+  badge = badgeBeside(full)
+  check('A title that fills its block still fits on one line', badge && Math.abs(box(full).height - layoutBefore.heights.full) < 2 && box(badge).right <= box(full).right + 1)
+
+  const spread = $('#spread')
+  badge = badgeBeside(spread)
+  check('A spread-out link has its badge beside its text', badge && box(badge).right <= box(spread).right + 1)
+
+  $('#rtl').scrollIntoView({ block: 'center' })
+  await until(() => badgeBeside($('#rtl')))
+  badge = badgeBeside($('#rtl'))
+  check('A right-to-left link has its badge on its left', badge && box(badge).right <= box($('#rtl')).right - 20)
+
+  window.scrollTo(0, 0)
+  await pause(300)
+
+  // ---- Pictures
+  const covered = $('#covered img')
+  let mark = markOf(covered)
+  check('A picture has its outline and badge', mark && mark.dataset.highlight === 'outline' && mark.dataset.badge === '1')
+  const corner = mark && box(mark.querySelector('.badge'))
+  check('The badge is at the bottom left', corner && corner.left - box(covered).left < 12 && box(covered).bottom - corner.bottom < 12)
+  check('A rounded card rounds its outline', markOf($('#rounded img'))?.querySelector('.frame').style.borderRadius.includes('16px'))
+  mark = markOf($('#decorated img'))
+  check("The site's own caption and labels on a picture don't cut its marks", mark && !mark.style.clipPath, mark?.style.clipPath)
+
+  // ---- Popups
+  const popup = $('#popup')
+  popup.classList.add('open')
+  await until(() => markOf(covered)?.style.clipPath)
+  mark = markOf(covered)
+  let at = box(popup)
+  check('A popup that opens without a scroll covers the marks', mark && !showsAt(mark, at.left + 60, at.top + 60), mark?.style.clipPath)
+  check('Beside it, the marks still show', mark && showsAt(mark, at.left - 10, at.top + 20) && showsAt(mark, box(covered).left + 2, box(covered).top + 2))
+  const beside = markOf($('#beside img'))
+  check('The other picture it covers is cut too', beside && !showsAt(beside, at.right - 20, at.top + 60) && showsAt(beside, box($('#beside img')).right - 3, box($('#beside img')).top + 3))
+  await until(() => markOf($('#inside')))
+  mark = markOf($('#inside'))
+  check("A picture inside the popup has its own marks", mark && !mark.style.clipPath)
+  popup.classList.remove('open')
+  check('They come back once it closes', await until(() => markOf(covered) && !markOf(covered).style.clipPath))
+
+  popup.style.opacity = '0'
+  popup.classList.add('open')
+  await pause(300)
+  check("A popup that isn't visible covers nothing", markOf(covered) && !markOf(covered).style.clipPath)
+  popup.style.opacity = ''
+  popup.classList.remove('open')
+
+  const scrim = $('#scrim')
+  scrim.style.display = 'block'
+  check('A veil over the whole page hides the marks', await until(() => itemsInSight().length === 0), itemsInSight().length)
+  scrim.style.display = 'none'
+  check('They come back after it', await until(() => itemsInSight().length > 10))
+
+  // ---- The browser's own dialog
+  const dialog = $('#dialog')
+  dialog.showModal()
+  await until(() => markOf($('#dialog-img')))
+  mark = markOf($('#dialog-img'))
+  const host = document.querySelector('[data-tsundoku-restyle-overlay-host]')
+  check('A picture in a dialog has its marks over it', mark && host.matches(':popover-open'))
+  check('Marks behind the dialog stay behind', !markOf(covered))
+  dialog.close()
+  check('They come back once it closes ', await until(() => markOf(covered) && !document.querySelector('[data-tsundoku-restyle-overlay-host]').hasAttribute('popover')))
+
+  // ---- Late pictures
+  const late = $('#late')
+  check('A picture on its way leaves its link unmarked', kindOf(late) === null)
+  const added = $('#added')
+  const img = document.createElement('img')
+  img.src = '/pic.svg'
+  added.prepend(img)
+  check('A picture added later makes its link a picture', await until(() => kindOf(added) === 'media' && markOf(img)))
+  const boxed = $('#boxed')
+  const boxedImg = img.cloneNode()
+  boxedImg.className = 'pic'
+  boxed.prepend(boxedImg)
+  check('So does one in a box kept for it', await until(() => kindOf(boxed) === 'media' && markOf(boxedImg)))
+  check("Which never had the text link's", !statusesSeen.get('boxed')?.has('link'), Array.from(statusesSeen.get('boxed') ?? []).join())
+  check('No text badge is left on it', !added.hasAttribute('data-tsundoku-tint') && !badgeBeside(added.querySelector('span')))
+  late.scrollIntoView({ block: 'center' })
+  check('Once loaded, a late picture gets its marks', await until(() => kindOf(late) === 'media' && markOf(late.querySelector('img')), 6000))
+  check("It never had the text link's", !statusesSeen.get('late')?.has('link'), Array.from(statusesSeen.get('late') ?? []).join())
+  check('A link whose picture is missing is a text link', kindOf($('#broken')) === 'link')
+  check('A link with a small icon is a text link', kindOf($('#icon')) === 'link')
+
+  // ---- Scrolling
+  const scroller = $('#scroller')
+  scroller.scrollIntoView({ block: 'center' })
+  scroller.scrollTop = 160
+  await pause(300)
+  mark = markOf($('#scrolled img'))
+  check('Marks stay inside what scrolls them', mark && box(mark).top >= box(scroller).top - 0.5 && box(mark).bottom <= box(scroller).bottom + 0.5)
+
+  const strip = $('#strip')
+  strip.scrollIntoView({ block: 'center' })
+  await pause(300)
+  check('Marks add no scroll bar to the page', document.documentElement.scrollWidth <= layoutBefore.scrollWidth, `${layoutBefore.scrollWidth} → ${document.documentElement.scrollWidth}`)
+  check('Marks make the page no longer', Math.abs(document.documentElement.scrollHeight - layoutBefore.scrollHeight) < 190, `${layoutBefore.scrollHeight} → ${document.documentElement.scrollHeight}`)
+
+  const first = strip.querySelector('img')
+  window.scrollBy(0, box(first).top - 20)
+  await pause(300)
+  mark = markOf(first)
+  check("The page's fixed header covers the marks", mark && !showsAt(mark, box(first).left + 40, 30) && showsAt(mark, box(first).left + 1, 60), mark?.style.clipPath)
+
+  // ---- Styles
+  await setStyle({ images: 'none', imagesBadge: true, links: 'none', linksBadge: true })
+  await pause(200)
+  mark = markOf(first)
+  check('Images can have only the badge', mark?.dataset.highlight === 'none' && mark.dataset.badge === '1' && getComputedStyle(first).opacity === '1')
+  await setStyle({ images: 'outline', imagesBadge: false, links: 'dim', linksBadge: false })
+  await pause(300)
+  mark = markOf(first)
+  check('Images can have only the outline', mark?.dataset.highlight === 'outline' && mark.dataset.badge === '0')
+  check('Links without a badge need no room', !document.querySelector('[data-tsundoku-room]') && !items().some((item) => item.dataset.kind === 'link'))
+  check('Links can be dimmed alone', getComputedStyle($('#sentence a')).opacity === '0.65')
+  await setStyle({ images: 'none', imagesBadge: false, links: 'none', linksBadge: false })
+  await pause(200)
+  check('Without any style, nothing is drawn', items().length === 0 && first.closest('a').dataset.tsundokuStatus === 'downloaded')
+  await setStyle(null)
+  await pause(300)
+  const left = document.querySelectorAll('[data-tsundoku-status], [data-tsundoku-tint], [data-tsundoku-room], [data-tsundoku-media], [style*="tsundoku"]').length
+  check('Turned off, nothing is left on the page', left === 0 && !document.querySelector('[data-tsundoku-restyle-overlay-host]'), left)
+  return results
+}

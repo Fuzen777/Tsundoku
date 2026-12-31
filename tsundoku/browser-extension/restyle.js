@@ -1,13 +1,23 @@
 // Pure helpers and non-invasive preset CSS generators for opt-in restyling of links and images in Tsundoku.
 
 /** @typedef {'downloaded' | 'queued'} RestyleStatus */
-/** @typedef {'dimmed-badge' | 'outline-badge' | 'badge-only'} RestylePreset */
+/**
+ * How marked images and text links look, each with a highlight and a badge of its own.
+ * @typedef {{ images: 'none' | 'outline' | 'dim', imagesBadge: boolean, links: 'none' | 'tint' | 'dim', linksBadge: boolean }} RestyleStyle
+ */
 
-/** @type {readonly RestylePreset[]} */
-export const RESTYLE_PRESETS = ['dimmed-badge', 'outline-badge', 'badge-only']
+export const IMAGE_HIGHLIGHTS = ['none', 'outline', 'dim']
+export const LINK_HIGHLIGHTS = ['none', 'tint', 'dim']
 
-/** @type {RestylePreset} */
-export const DEFAULT_RESTYLE_PRESET = 'dimmed-badge'
+/** @type {RestyleStyle} */
+export const DEFAULT_RESTYLE_STYLE = { images: 'dim', imagesBadge: true, links: 'dim', linksBadge: true }
+
+/** What the three styles before the extension's 0.6.0 (`restylePreset`) are now. */
+const OLD_PRESETS = {
+  'dimmed-badge': DEFAULT_RESTYLE_STYLE,
+  'outline-badge': { images: 'outline', imagesBadge: true, links: 'tint', linksBadge: true },
+  'badge-only': { images: 'none', imagesBadge: true, links: 'none', linksBadge: true },
+}
 
 export const MIN_MEDIA_SIZE = 48
 
@@ -20,6 +30,10 @@ export const STATUS_TITLES = {
 
 export const RESTYLE_STORAGE_KEYS = [
   'restyleEnabled',
+  'restyleImages',
+  'restyleImagesBadge',
+  'restyleLinks',
+  'restyleLinksBadge',
   'restylePreset',
   'restyleCustomCss',
   'restylePausedSites',
@@ -47,16 +61,42 @@ export function normalizeHost(value) {
 }
 
 /**
+ * The stored choices for images and links. One never made comes from the older single style, if there was one.
+ * @param {Record<string, unknown> | null | undefined} stored
+ * @returns {RestyleStyle}
+ */
+export function normalizeRestyleStyle(stored) {
+  const start = Object.hasOwn(OLD_PRESETS, String(stored?.restylePreset))
+    ? OLD_PRESETS[/** @type {keyof typeof OLD_PRESETS} */ (stored?.restylePreset)]
+    : DEFAULT_RESTYLE_STYLE
+  const pick = (value, choices, otherwise) => (choices.includes(value) ? value : otherwise)
+  return {
+    images: pick(stored?.restyleImages, IMAGE_HIGHLIGHTS, start.images),
+    imagesBadge: typeof stored?.restyleImagesBadge === 'boolean' ? stored.restyleImagesBadge : start.imagesBadge,
+    links: pick(stored?.restyleLinks, LINK_HIGHLIGHTS, start.links),
+    linksBadge: typeof stored?.restyleLinksBadge === 'boolean' ? stored.restyleLinksBadge : start.linksBadge,
+  }
+}
+
+/**
+ * A style as `browser.storage.local` keeps it.
+ * @param {RestyleStyle} style
+ */
+export function storedRestyleStyle(style) {
+  return {
+    restyleImages: style.images,
+    restyleImagesBadge: style.imagesBadge,
+    restyleLinks: style.links,
+    restyleLinksBadge: style.linksBadge,
+  }
+}
+
+/**
  * Normalizes persisted restyling settings from `browser.storage.local`.
  * @param {Record<string, unknown> | null | undefined} stored
- * @returns {{ enabled: boolean, preset: RestylePreset, customCss: string, pausedSites: string[] }}
+ * @returns {{ enabled: boolean, style: RestyleStyle, customCss: string, pausedSites: string[] }}
  */
 export function normalizeRestyleSettings(stored) {
-  const preset =
-    typeof stored?.restylePreset === 'string' &&
-    RESTYLE_PRESETS.includes(/** @type {RestylePreset} */ (stored.restylePreset))
-      ? /** @type {RestylePreset} */ (stored.restylePreset)
-      : DEFAULT_RESTYLE_PRESET
   const rawPaused = Array.isArray(stored?.restylePausedSites) ? stored.restylePausedSites : []
   const pausedSet = new Set()
   for (const entry of rawPaused) {
@@ -65,7 +105,7 @@ export function normalizeRestyleSettings(stored) {
   }
   return {
     enabled: stored?.restyleEnabled === true,
-    preset,
+    style: normalizeRestyleStyle(stored),
     customCss: typeof stored?.restyleCustomCss === 'string' ? stored.restyleCustomCss : '',
     pausedSites: Array.from(pausedSet).sort(),
   }
@@ -187,88 +227,72 @@ export function partitionRestyleTabs(tabs, settings) {
 }
 
 /**
- * Builds non-invasive built-in preset CSS. Media badges and outlines live in the floating Shadow DOM overlay;
- * host styles are limited to lightweight inline text-link badges and opacity-only dimming for `dimmed-badge`.
- * @param {string | null | undefined} preset
+ * The page's own styles for a style: dimming and tinting only, never anything that changes the layout. Outlines and
+ * badges are drawn in the extension's layer over the page (`restyleOverlay.js`).
+ * @param {Partial<RestyleStyle> | null | undefined} style
  * @returns {string}
  */
-export function buildPresetCss(preset) {
-  const chosen = RESTYLE_PRESETS.includes(/** @type {RestylePreset} */ (preset))
-    ? /** @type {RestylePreset} */ (preset)
-    : DEFAULT_RESTYLE_PRESET
+export function buildStyleCss(style) {
+  const chosen = { ...DEFAULT_RESTYLE_STYLE, ...style }
+  const media = [
+    'a[data-tsundoku-kind="media"][data-tsundoku-status]',
+    'area[data-tsundoku-kind="media"][data-tsundoku-status]',
+  ]
+  const alone = '[data-tsundoku-kind="media"][data-tsundoku-status][data-tsundoku-media="1"]'
+  const link = 'a[data-tsundoku-kind="link"][data-tsundoku-status]'
+  const active = ':is(:hover, :focus-visible)'
+  const dimmed = []
+  let css = ''
 
-  const base = `
-a[data-tsundoku-kind="link"][data-tsundoku-status]::after {
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  min-width: 14px !important;
-  height: 14px !important;
-  padding: 0 4px !important;
-  margin-left: 5px !important;
-  border-radius: 9999px !important;
-  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif !important;
-  font-size: 10px !important;
-  font-weight: 700 !important;
-  line-height: 1 !important;
-  vertical-align: middle !important;
-  color: #ffffff !important;
-  pointer-events: none !important;
-}
-a[data-tsundoku-kind="link"][data-tsundoku-status="downloaded"]::after {
-  content: '\\2713' !important;
-  background: #15803d !important;
-}
-a[data-tsundoku-kind="link"][data-tsundoku-status="queued"]::after {
-  content: '\\22EF' !important;
-  background: #165e83 !important;
-}
-`
-
-  if (chosen === 'outline-badge') {
-    return `${base}
-a[data-tsundoku-kind="link"][data-tsundoku-status="downloaded"] {
-  background: color-mix(in srgb, #15803d 13%, transparent) !important;
-  border-radius: 3px !important;
-}
-a[data-tsundoku-kind="link"][data-tsundoku-status="queued"] {
-  background: color-mix(in srgb, #165e83 13%, transparent) !important;
-  border-radius: 3px !important;
-}
-`
-  }
-
-  if (chosen === 'badge-only') {
-    return base
-  }
-
-  // Default: 'dimmed-badge' — strictly opacity-only on media elements, never mutating layout CSS.
-  return `${base}
-a[data-tsundoku-kind="media"][data-tsundoku-status] [data-tsundoku-media="1"],
-area[data-tsundoku-kind="media"][data-tsundoku-status] [data-tsundoku-media="1"],
-[data-tsundoku-kind="media"][data-tsundoku-status][data-tsundoku-media="1"] {
+  if (chosen.images === 'dim') {
+    const pictures = [...media.map((owner) => `${owner} [data-tsundoku-media="1"]`), alone]
+    const pointedAt = [...media.map((owner) => `${owner}${active} [data-tsundoku-media="1"]`), `${alone}${active}`]
+    css += `
+${pictures.join(',\n')} {
   opacity: 0.48 !important;
   transition: opacity 150ms ease !important;
 }
-a[data-tsundoku-kind="media"][data-tsundoku-status]:is(:hover, :focus-visible) [data-tsundoku-media="1"],
-area[data-tsundoku-kind="media"][data-tsundoku-status]:is(:hover, :focus-visible) [data-tsundoku-media="1"],
-[data-tsundoku-kind="media"][data-tsundoku-status][data-tsundoku-media="1"]:is(:hover, :focus-visible) {
+${pointedAt.join(',\n')} {
   opacity: 1 !important;
 }
-a[data-tsundoku-kind="link"][data-tsundoku-status] {
+`
+    dimmed.push(...pictures)
+  }
+
+  if (chosen.links === 'dim') {
+    css += `
+${link} {
   opacity: 0.65 !important;
   transition: opacity 150ms ease !important;
 }
-a[data-tsundoku-kind="link"][data-tsundoku-status]:is(:hover, :focus-visible) {
+${link}${active} {
   opacity: 1 !important;
 }
+`
+    dimmed.push(link)
+  }
+
+  if (chosen.links === 'tint') {
+    css += `
+[data-tsundoku-tint] {
+  --tsundoku-tint: color-mix(in srgb, #165e83 13%, transparent);
+  background: linear-gradient(var(--tsundoku-tint), var(--tsundoku-tint)) left top / var(--tsundoku-tint-width, 100%) 100% no-repeat !important;
+  border-radius: 3px !important;
+}
+[data-tsundoku-tint="downloaded"] {
+  --tsundoku-tint: color-mix(in srgb, #15803d 13%, transparent);
+}
+`
+  }
+
+  if (dimmed.length > 0) {
+    css += `
 @media (prefers-reduced-motion: reduce) {
-  a[data-tsundoku-kind="media"][data-tsundoku-status] [data-tsundoku-media="1"],
-  area[data-tsundoku-kind="media"][data-tsundoku-status] [data-tsundoku-media="1"],
-  [data-tsundoku-kind="media"][data-tsundoku-status][data-tsundoku-media="1"],
-  a[data-tsundoku-kind="link"][data-tsundoku-status] {
+  ${dimmed.join(',\n  ')} {
     transition: none !important;
   }
 }
 `
+  }
+  return css
 }

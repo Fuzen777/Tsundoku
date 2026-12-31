@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Page Restyling Test</title>
+    <style>
+      body { margin: 0; padding: 60px 20px 200px; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; color: #222; }
+      header { position: fixed; inset: 0 0 auto 0; height: 44px; background: #fff; border-bottom: 1px solid #ddd; z-index: 50; }
+      section { margin: 0 0 28px; }
+      .card { width: 184px; position: relative; }
+      .card img, .pic { display: block; width: 184px; height: 184px; object-fit: cover; }
+      .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .clamp { width: 200px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .row { display: flex; align-items: flex-start; gap: 24px; }
+      .popup { position: absolute; left: 90px; top: 100px; width: 240px; height: 200px; background: #fff; border-radius: 12px; box-shadow: 0 4px 20px #0004; z-index: 5; display: none; }
+      .popup.open { display: block; }
+      .hover:hover + .menu, .menu:hover { display: block; }
+      .menu { display: none; position: absolute; left: 0; top: 20px; width: 150px; height: 90px; background: #eee; }
+      .count { position: absolute; top: 4px; right: 4px; background: #000a; color: #fff; padding: 0 6px; border-radius: 9px; }
+      .caption { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: linear-gradient(transparent, #000); color: #fff; }
+      .stretched { position: absolute; inset: 0; }
+      .scroller { width: 300px; height: 120px; overflow: auto; border: 1px solid #ccc; }
+      .strip { display: flex; gap: 10px; width: 100%; overflow: hidden; }
+      .strip a { flex: 0 0 184px; }
+    </style>
+  </head>
+  <body>
+    <header></header>
+
+    <section id="sentence" style="width: 420px">
+      Two extra versions are in <a href="/work/d-sentence">the full post</a> with brushes, and a bit more text after it.
+    </section>
+
+    <section id="alone"><div style="width: 300px"><a href="/work/d-alone"><div>A block in a link</div></a></div></section>
+
+    <section class="row">
+      <div class="card"><a href="/work/d-cut"><div id="cut" class="cut">Snow Day Sketchbook With Many Pages</div></a></div>
+      <h3 id="cut-outside" class="cut" style="width: 184px; margin: 0"><a href="/work/q-cut">Snow Day Sketchbook With Many Pages</a></h3>
+      <div id="clamp" class="clamp"><a href="/work/d-clamp">A long title over many more lines than the two that the site leaves it, cut there</a></div>
+      <div id="full" style="width: fit-content; max-width: 220px"><a href="/work/d-full" style="display: block">Fits exactly</a></div>
+    </section>
+
+    <section><a id="spread" href="/work/d-spread" style="display: flex; justify-content: space-between; width: 260px"><b>1</b>Spread out</a></section>
+
+    <section id="popups" class="row" style="position: relative">
+      <div class="card">
+        <a id="covered" href="/work/d-covered"><img src="/pic.svg" alt="" /><span class="count">5</span></a>
+        <a href="/work/d-covered">Covered</a>
+      </div>
+      <div class="card"><a id="beside" href="/work/q-beside"><img src="/pic.svg" alt="" /></a></div>
+      <div class="popup" id="popup">
+        <a href="/work/d-inside"><img id="inside" src="/pic.svg" alt="" style="width: 80px; height: 80px" /></a>
+      </div>
+    </section>
+
+    <section class="row">
+      <div class="card">
+        <a id="decorated" href="/work/d-decorated"><img src="/pic.svg" alt="" /></a>
+        <div class="caption">Caption</div>
+        <button class="count" style="top: auto; bottom: 4px; left: 4px; right: auto">GIF</button>
+      </div>
+      <div class="card" style="height: 230px">
+        <img id="stretched-img" src="/pic.svg" alt="" /><a href="/work/d-stretched">Stretched</a><a class="stretched" href="/other"></a>
+      </div>
+      <div class="card" style="overflow: hidden; border-radius: 16px; height: 184px"><a id="rounded" href="/work/d-rounded"><img src="/pic.svg" alt="" /></a></div>
+    </section>
+
+    <section class="row">
+      <div class="card"><a id="late" href="/work/d-late"><img src="/slow.svg" alt="" style="width: auto; height: auto" /><span>12</span></a></div>
+      <div class="card"><a id="added" href="/work/d-added"><span>7</span></a></div>
+      <div class="card"><a id="boxed" href="/work/d-boxed" style="display: block; height: 184px"><span>7</span></a></div>
+      <div class="card"><a id="broken" href="/work/d-broken"><img src="/missing.png" alt="" style="width: auto; height: auto" />Broken picture</a></div>
+      <div class="card"><a id="icon" href="/work/d-icon"><img src="/pic.svg" alt="" style="width: 16px; height: 16px; display: inline" /> With an icon</a></div>
+    </section>
+
+    <section class="scroller" id="scroller">
+      <div style="height: 100px"></div>
+      <a id="scrolled" href="/work/d-scrolled"><img class="pic" src="/pic.svg" alt="" /></a>
+      <div style="height: 300px"></div>
+    </section>
+
+    <section class="strip" id="strip">
+      <a href="/work/d-s1"><img class="pic" src="/pic.svg" alt="" /></a>
+      <a href="/work/d-s2"><img class="pic" src="/pic.svg" alt="" /></a>
+      <a href="/work/d-s3"><img class="pic" src="/pic.svg" alt="" /></a>
+      <a href="/work/d-s4"><img class="pic" src="/pic.svg" alt="" /></a>
+      <a href="/work/d-s5"><img class="pic" src="/pic.svg" alt="" /></a>
+      <a href="/work/d-s6"><img class="pic" src="/pic.svg" alt="" /></a>
+      <a href="/work/d-s7"><img class="pic" src="/pic.svg" alt="" /></a>
+      <a href="/work/d-s8"><img class="pic" src="/pic.svg" alt="" /></a>
+    </section>
+
+    <section dir="rtl" style="width: 400px"><a id="rtl" href="/work/d-rtl">שלום עולם</a> ועוד טקסט</section>
+
+    <dialog id="dialog" style="padding: 20px"><a href="/work/d-dialog"><img id="dialog-img" class="pic" src="/pic.svg" alt="" /></a></dialog>
+    <div id="scrim" style="display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 60"></div>
+    <div style="height: 900px"></div>
+  </body>
+</html>

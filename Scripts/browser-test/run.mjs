@@ -62,7 +62,8 @@ const runFolder = path.join(workRoot, 'run')
 const browserDownloads = path.join(runFolder, 'browser-downloads')
 const pickedDownloads = path.join(runFolder, 'picked')
 const profile = path.join(runFolder, 'profile')
-const host = 'io.github.fuzen777.tsundoku.browsertest'
+/** A debug build adds `.dev` to its identifier (Tsundoku Dev), and so to its helper's name. */
+const host = 'io.github.fuzen777.tsundoku.browsertest.dev'
 /** A debug build ships Tsundoku Dev's extension (`DEV_EXTENSION_ID`). */
 const extensionId = 'tsundoku-dev@fuzen777'
 const registryKey = `HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${host}`
@@ -446,6 +447,13 @@ function startTestServer() {
         res.setHeader('Set-Cookie', `session=${value}; Path=/; HttpOnly`)
         return sendHtml(res, 200, `<p>Cookie=${value}</p>`)
       }
+      case '/page/marks.html':
+        return sendHtml(res, 200, `<p style="width:400px">Before <a id="done" href="/file/pasted-direct.zip">a file I have</a> and after.
+          <a id="none" href="/file/never-seen.bin">One I don't</a></p>
+          <a id="pic" href="/file/pasted-direct.zip"><img src="/page/pic.svg" width="160" height="120" alt=""></a>`)
+      case '/page/pic.svg':
+        res.writeHead(200, { 'content-type': 'image/svg+xml' })
+        return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#f7b27a"/></svg>')
       case '/page/tiny-download.html':
         return sendHtml(
           res,
@@ -1357,6 +1365,62 @@ async function main() {
       directDetail = JSON.stringify({ state: directItem?.state, error: directItem?.error, folder: directItem?.folder, filesInFolder })
     }
     check('26. Pasted direct HTTP file link from unknown host previews & downloads', directDone, directDetail)
+
+    // 27. Page Restyling, turned on in the extension's options, marks what this copy of Tsundoku knows
+    if (extUuidValue) {
+      await go(`moz-extension://${extUuidValue}/options.html`)
+      await pause(600)
+      const optionsMarked = await remote.send('WebDriver:ExecuteAsyncScript', {
+        script: `
+          const done = arguments[arguments.length - 1];
+          (async () => {
+            document.getElementById('restyle-enabled').click();
+            document.querySelector('input[name="restyleImages"][value="outline"]').click();
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            document.querySelector('input[name="restyleLinks"][value="tint"]').click();
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            done(await browser.storage.local.get(['restyleEnabled', 'restyleImages', 'restyleImagesBadge', 'restyleLinks', 'restyleLinksBadge']));
+          })().catch((error) => done(String(error)));
+        `,
+        args: [],
+      })
+      check(
+        '27a. The options page saves the styles of images and links',
+        JSON.stringify(Object.entries(optionsMarked?.value ?? {}).sort()) ===
+          JSON.stringify(Object.entries({ restyleEnabled: true, restyleImages: 'outline', restyleImagesBadge: true, restyleLinks: 'tint', restyleLinksBadge: true }).sort()),
+        JSON.stringify(optionsMarked?.value),
+      )
+      await go(`${testServer.base}/page/marks.html`)
+      // The marks are in a closed shadow root, which only the browser's own code opens.
+      const marksOnPage = async () => {
+        const read = await remote.send('WebDriver:ExecuteScript', {
+          sandbox: 'system',
+          script: `
+            const host = document.querySelector('[data-tsundoku-restyle-overlay-host]');
+            const items = host ? [...host.openOrClosedShadowRoot.querySelectorAll('.item[data-visible="1"]')] : [];
+            const beside = (el) => items.some((item) => item.dataset.kind === 'link' && Math.abs(item.getBoundingClientRect().right - el.getBoundingClientRect().right) < 8);
+            const image = document.querySelector('#pic img').getBoundingClientRect();
+            const mark = items.find((item) => item.dataset.kind === 'media');
+            return {
+              items: items.map((item) => [item.dataset.kind, item.dataset.status, item.dataset.highlight].join(' ')),
+              link: beside(document.getElementById('done')),
+              around: Boolean(mark) && Math.abs(mark.getBoundingClientRect().left - image.left) < 1 && Math.abs(mark.getBoundingClientRect().bottom - image.bottom) < 1,
+              none: document.getElementById('none').hasAttribute('data-tsundoku-status'),
+              tint: getComputedStyle(document.getElementById('done')).backgroundImage,
+            };
+          `,
+          args: [],
+        })
+        return read.value
+      }
+      let marks = null
+      for (const until = Date.now() + 15_000; Date.now() < until && (marks?.items.length ?? 0) < 2; await pause(300)) marks = await marksOnPage()
+      check(
+        '27b. A downloaded file has its link and its picture marked, and no other link is',
+        marks?.items.sort().join() === 'link downloaded tint,media downloaded outline' && marks.link && marks.around && !marks.none && marks.tint.includes('gradient'),
+        JSON.stringify(marks),
+      )
+    }
 
     // 19. Check zero .torrent entries leaked into History
     const histAfter = await historyPage()

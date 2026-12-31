@@ -23,7 +23,7 @@ import {
 import {
   CHECK_CHUNK_SIZE,
   RESTYLE_STORAGE_KEYS,
-  buildPresetCss,
+  buildStyleCss,
   isHostPaused,
   isRestyleTargetTab,
   normalizeHost,
@@ -2239,8 +2239,8 @@ browser.runtime.onMessage.addListener((message, sender) => {
         active: settings.enabled && !paused,
         enabled: settings.enabled,
         paused,
-        preset: settings.preset,
-        presetCss: buildPresetCss(settings.preset),
+        style: settings.style,
+        styleCss: buildStyleCss(settings.style),
         customCss: settings.customCss,
       }
     })()

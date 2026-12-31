@@ -80,97 +80,34 @@
         color: var(--color-fg-secondary);
       }
 
-      .preset-grid {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 10px;
-        margin-bottom: 14px;
-      }
-
-      @media (max-width: 600px) {
-        .preset-grid {
-          grid-template-columns: 1fr;
-        }
-      }
-
-      .preset-tile {
-        position: relative;
+      .style-row {
         display: flex;
-        flex-direction: column;
-        gap: 5px;
-        padding: 12px;
-        border-radius: 8px;
-        border: 1px solid var(--color-line);
-        background: var(--color-input);
-        cursor: pointer;
-        transition: border-color 120ms ease, background-color 120ms ease;
-      }
-
-      .preset-tile:hover {
-        background: var(--color-input-hover);
-        border-color: var(--color-line-strong);
-      }
-
-      .preset-tile:has(input:checked),
-      .preset-tile[data-selected="true"] {
-        border-color: var(--color-accent);
-        background: color-mix(in srgb, var(--color-accent) 10%, var(--color-card));
-      }
-
-      .preset-tile:has(input:focus-visible) {
-        outline: 2px solid var(--color-accent);
-        outline-offset: 2px;
-      }
-
-      .preset-tile input[type="radio"] {
-        position: absolute;
-        opacity: 0;
-        pointer-events: none;
-      }
-
-      .preset-head {
-        display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: 8px;
+        gap: 10px 14px;
+        padding-bottom: 12px;
+      }
+
+      .style-row + .style-row {
+        padding-top: 12px;
+        border-top: 1px solid var(--color-line);
+      }
+
+      .style-name {
+        width: 56px;
         font-size: 13px;
         font-weight: 600;
         color: var(--color-fg);
       }
 
-      .preset-radio-dot {
-        width: 14px;
-        height: 14px;
-        border-radius: 9999px;
-        border: 1.5px solid var(--color-line-strong);
+      .style-badge {
         display: inline-flex;
         align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-      }
-
-      .preset-radio-dot::after {
-        content: "";
-        width: 7px;
-        height: 7px;
-        border-radius: 9999px;
-        background: transparent;
-        transition: background-color 120ms ease;
-      }
-
-      .preset-tile:has(input:checked) .preset-radio-dot,
-      .preset-tile[data-selected="true"] .preset-radio-dot {
-        border-color: var(--color-accent);
-      }
-
-      .preset-tile:has(input:checked) .preset-radio-dot::after,
-      .preset-tile[data-selected="true"] .preset-radio-dot::after {
-        background: var(--color-accent);
-      }
-
-      .preset-desc {
-        font-size: 12px;
-        line-height: 1.35;
+        gap: 10px;
+        margin-left: auto;
+        font-size: 13px;
         color: var(--color-fg-secondary);
+        cursor: pointer;
       }
 
       .preview-card {
@@ -316,13 +253,6 @@
         border-radius: 4px;
         background: var(--color-input);
       }
-
-      @media (prefers-reduced-motion: reduce) {
-        .preset-tile,
-        .preset-radio-dot::after {
-          transition: none !important;
-        }
-      }
     </style>
   </head>
   <body>
@@ -441,35 +371,57 @@
           </div>
 
           <div class="section-block">
-            <h2>Style Preset</h2>
+            <h2>Style</h2>
             <section class="ts-card card-pad">
-              <form id="preset-form" class="preset-grid">
-                <label class="preset-tile" data-preset="dimmed-badge">
-                  <input type="radio" name="preset" value="dimmed-badge" />
-                  <span class="preset-head">
-                    <span class="preset-radio-dot" aria-hidden="true"></span>
-                    <span>Dimmed + Badge</span>
-                  </span>
-                  <span class="preset-desc">Dims media and links (recovers on hover) with a corner badge.</span>
-                </label>
-
-                <label class="preset-tile" data-preset="outline-badge">
-                  <input type="radio" name="preset" value="outline-badge" />
-                  <span class="preset-head">
-                    <span class="preset-radio-dot" aria-hidden="true"></span>
-                    <span>Outline + Badge</span>
-                  </span>
-                  <span class="preset-desc">Keeps thumbnail brightness intact with a rounded outline and badge.</span>
-                </label>
-
-                <label class="preset-tile" data-preset="badge-only">
-                  <input type="radio" name="preset" value="badge-only" />
-                  <span class="preset-head">
-                    <span class="preset-radio-dot" aria-hidden="true"></span>
-                    <span>Badge Only</span>
-                  </span>
-                  <span class="preset-desc">Adds only a minimal corner or inline status badge.</span>
-                </label>
+              <form id="style-form">
+                <div class="style-row">
+                  <span class="style-name">Images</span>
+                  <div class="ts-segmented" role="radiogroup" aria-label="Images">
+                    <label>
+                      <input type="radio" name="restyleImages" value="none" />
+                      <span>None</span>
+                    </label>
+                    <label>
+                      <input type="radio" name="restyleImages" value="outline" />
+                      <span>Outline</span>
+                    </label>
+                    <label>
+                      <input type="radio" name="restyleImages" value="dim" />
+                      <span>Dim</span>
+                    </label>
+                  </div>
+                  <label class="style-badge">
+                    <span>Badge</span>
+                    <span class="ts-switch">
+                      <input type="checkbox" name="restyleImagesBadge" aria-label="Badge on Images" />
+                      <span class="ts-switch-track" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                </div>
+                <div class="style-row">
+                  <span class="style-name">Links</span>
+                  <div class="ts-segmented" role="radiogroup" aria-label="Links">
+                    <label>
+                      <input type="radio" name="restyleLinks" value="none" />
+                      <span>None</span>
+                    </label>
+                    <label>
+                      <input type="radio" name="restyleLinks" value="tint" />
+                      <span>Tint</span>
+                    </label>
+                    <label>
+                      <input type="radio" name="restyleLinks" value="dim" />
+                      <span>Dim</span>
+                    </label>
+                  </div>
+                  <label class="style-badge">
+                    <span>Badge</span>
+                    <span class="ts-switch">
+                      <input type="checkbox" name="restyleLinksBadge" aria-label="Badge on Links" />
+                      <span class="ts-switch-track" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                </div>
               </form>
 
               <div class="preview-card">
@@ -501,7 +453,7 @@
                     data-tsundoku-kind="link"
                     title="Downloaded in Tsundoku"
                   >
-                    Sample Downloaded Video Link
+                    Sample Downloaded Link
                   </a>
                   <a
                     href="#preview-link-queued"
@@ -509,7 +461,7 @@
                     data-tsundoku-kind="link"
                     title="In Tsundoku"
                   >
-                    Sample Queued Post Link
+                    Sample Pending Link
                   </a>
                 </div>
               </div>
@@ -520,7 +472,7 @@
             <h2>Custom CSS</h2>
             <section class="ts-card card-pad">
               <p class="field-hint">
-                Optional rules appended after the preset. Target <code>[data-tsundoku-status="downloaded"]</code> or
+                Optional rules added after the style. Target <code>[data-tsundoku-status="downloaded"]</code> or
                 <code>[data-tsundoku-status="queued"]</code>.
               </p>
               <textarea
