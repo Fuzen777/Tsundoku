@@ -857,6 +857,46 @@ async function main() {
       const whole = await waitForMarks((read) => read.states.post !== null)
       check('27g. Once a second download took the rest, it has the green check', whole?.states.post === 'downloaded' && whole.count === null, JSON.stringify([whole?.states, whole?.count]))
 
+      // 27i. The popup counts what the page has of that, and hides it, with the page still the tab in front
+      const pageTab = (await remote.send('WebDriver:GetWindowHandle')).value
+      const popupTab = await remote.send('WebDriver:NewWindow', { type: 'tab', focus: false })
+      const inTab = async (handle, script) => {
+        await remote.send('WebDriver:SwitchToWindow', { handle, focus: false })
+        return (await remote.send('WebDriver:ExecuteScript', { script, args: [] })).value
+      }
+      const shownOnPage = () =>
+        inTab(pageTab, `return ['done', 'none', 'pic', 'title', 'waiting', 'slow', 'post'].filter((id) => document.getElementById(id).getClientRects().length > 0).join()`)
+      const waitForShown = async (expected) => {
+        let read = null
+        for (const until = Date.now() + 10_000; Date.now() < until && read !== expected; await pause(250)) read = await shownOnPage()
+        return read
+      }
+      const popupHandle = popupTab.handle ?? popupTab.value?.handle
+      await remote.send('WebDriver:SwitchToWindow', { handle: popupHandle, focus: false })
+      await go(`moz-extension://${extUuidValue}/popup.html`)
+      let counts = null
+      for (const until = Date.now() + 10_000; Date.now() < until && !counts?.says; await pause(250)) {
+        counts = await inTab(popupHandle, `const row = document.getElementById('restyle-hide-row'); return { says: row.hidden ? '' : row.innerText, on: document.getElementById('restyle-hide-site').checked }`)
+      }
+      check('27i. The popup counts the works of the page, each once', counts?.says.startsWith('2 of 5 Already Downloaded') && counts.on === false, JSON.stringify(counts))
+      await inTab(popupHandle, `document.getElementById('restyle-hide-site').click()`)
+      const withoutThem = await waitForShown('none,waiting,slow')
+      check('27j. Its switch hides those downloaded, and only those', withoutThem === 'none,waiting,slow', withoutThem)
+      await inTab(pageTab, 'location.reload()').catch(() => null)
+      await pause(1000)
+      const nextTime = await waitForShown('none,waiting,slow')
+      await go(`${testServer.base}/page/marks.html`)
+      const recount = await inTab(popupHandle, `return document.getElementById('restyle-work-count').textContent`)
+      check('27k. It stays on for the site, and what is hidden still counts', nextTime === 'none,waiting,slow' && recount === '2 of 5 Already Downloaded', JSON.stringify([nextTime, recount]))
+      await go(`moz-extension://${extUuidValue}/options.html`)
+      await pause(600)
+      const listedSites = await inTab(popupHandle, `const list = document.getElementById('hide-sites-list'); const says = list.innerText; list.querySelector('button')?.click(); return says`)
+      const backAgain = await waitForShown('done,none,pic,title,waiting,slow,post')
+      check('27l. The options list the site, and Show brings everything back', /127\.0\.0\.1/.test(listedSites) && backAgain === 'done,none,pic,title,waiting,slow,post', JSON.stringify([listedSites, backAgain]))
+      await remote.send('WebDriver:SwitchToWindow', { handle: popupHandle, focus: false })
+      await remote.send('WebDriver:CloseWindow')
+      await remote.send('WebDriver:SwitchToWindow', { handle: pageTab, focus: true })
+
       // 28. The menu of a badge, opened with a real click, and what it does in the app
       const clickAt = async ({ x, y }) => {
         const actions = [{ type: 'pointerMove', x: Math.round(x), y: Math.round(y) }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]

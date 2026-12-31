@@ -39,6 +39,7 @@ export const RESTYLE_STORAGE_KEYS = [
   'restylePreset',
   'restyleCustomCss',
   'restylePausedSites',
+  'restyleHideSites',
 ]
 
 /**
@@ -94,58 +95,63 @@ export function storedRestyleStyle(style) {
 }
 
 /**
+ * A stored list of sites, as hosts, sorted and each once.
+ * @param {unknown} sites
+ * @returns {string[]}
+ */
+function normalizeSites(sites) {
+  const hosts = Array.isArray(sites) ? sites.map((site) => normalizeHost(site)) : []
+  return Array.from(new Set(hosts.filter(Boolean))).sort()
+}
+
+/**
  * Normalizes persisted restyling settings from `browser.storage.local`.
  * @param {Record<string, unknown> | null | undefined} stored
- * @returns {{ enabled: boolean, style: RestyleStyle, customCss: string, pausedSites: string[] }}
+ * @returns {{ enabled: boolean, style: RestyleStyle, customCss: string, pausedSites: string[], hideSites: string[] }}
  */
 export function normalizeRestyleSettings(stored) {
-  const rawPaused = Array.isArray(stored?.restylePausedSites) ? stored.restylePausedSites : []
-  const pausedSet = new Set()
-  for (const entry of rawPaused) {
-    const normalized = normalizeHost(typeof entry === 'string' ? entry : '')
-    if (normalized) pausedSet.add(normalized)
-  }
   return {
     enabled: stored?.restyleEnabled === true,
     style: normalizeRestyleStyle(stored),
     customCss: typeof stored?.restyleCustomCss === 'string' ? stored.restyleCustomCss : '',
-    pausedSites: Array.from(pausedSet).sort(),
+    pausedSites: normalizeSites(stored?.restylePausedSites),
+    hideSites: normalizeSites(stored?.restyleHideSites),
   }
 }
 
 /**
- * Whether `host` is in `pausedSites`.
+ * Whether `host` is in a list of sites, such as the paused ones.
  * @param {string | null | undefined} host
- * @param {readonly string[] | null | undefined} pausedSites
+ * @param {readonly string[] | null | undefined} sites
  * @returns {boolean}
  */
-export function isHostPaused(host, pausedSites) {
+export function isSiteListed(host, sites) {
   const normalized = normalizeHost(host)
-  if (!normalized || !Array.isArray(pausedSites)) return false
-  return pausedSites.some((site) => normalizeHost(site) === normalized)
+  return Boolean(normalized) && normalizeSites(sites).includes(normalized)
 }
 
 /**
- * Returns a sorted deduplicated list with `host` added or removed.
- * @param {readonly string[] | null | undefined} pausedSites
+ * Returns a list of sites with `host` added or removed.
+ * @param {readonly string[] | null | undefined} sites
  * @param {string | null | undefined} host
- * @param {boolean} pause
+ * @param {boolean} listed
  * @returns {string[]}
  */
-export function togglePausedSite(pausedSites, host, pause) {
-  const set = new Set()
-  if (Array.isArray(pausedSites)) {
-    for (const entry of pausedSites) {
-      const normalized = normalizeHost(entry)
-      if (normalized) set.add(normalized)
-    }
-  }
+export function toggleListedSite(sites, host, listed) {
   const target = normalizeHost(host)
-  if (target) {
-    if (pause) set.add(target)
-    else set.delete(target)
-  }
-  return Array.from(set).sort()
+  const others = normalizeSites(sites).filter((site) => site !== target)
+  return normalizeSites(listed ? [...others, target] : others)
+}
+
+/**
+ * What the popup says of the works on a page: how many of them are downloaded, out of how many when that's known.
+ * @param {{ downloaded: number, total: number | null } | null | undefined} count
+ * @returns {string}
+ */
+export function describeWorkCount(count) {
+  if (!count || count.total === 0) return 'No Works Found on This Page'
+  if (count.total === null) return `${count.downloaded} Already Downloaded`
+  return `${count.downloaded} of ${count.total} Already Downloaded`
 }
 
 /**
@@ -207,7 +213,7 @@ export function isRestyleTargetTab(tab, settings) {
   if (!tab || typeof tab.id !== 'number' || tab.incognito) return false
   const url = typeof tab.url === 'string' ? tab.url : ''
   if (!/^https?:/i.test(url)) return false
-  return !isHostPaused(url, settings.pausedSites)
+  return !isSiteListed(url, settings.pausedSites)
 }
 
 /**

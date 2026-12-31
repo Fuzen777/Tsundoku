@@ -27,7 +27,7 @@ import {
   CHECK_CHUNK_SIZE,
   RESTYLE_STORAGE_KEYS,
   buildStyleCss,
-  isHostPaused,
+  isSiteListed,
   isRestyleTargetTab,
   normalizeHost,
   normalizeRestyleSettings,
@@ -2529,7 +2529,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       const stored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS)
       const settings = normalizeRestyleSettings(stored)
       const host = normalizeHost(message.host)
-      const paused = isHostPaused(host, settings.pausedSites)
+      const paused = isSiteListed(host, settings.pausedSites)
       return {
         active: settings.enabled && !paused,
         enabled: settings.enabled,
@@ -2537,6 +2537,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
         style: settings.style,
         styleCss: buildStyleCss(settings.style),
         customCss: settings.customCss,
+        hideDownloaded: isSiteListed(host, settings.hideSites),
       }
     })()
   }
@@ -2640,6 +2641,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       streams: shownStreams,
       restyleEnabled: restyleSettings.enabled,
       restylePausedSites: restyleSettings.pausedSites,
+      restyleHideSites: restyleSettings.hideSites,
       appearance,
       themeOverride,
       app: reached,

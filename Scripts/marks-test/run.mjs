@@ -42,7 +42,7 @@ const HEAD = `<script>
   window.__running = 0
   window.__style = { images: 'outline', imagesBadge: true, links: 'tint', linksBadge: true }
   window.__config = () => window.__restyle.then(({ buildStyleCss }) => window.__style
-    ? { active: true, style: window.__style, styleCss: buildStyleCss(window.__style), customCss: '' }
+    ? { active: true, style: window.__style, styleCss: buildStyleCss(window.__style), customCss: '', hideDownloaded: window.__hide === true }
     : { active: false })
   window.browser = {
     runtime: {
@@ -67,8 +67,12 @@ const HEAD = `<script>
             marks[url] = window.__sent[url]
             continue
           }
-          const [, known] = /\\/work\\/([dqrnap])-/.exec(url) ?? []
-          if (!known) continue
+          const [, site, letter] = /\\/(work|post)\\/([dqrnapul])-/.exec(url) ?? []
+          if (!letter) continue
+          // A site that Tsundoku doesn't know has only addresses to tell works by, and only those it has.
+          works[url] = site === 'post' ? url : 'test:' + new URL(url).pathname
+          if (letter === 'u') continue
+          const known = letter === 'l' ? (window.__finished ? 'd' : 'q') : letter
           statuses[url] = known === 'd' || known === 'p' ? 'downloaded' : 'queued'
           if (known === 'r') {
             // A download that goes on each time it's asked about, then is done.
@@ -82,7 +86,6 @@ const HEAD = `<script>
           } else {
             marks[url] = { state: { d: 'downloaded', q: 'pending', n: 'needs-you' }[known] }
           }
-          works[url] = 'test:' + new URL(url).pathname
         }
         return { statuses, works, marks, creators, followed: Array.from(window.__followed) }
       },
@@ -138,7 +141,7 @@ function serve() {
       response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' })
       response.end(body)
     }
-    if (pathname === '/') {
+    if (pathname === '/' || pathname === '/work/d-g6') {
       const page = fs.readFileSync(path.join(here, 'page.html'), 'utf8')
       return answer('text/html; charset=utf-8', page.replace('<head>', `<head>${HEAD}`).replace('</body>', `${FOOT}</body>`))
     }

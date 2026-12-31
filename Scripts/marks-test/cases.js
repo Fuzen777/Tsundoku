@@ -199,6 +199,20 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   check("The extension's own word that it was sent doesn't undo that", fresh.dataset.tsundokuState === 'downloading')
   window.__sent[fresh.href] = undefined
   check('It goes once Tsundoku no longer has it', await until(() => kindOf(fresh) === null && !badgeBeside(fresh)))
+
+  // Both said to be sent just before the page has them, as when a page opens right after a download was taken.
+  const toldOf = (path) => {
+    const link = document.createElement('a')
+    link.href = path
+    link.textContent = 'Just sent'
+    tell({ type: 'tsundokuUrlStatus', statuses: { [link.href]: 'queued' } })
+    fresh.after(link)
+    return link
+  }
+  const [toldDone, toldNothing] = [toldOf('/work/d-told'), toldOf('/other/told')]
+  check("What the extension said before the page asked doesn't stay", await until(() => toldDone.dataset.tsundokuState === 'downloaded' && kindOf(toldNothing) === null), `${toldDone.dataset.tsundokuState}, ${toldNothing.dataset.tsundokuState}`)
+  toldDone.remove()
+  toldNothing.remove()
   window.scrollTo(0, 0)
   await until(() => markOf($('#covered img')))
 
@@ -359,6 +373,67 @@ export async function run({ setStyle, layoutBefore, statusesSeen }) {
   await pause(300)
   mark = markOf(first)
   check("The page's fixed header covers the marks", mark && !showsAt(mark, box(first).left + 40, 30) && showsAt(mark, box(first).left + 1, 60), mark?.style.clipPath)
+
+  // ---- Counting and hiding
+  const count = () => Promise.all(window.__heard.map((listener) => listener({ type: 'countWorks' }))).then((answers) => answers.find(Boolean))
+  const setHiding = async (hide) => {
+    window.__hide = hide
+    for (const listener of window.__changed) listener({ restyleHideSites: {} }, 'local')
+  }
+  const shown = (el) => box(el).width > 0 && box(el).height > 0
+  const cells = Array.from(document.querySelectorAll('#grid .cell'))
+  const inGrid = () => cells.map((cell) => (shown(cell) ? '1' : '0')).join('')
+  $('#grid').scrollIntoView({ block: 'center' })
+  await until(() => markOf($('#grid img')))
+  const works = new Set(Array.from(document.querySelectorAll('a[href*="/work/"], a[href^="/post/d-"]')).filter((link) => link.checkVisibility()).map((link) => link.pathname))
+  const downloaded = Array.from(works).filter((work) => /\/(d|r)-/.test(work)).length
+  let tally = await count()
+  check('Each work counts once, and only those on the page', tally.total === works.size && tally.downloaded === downloaded, `${JSON.stringify(tally)}, ${downloaded} of ${works.size}`)
+  const secondAt = JSON.stringify([box(cells[1]).left, box(cells[1]).top - box($('#grid')).top])
+  await setHiding(true)
+  check('Hiding takes the whole cards of downloaded works away', await until(() => inGrid() === '011110'), inGrid())
+  check('The grid closes up', Math.abs(box(cells[1]).left - box($('#grid')).left) < 1 && box(cells[4]).top > box(cells[1]).top + 100 === false, `${secondAt} → ${box(cells[1]).left}`)
+  check('A section keeps its title', shown($('#featured h2')) && !shown($('#featured img')))
+  check('In a list of a site Tsundoku doesn\'t know, only that line goes', Array.from($('#threads').children).map((line) => (shown(line) ? '1' : '0')).join('') === '011')
+  check('Its cards go whole there too, with their buttons', Array.from(document.querySelectorAll('.item')).map((item) => (shown(item) ? '1' : '0')).join('') === '01')
+  check('And one of its rows alone, however long', Array.from(document.querySelectorAll('.app')).map((app) => (shown(app) ? '1' : '0')).join('') === '011')
+  check("A player's Next button stays", shown($('#next')) && shown($('#player button')))
+  check('A card under one large link goes', !shown($('.stack')) && shown($('#stacked p')))
+  check('A text keeps its words around a link', shown($('#prose')) && !shown($('#prose a')))
+  check('Nothing is drawn where they were', !items().some((item) => !shown(item)) && !badgeBeside($('#grid h2')))
+  const tallyHidden = await count()
+  check('What is hidden still counts', JSON.stringify(tallyHidden) === JSON.stringify(tally), JSON.stringify(tallyHidden))
+  window.__finished = true
+  window.__heard.forEach((listener) => listener({ type: 'tsundokuRefreshStatuses', revision: 20 }))
+  check('A work that finishes meanwhile is marked, and stays', await until(() => $('#done-later').dataset.tsundokuState === 'downloaded') && (await pause(200), inGrid() === '011110'), inGrid())
+  tally = await count()
+  check('It counts from then on', tally.downloaded === downloaded + 1, JSON.stringify(tally))
+  const another = cells[5].cloneNode(true)
+  for (const element of [another, ...another.querySelectorAll('*')]) for (const name of element.getAttributeNames()) if (name.startsWith('data-tsundoku')) element.removeAttribute(name)
+  $('#grid').append(another)
+  check('A work added to the page is hidden too', await until(() => !shown(another)))
+  const reused = cells[0].querySelector('.card a')
+  reused.href = '/work/u-reused'
+  cells[0].querySelector('h2 a').href = '/work/u-reused'
+  check('A card the site gives another work comes back', await until(() => shown(cells[0])))
+  reused.href = '/work/d-g1'
+  cells[0].querySelector('h2 a').href = '/work/d-g1'
+  check('And goes with the first one again', await until(() => !shown(cells[0])))
+  await setHiding(false)
+  check('Turned off, everything is back at once', await until(() => inGrid() === '111111' && shown(another) && shown($('#prose a')) && !document.querySelector('[data-tsundoku-hidden]')), inGrid())
+  check('With its marks', await until(() => markOf(cells[0].querySelector('img')) && markOf(cells[5].querySelector('img'))))
+  await setHiding(true)
+  check('Turned on again, it takes what finished since', await until(() => inGrid() === '011100'), inGrid())
+  const style = window.__style
+  await setStyle(null)
+  check('Paused, nothing is hidden, nor counted', await until(() => inGrid() === '111111') && (await count()) === undefined && !document.querySelector('[data-tsundoku-hidden]'), inGrid())
+  history.replaceState(null, '', '/work/d-g6')
+  await setStyle(style)
+  check("A work's own page keeps it", await until(() => inGrid() === '011101'), inGrid())
+  history.replaceState(null, '', '/')
+  await setHiding(false)
+  await until(() => inGrid() === '111111')
+  another.remove()
 
   // ---- Styles
   await setStyle({ images: 'none', imagesBadge: true, links: 'none', linksBadge: true })

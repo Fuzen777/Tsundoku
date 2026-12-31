@@ -413,6 +413,8 @@ async function main() {
     await new Promise((resolve) => setTimeout(resolve, 500))
   })()`)
   await browser.command('Target.closeTarget', { targetId: optionsPage.targetId })
+  await click(`${base}/file/pasted-direct.zip`)
+  await outcome('pasted-direct.zip', 'taken')
   await go(`${base}/page/marks.html`)
   const marksOnPage = () =>
     besidePage(`
@@ -433,6 +435,42 @@ async function main() {
   }
   const marked = await waitForMarks((read) => read.states?.waiting === 'pending' && read.shown > 0)
   check('6c. The page marks what Tsundoku has', marked.states?.waiting === 'pending' && marked.shown > 0 && marked.states.none === null, JSON.stringify(marked))
+
+  const shownOnPage = async (expected) => {
+    let read = null
+    for (const until = Date.now() + 10_000; Date.now() < until && read !== expected; await pause(250)) {
+      read = await page.evaluate(`['none', 'pic', 'waiting', 'unread'].filter((id) => document.getElementById(id)?.getClientRects().length > 0).join()`)
+    }
+    return read
+  }
+  // What the browser downloads is known by the page it came from, which this one links to.
+  const popupCounts = await openPopup()
+  // Opened again with the page in front, as it asks about the tab that is.
+  await popupCounts.evaluate(`location.reload()`)
+  let counted = ''
+  for (const until = Date.now() + 10_000; Date.now() < until && !counted; await pause(250)) {
+    counted = await popupCounts
+      .evaluate(`document.getElementById('restyle-hide-row').hidden ? '' : document.getElementById('restyle-work-count').textContent`)
+      .catch(() => '')
+  }
+  check('6d. The popup counts the works of the page that are downloaded', counted === '1 of 3 Already Downloaded', counted)
+  await popupCounts.evaluate(`document.getElementById('restyle-hide-site').click()`)
+  const hidden = await shownOnPage('none,pic,waiting')
+  check('6e. Its switch hides those, and only those', hidden === 'none,pic,waiting', hidden)
+  await go('about:blank')
+  await go(`${base}/page/marks.html`)
+  const nextTime = await shownOnPage('none,pic,waiting')
+  await pause(1500)
+  const recounted = await popupCounts.evaluate(`document.getElementById('restyle-work-count').textContent`)
+  check('6f. It stays on for the site, and what is hidden still counts', nextTime === 'none,pic,waiting' && recounted === counted, JSON.stringify([nextTime, recounted]))
+  await browser.command('Target.closeTarget', { targetId: popupCounts.targetId })
+  const sitesPage = await browser.open(`chrome-extension://${extensionId}/options.html`)
+  await pause(600)
+  const sites = await sitesPage.evaluate(`(() => { const list = document.getElementById('hide-sites-list'); const says = list.innerText; list.querySelector('button')?.click(); return says })()`)
+  await pause(400)
+  await browser.command('Target.closeTarget', { targetId: sitesPage.targetId })
+  const back = await shownOnPage('none,pic,waiting,unread')
+  check('6g. The options list the site, and Show brings everything back', /127\.0\.0\.1/.test(sites) && back === 'none,pic,waiting,unread', JSON.stringify([sites, back]))
 
   // Videos -----------------------------------------------------------------------------------------------------------
 

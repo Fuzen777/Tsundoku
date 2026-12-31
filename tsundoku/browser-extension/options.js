@@ -7,7 +7,7 @@ import {
   normalizeHost,
   normalizeRestyleSettings,
   storedRestyleStyle,
-  togglePausedSite,
+  toggleListedSite,
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, normalizeStreamSettings } from './streams.js'
 import {
@@ -69,6 +69,7 @@ for (const el of document.querySelectorAll('.preview-card [data-state]')) {
 }
 
 let currentPausedSites = []
+let currentHideSites = []
 let currentStyle = DEFAULT_RESTYLE_STYLE
 let currentHiddenVideoSites = []
 let statusTimer = null
@@ -140,7 +141,9 @@ function render(stored) {
   currentHiddenVideoSites = floating.hiddenSites
   const floatingBox = document.getElementById('floating-video-button')
   if (floatingBox) floatingBox.checked = floating.enabled
-  renderHiddenVideoSites(floating.hiddenSites)
+  renderSites('hidden-video-sites-list', floating.hiddenSites, 'No hidden sites.', 'Show', (host) =>
+    writeStorage({ floatingVideoHiddenSites: toggleHiddenSite(currentHiddenVideoSites, host, false) }),
+  )
 
   const enabledBox = document.getElementById('restyle-enabled')
   if (enabledBox) enabledBox.checked = settings.enabled
@@ -164,63 +167,57 @@ function render(stored) {
   previewOverlay?.setStyle(settings.style)
   previewOverlay?.syncNow()
 
-  const list = document.getElementById('paused-sites-list')
+  renderSites('paused-sites-list', settings.pausedSites, 'No paused sites.', 'Resume', (host) =>
+    writeStorage({ restylePausedSites: toggleListedSite(currentPausedSites, host, false) }),
+  )
+  currentHideSites = settings.hideSites
+  renderSites('hide-sites-list', settings.hideSites, 'Nothing is hidden anywhere.', 'Show', (host) =>
+    writeStorage({ restyleHideSites: toggleListedSite(currentHideSites, host, false) }),
+  )
+}
+
+/** Lists sites, each with a button that takes it off the list. */
+function renderSites(listId, sites, whenEmpty, action, onRemove) {
+  const list = document.getElementById(listId)
   if (!list) return
   list.replaceChildren()
-  if (settings.pausedSites.length === 0) {
+  if (sites.length === 0) {
     const empty = document.createElement('li')
     empty.className = 'site-chip-empty'
-    empty.textContent = 'No paused sites.'
+    empty.textContent = whenEmpty
     list.append(empty)
     return
   }
-
-  for (const host of settings.pausedSites) {
+  for (const host of sites) {
     const item = document.createElement('li')
     item.className = 'site-chip-row'
     const name = document.createElement('span')
     name.textContent = host
-    const resume = document.createElement('button')
-    resume.type = 'button'
-    resume.className = 'ts-btn ts-btn-ghost ts-btn-sm'
-    resume.textContent = 'Resume'
-    resume.addEventListener('click', () => {
-      const next = togglePausedSite(currentPausedSites, host, false)
-      void writeStorage({ restylePausedSites: next })
-    })
-    item.append(name, resume)
+    const remove = document.createElement('button')
+    remove.type = 'button'
+    remove.className = 'ts-btn ts-btn-ghost ts-btn-sm'
+    remove.textContent = action
+    remove.addEventListener('click', () => void onRemove(host))
+    item.append(name, remove)
     list.append(item)
   }
 }
 
-function renderHiddenVideoSites(hiddenSites) {
-  const list = document.getElementById('hidden-video-sites-list')
-  if (!list) return
-  list.replaceChildren()
-  if (hiddenSites.length === 0) {
-    const empty = document.createElement('li')
-    empty.className = 'site-chip-empty'
-    empty.textContent = 'No hidden sites.'
-    list.append(empty)
-    return
+/** Adds the site typed in a field, with its button or Enter. */
+function addSitesFrom(inputId, buttonId, onAdd) {
+  const input = document.getElementById(inputId)
+  const add = () => {
+    const host = normalizeHost(input?.value ?? '')
+    if (!host) return
+    input.value = ''
+    void onAdd(host)
   }
-
-  for (const host of hiddenSites) {
-    const item = document.createElement('li')
-    item.className = 'site-chip-row'
-    const name = document.createElement('span')
-    name.textContent = host
-    const showBtn = document.createElement('button')
-    showBtn.type = 'button'
-    showBtn.className = 'ts-btn ts-btn-ghost ts-btn-sm'
-    showBtn.textContent = 'Show'
-    showBtn.addEventListener('click', () => {
-      const next = toggleHiddenSite(currentHiddenVideoSites, host, false)
-      void writeStorage({ floatingVideoHiddenSites: next })
-    })
-    item.append(name, showBtn)
-    list.append(item)
-  }
+  document.getElementById(buttonId)?.addEventListener('click', add)
+  input?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    add()
+  })
 }
 
 async function load() {
@@ -255,22 +252,9 @@ document.getElementById('reset-video-positions')?.addEventListener('click', asyn
   showPositionsStatus('Positions reset.')
 })
 
-function addHiddenVideoSiteFromInput() {
-  const input = document.getElementById('hide-video-site-input')
-  const host = normalizeHost(input?.value ?? '')
-  if (!host) return
-  const next = toggleHiddenSite(currentHiddenVideoSites, host, true)
-  if (input) input.value = ''
-  void writeStorage({ floatingVideoHiddenSites: next })
-}
-
-document.getElementById('add-hidden-video-site')?.addEventListener('click', addHiddenVideoSiteFromInput)
-document.getElementById('hide-video-site-input')?.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    event.preventDefault()
-    addHiddenVideoSiteFromInput()
-  }
-})
+addSitesFrom('hide-video-site-input', 'add-hidden-video-site', (host) =>
+  writeStorage({ floatingVideoHiddenSites: toggleHiddenSite(currentHiddenVideoSites, host, true) }),
+)
 
 document.getElementById('restyle-enabled')?.addEventListener('change', (event) => {
   void writeStorage({ restyleEnabled: event.target.checked })
@@ -297,22 +281,12 @@ document.getElementById('reset-css')?.addEventListener('click', async () => {
   showCssStatus('Cleared.')
 })
 
-function addSiteFromInput() {
-  const input = document.getElementById('pause-site-input')
-  const host = normalizeHost(input?.value ?? '')
-  if (!host) return
-  const next = togglePausedSite(currentPausedSites, host, true)
-  if (input) input.value = ''
-  void writeStorage({ restylePausedSites: next })
-}
-
-document.getElementById('add-paused-site')?.addEventListener('click', addSiteFromInput)
-document.getElementById('pause-site-input')?.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    event.preventDefault()
-    addSiteFromInput()
-  }
-})
+addSitesFrom('pause-site-input', 'add-paused-site', (host) =>
+  writeStorage({ restylePausedSites: toggleListedSite(currentPausedSites, host, true) }),
+)
+addSitesFrom('hide-site-input', 'add-hide-site', (host) =>
+  writeStorage({ restyleHideSites: toggleListedSite(currentHideSites, host, true) }),
+)
 
 extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   if (area !== 'local') return

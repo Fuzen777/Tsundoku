@@ -6,7 +6,8 @@ import {
   STATE_TITLES,
   buildStyleCss,
   chunkUrls,
-  isHostPaused,
+  describeWorkCount,
+  isSiteListed,
   isRestyleTargetTab,
   mergeStatus,
   normalizeHost,
@@ -14,7 +15,7 @@ import {
   partitionRestyleTabs,
   shouldScanUrl,
   storedRestyleStyle,
-  togglePausedSite,
+  toggleListedSite,
 } from "../browser-extension/restyle.js"
 import "../browser-extension/restyleOverlay.js"
 
@@ -140,6 +141,7 @@ describe("extension restyle helpers", () => {
       style: DEFAULT_RESTYLE_STYLE,
       customCss: "",
       pausedSites: [],
+      hideSites: [],
     })
 
     expect(
@@ -148,14 +150,15 @@ describe("extension restyle helpers", () => {
         restylePreset: "outline-badge",
         restyleCustomCss: "a { opacity: 0.5; }",
         restylePausedSites: ["X.COM", "https://example.org/test", "x.com", ""],
+        restyleHideSites: ["https://www.Pixiv.net/en/", 3, "www.pixiv.net"],
       }),
     ).toEqual({
       enabled: true,
       style: { images: "outline", imagesBadge: true, links: "tint", linksBadge: true },
       customCss: "a { opacity: 0.5; }",
       pausedSites: ["example.org", "x.com"],
+      hideSites: ["www.pixiv.net"],
     })
-
   })
 
   it("carries the older single style over until images and links have choices of their own", () => {
@@ -182,16 +185,23 @@ describe("extension restyle helpers", () => {
     expect(styleOf({ restyleImages: "tint", restyleLinks: "outline" })).toEqual(DEFAULT_RESTYLE_STYLE)
   })
 
-  it("manages per-site pause toggles accurately", () => {
-    const once = togglePausedSite([], "www.Reddit.com", true)
-    expect(once).toEqual(["www.reddit.com"])
-    expect(isHostPaused("https://www.reddit.com/r/rust", once)).toBe(true)
-    expect(isHostPaused("old.reddit.com", once)).toBe(false)
+  it("says how many of a page's works are downloaded", () => {
+    expect(describeWorkCount({ downloaded: 18, total: 42 })).toBe("18 of 42 Already Downloaded")
+    expect(describeWorkCount({ downloaded: 3, total: null })).toBe("3 Already Downloaded")
+    expect(describeWorkCount({ downloaded: 0, total: 0 })).toBe("No Works Found on This Page")
+    expect(describeWorkCount(null)).toBe("No Works Found on This Page")
+  })
 
-    const twice = togglePausedSite(once, "x.com", true)
+  it("adds a site to a list of sites and takes it off", () => {
+    const once = toggleListedSite([], "www.Reddit.com", true)
+    expect(once).toEqual(["www.reddit.com"])
+    expect(isSiteListed("https://www.reddit.com/r/rust", once)).toBe(true)
+    expect(isSiteListed("old.reddit.com", once)).toBe(false)
+
+    const twice = toggleListedSite(once, "x.com", true)
     expect(twice).toEqual(["www.reddit.com", "x.com"])
 
-    expect(togglePausedSite(twice, "WWW.REDDIT.COM", false)).toEqual(["x.com"])
+    expect(toggleListedSite(twice, "WWW.REDDIT.COM", false)).toEqual(["x.com"])
   })
 
   it("filters scannable URLs, chunks batches, and enforces downloaded > queued precedence", () => {

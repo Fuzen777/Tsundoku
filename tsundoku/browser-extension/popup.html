@@ -230,6 +230,22 @@
         gap: 10px;
       }
 
+      .work-count {
+        padding: 9px 12px;
+        border: 1px solid var(--color-line);
+        border-radius: 6px;
+        background: var(--color-input);
+      }
+
+      .work-count[hidden] {
+        display: none;
+      }
+
+      .work-count .ts-switch-title {
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+
       .site-chip {
         display: inline-block;
         margin-top: 2px;
@@ -914,6 +930,17 @@
                 </span>
                 <span class="ts-switch">
                   <input id="restyle-enabled" type="checkbox" />
+                  <span class="ts-switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+
+              <label id="restyle-hide-row" class="ts-switch-row work-count" for="restyle-hide-site" hidden>
+                <span class="ts-switch-text">
+                  <span id="restyle-work-count" class="ts-switch-title"></span>
+                  <span class="ts-switch-desc">Hide Them on This Site</span>
+                </span>
+                <span class="ts-switch">
+                  <input id="restyle-hide-site" type="checkbox" />
                   <span class="ts-switch-track" aria-hidden="true"></span>
                 </span>
               </label>

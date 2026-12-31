@@ -25,10 +25,11 @@ import {
 } from './images.js'
 import {
   RESTYLE_STORAGE_KEYS,
-  isHostPaused,
+  describeWorkCount,
+  isSiteListed,
   normalizeHost,
   normalizeRestyleSettings,
-  togglePausedSite,
+  toggleListedSite,
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, formatStreamBadge, normalizeStreamSettings } from './streams.js'
 import {
@@ -122,6 +123,10 @@ let currentHost = ''
 let currentPageTitle = ''
 let currentPageUrl = ''
 let currentPausedSites = []
+let currentHideSites = []
+let currentRestyleEnabled = false
+/** How many works the page links to, and how many are downloaded, or `null` while it isn't restyled. */
+let currentWorkCount = null
 let currentHiddenVideoSites = []
 let currentTabId = -1
 let currentAppConnected = false
@@ -238,6 +243,8 @@ const standalonePreviewState = {
   ],
   restyleEnabled: true,
   restylePausedSites: [],
+  restyleHideSites: [],
+  workCount: { downloaded: 18, total: 42 },
   appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
   themeOverride: themeOverrideFromSearch(globalThis.location?.search ?? '') ?? normalizeThemeOverride(null),
   app: { version: '0.3.1', extension: '0.5.17', take: true },
@@ -442,7 +449,9 @@ function show(state) {
   showRestyleControls({
     enabled: state.restyleEnabled === true,
     pausedSites: Array.isArray(state.restylePausedSites) ? state.restylePausedSites : currentPausedSites,
+    hideSites: Array.isArray(state.restyleHideSites) ? state.restyleHideSites : currentHideSites,
   })
+  void refreshWorkCount()
 
   const latest = document.getElementById('latest')
   const latestCount = document.getElementById('latest-count')
@@ -769,8 +778,45 @@ function showFloatingVideoControls({ enabled, hiddenSites }) {
   }
 }
 
-function showRestyleControls({ enabled, pausedSites }) {
+/** How often the popup asks the page again, as it may still be loading or change. */
+const COUNT_EVERY_MS = 1000
+let workCountTimer = null
+
+/** Asks the page how many of its works are downloaded, for as long as the popup is open. */
+async function refreshWorkCount() {
+  clearTimeout(workCountTimer)
+  if (!extBrowser?.tabs?.sendMessage) {
+    currentWorkCount = standalonePreviewState.workCount
+  } else if (currentTabId >= 0) {
+    currentWorkCount = await extBrowser.tabs
+      .sendMessage(currentTabId, { type: 'countWorks' }, { frameId: 0 })
+      .then((count) => (typeof count?.downloaded === 'number' ? count : null))
+      .catch(() => null)
+    clearTimeout(workCountTimer)
+    workCountTimer = setTimeout(refreshWorkCount, COUNT_EVERY_MS)
+  }
+  showWorkCount()
+}
+
+/** Shown while the page is restyled, once it has works to count, or to turn hiding off. */
+function showWorkCount() {
+  const row = document.getElementById('restyle-hide-row')
+  const title = document.getElementById('restyle-work-count')
+  const toggle = document.getElementById('restyle-hide-site')
+  if (!row || !title || !toggle) return
+  const hides = isSiteListed(currentHost, currentHideSites)
+  const restyled = currentRestyleEnabled && Boolean(currentHost) && !isSiteListed(currentHost, currentPausedSites)
+  const hasWorks = currentWorkCount?.downloaded > 0 || currentWorkCount?.total > 0
+  row.hidden = !restyled || !currentWorkCount || !(hasWorks || hides)
+  title.textContent = describeWorkCount(currentWorkCount)
+  toggle.checked = hides
+}
+
+function showRestyleControls({ enabled, pausedSites, hideSites }) {
   currentPausedSites = Array.isArray(pausedSites) ? pausedSites : []
+  currentHideSites = Array.isArray(hideSites) ? hideSites : []
+  currentRestyleEnabled = enabled === true
+  showWorkCount()
   const restyleToggle = document.getElementById('restyle-enabled')
   if (restyleToggle) restyleToggle.checked = enabled === true
   const siteRow = document.getElementById('restyle-site-row')
@@ -780,7 +826,7 @@ function showRestyleControls({ enabled, pausedSites }) {
     if (currentHost) {
       siteRow.hidden = false
       hostLabel.textContent = currentHost
-      pauseToggle.checked = isHostPaused(currentHost, currentPausedSites)
+      pauseToggle.checked = isSiteListed(currentHost, currentPausedSites)
     } else {
       siteRow.hidden = true
     }
@@ -806,7 +852,7 @@ async function refreshSettingsFromStorage() {
   }
   applyAppearanceToRoot(document.documentElement, currentSyncedAppearance, currentThemeOverride)
   const normalized = normalizeRestyleSettings(stored)
-  showRestyleControls({ enabled: normalized.enabled, pausedSites: normalized.pausedSites })
+  showRestyleControls(normalized)
   const floating = normalizeFloatingVideoSettings(stored)
   showFloatingVideoControls({ enabled: floating.enabled, hiddenSites: floating.hiddenSites })
   const streamSettings = normalizeStreamSettings(stored)
@@ -1005,12 +1051,22 @@ document.getElementById('restyle-enabled')?.addEventListener('change', (event) =
 
 document.getElementById('restyle-pause-site')?.addEventListener('change', (event) => {
   if (!currentHost) return
-  const next = togglePausedSite(currentPausedSites, currentHost, event.target.checked)
+  const next = toggleListedSite(currentPausedSites, currentHost, event.target.checked)
   currentPausedSites = next
   if (extBrowser?.storage?.local) {
     void extBrowser.storage.local.set({ restylePausedSites: next })
   } else {
     standalonePreviewState.restylePausedSites = next
+  }
+})
+
+document.getElementById('restyle-hide-site')?.addEventListener('change', (event) => {
+  if (!currentHost) return
+  currentHideSites = toggleListedSite(currentHideSites, currentHost, event.target.checked)
+  if (extBrowser?.storage?.local) {
+    void extBrowser.storage.local.set({ restyleHideSites: currentHideSites })
+  } else {
+    standalonePreviewState.restyleHideSites = currentHideSites
   }
 })
 

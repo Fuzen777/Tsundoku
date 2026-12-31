@@ -475,6 +475,7 @@
     'restylePreset',
     'restyleCustomCss',
     'restylePausedSites',
+    'restyleHideSites',
   ]
   const STATE_TITLES = {
     downloaded: 'Downloaded in Tsundoku',
@@ -511,6 +512,8 @@
   /** The images and videos too small to be their link's picture for now, watched in case they grow into it.
    * @type {Map<Element, { owner: Element, arriving: boolean }>} */
   const pendingMedia = new Map()
+  /** The addresses whose mark is only the extension's word that they were sent, before Tsundoku was asked about them. */
+  const onlyTold = new Set()
   /** What each address leads to, as Tsundoku names it: the same for every address of one work.
    * @type {Map<string, string>} */
   const workByUrl = new Map()
@@ -572,8 +575,9 @@
     showPageToast?.({ tone: 'error', title: `Couldn't ${ACTION_LABELS[action]}`, detail: reply?.error ?? "Tsundoku didn't answer." })
   }
 
-  /** The page's stylesheets of ours, in the order they apply: the chosen style, the room badges need, Custom CSS. */
-  const SHEETS = ['style', 'room', 'custom']
+  /** The page's stylesheets of ours, in the order they apply: the chosen style, the room badges need, what's hidden,
+   * Custom CSS. */
+  const SHEETS = ['style', 'room', 'hidden', 'custom']
   /** @type {Map<string, { sheet: CSSStyleSheet | null, element: HTMLStyleElement | null }>} */
   const sheets = new Map(SHEETS.map((kind) => [kind, { sheet: null, element: null }]))
 
@@ -623,6 +627,7 @@
 
   function applyStylesheets(config) {
     setSheetText('style', config.styleCss || '')
+    setSheetText('hidden', config.hideDownloaded ? '[data-tsundoku-hidden] { display: none !important; }' : '')
     setSheetText('custom', config.customCss || '')
   }
 
@@ -660,7 +665,11 @@
   /** Keeps an address's mark and shows it on every element that leads there. */
   function setMark(url, mark) {
     const before = marks.get(url)
+    if (hideDownloaded && mark.state === 'downloaded' && marks.has(url) && before?.state !== 'downloaded') {
+      doneSince.set(workByUrl.get(url), pageAddress())
+    }
     marks.set(url, mark)
+    if (before?.state !== mark.state) scheduleSettleTitles()
     const elements = elementsByUrl.get(url) ?? []
     if (sameMark(before, mark) && before?.progress !== mark.progress) {
       for (const element of elements) overlayManager?.setProgress(element, mark.progress)
@@ -673,6 +682,7 @@
   /** Takes an address's marks away: it left Tsundoku. */
   function dropMark(url) {
     marks.set(url, null)
+    scheduleSettleTitles()
     for (const element of elementsByUrl.get(url) ?? []) {
       clearElementStamp(element)
       if (!element.matches?.('a, area')) continue
@@ -906,6 +916,8 @@
   }
 
   function clearAllStamps() {
+    hideDownloaded = false
+    for (const card of Array.from(hiddenCards.keys())) showCard(card)
     for (const element of Array.from(followingLinks)) clearFollowing(element)
     for (const element of Array.from(touchedElements)) {
       clearElementStamp(element)
@@ -1025,6 +1037,17 @@
     return false
   }
 
+  /** `holdsOtherWork`, looked up once for each element and work while the page doesn't change. */
+  function listFinder() {
+    const lists = new Map()
+    return (around, work) => {
+      const known = lists.get(around) ?? new Map()
+      lists.set(around, known)
+      if (!known.has(work)) known.set(work, holdsOtherWork(around, work))
+      return known.get(work)
+    }
+  }
+
   /** The closest element around both. */
   function sharedParent(a, b) {
     let around = a.parentElement
@@ -1043,6 +1066,7 @@
       if (!restyleActive) return
       settleTitles()
       settleFollowing()
+      settleHidden()
     })
   }
 
@@ -1059,13 +1083,7 @@
         if (work) picturesOf.set(work, [...(picturesOf.get(work) ?? []), element])
       }
     }
-    const lists = new Map()
-    const isList = (around, work) => {
-      const known = lists.get(around) ?? new Map()
-      lists.set(around, known)
-      if (!known.has(work)) known.set(work, holdsOtherWork(around, work))
-      return known.get(work)
-    }
+    const isList = listFinder()
     const besidePicture = (link) => {
       const work = workOf(link)
       return (picturesOf.get(work) ?? []).some((picture) => {
@@ -1086,6 +1104,172 @@
         const mark = markOf(element)
         if (mark) applyStamp(element, mark)
       }
+    }
+  }
+
+  // Hiding what's already downloaded, chosen for the site in the popup -----------------------------------------------
+
+  let hideDownloaded = false
+  /** The works that finished downloading on a page that hides them, with its address: they stay in sight there, so
+   * nothing goes away under the pointer. @type {Map<string | undefined, string>} */
+  const doneSince = new Map()
+  /** What's hidden, with the work it's the card of. @type {Map<Element, string>} */
+  const hiddenCards = new Map()
+
+  /** What never belongs to one work's card, even when it holds a single one. */
+  const AROUND_CARDS =
+    'body, html, main, ul, ol, menu, table, thead, tbody, nav, aside, form, dialog, [role="main"], [role="list"], [role="grid"], [role="feed"], [role="tabpanel"], [role="dialog"]'
+  /** What a card never holds, unless it's its title. */
+  const NOT_IN_CARDS =
+    'h1, h2, nav, main, textarea, input:not([type]), input[type="text"], input[type="search"], [role="search"]'
+  /** Words of its own beside a link, not in another one, from which it's part of a text rather than of a card. */
+  const WORDS_OF_A_TEXT = 4
+
+  /** Whether a link is in the middle of a text, such as a comment or a description. */
+  function isInText(link) {
+    if (link.querySelector('img, video') || lengthOf(link) === 0) return false
+    let block = link.parentElement
+    while (block && /^(inline|contents)$/.test(getComputedStyle(block).display)) block = block.parentElement
+    if (!block) return false
+    let words = 0
+    const texts = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+    for (let node = texts.nextNode(); node && words < WORDS_OF_A_TEXT; node = texts.nextNode()) {
+      if (!node.parentElement?.closest('a, script, style')) words += node.data.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length
+    }
+    return words >= WORDS_OF_A_TEXT
+  }
+
+  /** Whether a work is only named by its address: its site isn't one Tsundoku can tell works on. */
+  const isAddress = (work) => /^https?:/.test(work)
+
+  const lengthOf = (element) => (element.textContent || '').trim().length
+
+  /** What looks the same beside an element and leads somewhere else: where Tsundoku can't tell works, each may be one. */
+  function likesOf(element, work) {
+    return Array.from(element.parentElement?.children ?? []).filter((beside) => {
+      if (beside === element || beside.tagName !== element.tagName || beside.className !== element.className) return false
+      const links = beside.matches('a[href]') ? [beside] : Array.from(beside.querySelectorAll('a[href]'))
+      return links.some((link) => workOf(link) !== work)
+    })
+  }
+
+  /** Whether a link is the title of a line of text, with its author or its comments after it. */
+  function isTitleAmong(link, others) {
+    const line = link.getBoundingClientRect()
+    if (!link.matches('a') || link.querySelector('img, video') || line.height === 0) return false
+    return [link, ...others].every((each) => {
+      const rect = each.getBoundingClientRect()
+      const isOnLine = rect.top < line.bottom && rect.bottom > line.top && getComputedStyle(each).display.startsWith('inline')
+      return isOnLine && (each === link || lengthOf(each) * 1.5 <= lengthOf(link))
+    })
+  }
+
+  /** Whether `around` is more than the card of `work`, which it holds as `card`: a section with a title of its own, a
+   * part of the page, or a list with room for more. */
+  function isMoreThanCard(around, card, work) {
+    if (around.matches(AROUND_CARDS)) return true
+    if (isAddress(work)) {
+      const others = likesOf(card, work)
+      if (others.length > 0 && !(isTitleAmong(card, others) && likesOf(around, work).length > 0)) return true
+    }
+    if (around.matches('header, footer') && !around.closest('article, li, [role="article"]')) return true
+    const leadsThere = (element) => workOf(element) === work
+    for (const inside of around.querySelectorAll(NOT_IN_CARDS)) {
+      if (card.contains(inside)) continue
+      const isItsTitle =
+        /^H[12]$/.test(inside.tagName) &&
+        (Array.from(inside.querySelectorAll('a[href]')).some(leadsThere) || leadsThere(inside.closest('a[href]') ?? inside))
+      if (!isItsTitle) return true
+    }
+    // The only card of a list as wide as the page.
+    const [outer, inner] = [around.getBoundingClientRect(), card.getBoundingClientRect()]
+    return around.childElementCount === 1 && inner.width >= 96 && inner.height >= 96 && outer.width > inner.width * 1.6
+  }
+
+  /** Whether a link is only a button with an icon, such as a player's Next: it shows no work by itself. */
+  function isIconButton(link) {
+    if (lengthOf(link) > 0 || link.querySelector('img, video')) return false
+    const rect = link.getBoundingClientRect()
+    return (rect.width < 96 || rect.height < 96) && getComputedStyle(link).backgroundImage === 'none'
+  }
+
+  /** The whole card of a work on the page, from a link to it: as far around it as nothing else is. A picture without a
+   * link, or a link in a text, has none, and is hidden alone. Null for a button. */
+  function cardOf(element, work, isList) {
+    const known = element.closest('[data-tsundoku-hidden]')
+    // Kept as it was found: nothing has a size any more once it's hidden.
+    if (known && hiddenCards.get(known) === work && !holdsOtherWork(known, work)) return known
+    if (!element.matches('a, area')) return element
+    if (isIconButton(element)) return null
+    if (isInText(element)) return element
+    let card = element
+    for (let around = card.parentElement; around; around = around.parentElement) {
+      if (isList(around, work) || isMoreThanCard(around, card, work)) break
+      card = around
+    }
+    return card
+  }
+
+  function showCard(card) {
+    hiddenCards.delete(card)
+    card.removeAttribute('data-tsundoku-hidden')
+    // It had no size while it was hidden, so what's in it may have missed its marks.
+    for (const element of [card, ...card.querySelectorAll('a[href], area[href], img[src]')]) {
+      const mark = markOf(element)
+      if (mark) applyStamp(element, mark)
+    }
+  }
+
+  /** Hides the cards of the works that were downloaded before this page was opened, and shows the others again. */
+  function settleHidden() {
+    if (!hideDownloaded && hiddenCards.size === 0) return
+    const wanted = new Map()
+    const here = pageAddress()
+    // A work's own page is about it.
+    const own = workByUrl.get(here)
+    const isList = listFinder()
+    for (const [url, elements] of hideDownloaded ? elementsByUrl : []) {
+      const work = workByUrl.get(url)
+      if (marks.get(url)?.state !== 'downloaded' || !work || work === own || doneSince.get(work) === here) continue
+      // Its pictures may only be known by their address.
+      if (own && isAddress(work) && !isAddress(own)) continue
+      for (const element of elements) {
+        if (own && !element.matches('a, area')) continue
+        const card = element.isConnected ? cardOf(element, work, isList) : null
+        if (card) wanted.set(card, work)
+      }
+    }
+    for (const card of Array.from(hiddenCards.keys())) if (!wanted.has(card)) showCard(card)
+    for (const [card, work] of wanted) {
+      hiddenCards.set(card, work)
+      card.setAttribute('data-tsundoku-hidden', '1')
+    }
+    overlayManager?.scheduleSync()
+  }
+
+  /** Whether an element shows on the page: a site may keep others out of sight. */
+  function isOnPage(element) {
+    return element.isConnected && [element, ...element.children].some((shown) => shown.checkVisibility?.() ?? true)
+  }
+
+  /** How many works the page links to, each once, and how many of them are downloaded whole. Their number isn't known
+   * on a site whose works Tsundoku can't tell from its other links. */
+  function countWorks() {
+    const works = new Map()
+    // As the page would be without anything hidden. It isn't drawn meanwhile.
+    const { sheet, element: styles } = sheets.get('hidden')
+    const hiding = sheet ?? styles?.sheet
+    if (hiding) hiding.disabled = true
+    for (const [url, elements] of elementsByUrl) {
+      const work = workByUrl.get(url)
+      if (!work || !Array.from(elements).some(isOnPage)) continue
+      works.set(work, works.get(work) === true || marks.get(url)?.state === 'downloaded')
+    }
+    if (hiding) hiding.disabled = false
+    const named = Array.from(works.keys())
+    return {
+      downloaded: Array.from(works.values()).filter(Boolean).length,
+      total: named.length > 0 && named.every(isAddress) ? null : named.length,
     }
   }
 
@@ -1187,10 +1371,9 @@
         const url = candidateUrlOf(element)
         if (!url) continue
         trackElement(element, url)
-        if (marks.has(url)) {
-          const known = marks.get(url)
-          if (known) applyStamp(element, known)
-        } else if (!queuedSet.has(url)) {
+        const known = marks.get(url)
+        if (known) applyStamp(element, known)
+        if ((!marks.has(url) || onlyTold.has(url)) && !queuedSet.has(url)) {
           queuedSet.add(url)
           urlsToQuery.push(url)
         }
@@ -1204,14 +1387,18 @@
     for (let index = 0; index < urlsToQuery.length; index += CHECK_CHUNK_SIZE) {
       if (!restyleActive) return
       const chunk = urlsToQuery.slice(index, index + CHECK_CHUNK_SIZE)
+      const told = chunk.filter((url) => onlyTold.delete(url))
       const reply = await askTsundoku(chunk)
       if (!restyleActive) return
       const offline = reply?.offline === true
       rememberWorks(reply)
       for (const url of chunk) {
         const mark = markIn(reply, url)
+        if (mark && told.includes(url)) marks.delete(url)
         if (mark) setMark(url, mark)
-        else if (!offline) marks.set(url, null)
+        else if (offline || onlyTold.has(url)) continue
+        else if (marks.get(url)) dropMark(url)
+        else marks.set(url, null)
       }
     }
   }
@@ -1316,6 +1503,9 @@
     const wasActive = restyleActive
     restyleActive = true
     restyleStyle = config.style
+    // Turning it on is about everything downloaded by then.
+    if (config.hideDownloaded && !hideDownloaded) doneSince.clear()
+    hideDownloaded = config.hideDownloaded === true
     overlayManager?.setStyle(config.style)
     scheduleSettleTitles()
     applyStylesheets(config)
@@ -1396,6 +1586,10 @@
   })
 
   browser.runtime.onMessage.addListener((message) => {
+    // The popup, about the page as a whole.
+    if (message?.type === 'countWorks' && window === window.top) {
+      return Promise.resolve(restyleActive ? countWorks() : null)
+    }
     if (message?.type === 'tsundokuRefreshStatuses') {
       refreshController?.requestRefresh(message.revision)
       return undefined
@@ -1409,6 +1603,7 @@
         if (tracked !== url && tracked.split('#')[0] !== stripped) continue
         // The extension saying a link was just sent knows less than Tsundoku's own answer, which may have come first.
         if (marks.get(tracked) && mark.status !== 'downloaded') continue
+        if (!marks.has(tracked)) onlyTold.add(tracked)
         if (restyleActive) setMark(tracked, mark)
         else marks.set(tracked, mark)
       }
