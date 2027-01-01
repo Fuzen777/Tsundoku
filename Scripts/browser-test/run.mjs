@@ -12,6 +12,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { control, freePort } from './marionette.mjs'
 import {
+  FILE_PAGE_TITLE,
   browserDownloads,
   check,
   clearRegistry,
@@ -1079,12 +1080,12 @@ async function main() {
     const log = logged()
     check(
       "30b. A file host's tab names its file once its check is passed, and the log doesn't say which",
-      log.split('A tab named a file of Buzzheavier').length === 2 && !log.includes('Tab Pack'),
+      log.split('A tab named a file of Buzzheavier').length === 2 && !log.includes(FILE_PAGE_TITLE),
       log.split('\n').filter((line) => line.includes('A tab named')).join(' / '),
     )
     if (filePage) {
-      const named = await waitForTitle((title) => title === 'Tab Pack v2.zip')
-      check('30c. The link in Pending has that name at once', named === 'Tab Pack v2.zip', String(named))
+      const named = await waitForTitle((title) => title === FILE_PAGE_TITLE)
+      check('30c. The link in Pending has that name at once', named === FILE_PAGE_TITLE, String(named))
       await showFilePage(named)
       await snap('file-page-named')
     }

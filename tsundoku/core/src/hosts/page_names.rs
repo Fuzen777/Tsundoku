@@ -155,6 +155,17 @@ mod tests {
         );
     }
 
+    /// Buzzheavier's own titles are the file's name alone (seen on its site on 2027-01-01).
+    #[test]
+    fn a_bare_name_is_kept_whole_with_its_dots_and_hyphens() {
+        let page = "https://buzzheavier.com/names0bare0title";
+        let name = "garden-sampler.meadows.demo.evergreen.iso";
+        assert_eq!(learn(page, name).unwrap().name, name);
+        let share = windowed::share(Host::of(page).unwrap(), page);
+        assert_eq!(share.title, name);
+        assert_eq!(share.files[0].path.to_str(), Some(name));
+    }
+
     #[test]
     fn leaves_out_the_sites_own_name_only() {
         let host = Host::of("https://workupload.com/file/Xk3mP9qR2tW").unwrap();
