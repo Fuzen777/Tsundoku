@@ -355,6 +355,7 @@ export function startTestServer() {
   const files = {
     'plain.bin': fileBytes('plain.bin', 128 * 1024),
     'take-plain.bin': fileBytes('take-plain.bin', 256 * 1024),
+    'nameless.exe': fileBytes('nameless.exe', 16 * 1024),
     'take-cookie.bin': fileBytes('take-cookie.bin', 64 * 1024),
     'take-redirect.bin': fileBytes('take-redirect.bin', 64 * 1024),
     'tiny-race.txt': Buffer.from('tiny-adopt-payload-v1', 'utf8'),
@@ -593,6 +594,9 @@ high.m3u8
       case '/redirect/slow':
         res.writeHead(302, { Location: '/file/take-redirect.bin' })
         return res.end()
+      // Its site sends an empty name, so the browser names it after its address.
+      case '/file/nameless.exe':
+        return sendAttachment(res, '', files['nameless.exe'], 'application/x-msdownload')
       case '/file/take-redirect.bin': {
         const send = () => sendAttachment(res, 'take-redirect.bin', files['take-redirect.bin'])
         if (fromApp) return setTimeout(send, 3800)

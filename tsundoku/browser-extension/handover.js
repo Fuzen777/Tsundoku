@@ -1655,21 +1655,22 @@ function header(headers, name) {
   return headers?.find((entry) => entry.name.toLowerCase() === name)?.value ?? null
 }
 
-/** The file name a Content-Disposition header gives, `filename*` first. */
+/** The file name a Content-Disposition header gives, `filename*` first, or null when it's empty or blank. */
 function nameIn(disposition) {
   if (!disposition) return null
   const extended = /filename\*\s*=\s*[^';]*'[^';]*'([^;]+)/i.exec(disposition)
   if (extended) {
     try {
-      return decodeURIComponent(extended[1].trim())
+      const name = decodeURIComponent(extended[1].trim()).trim()
+      if (name) return name
     } catch {
       // Not UTF-8 after all: the plain name below.
     }
   }
   const quoted = /filename\s*=\s*"((?:[^"\\]|\\.)*)"/i.exec(disposition)
-  if (quoted) return quoted[1].replace(/\\(.)/g, '$1')
+  if (quoted) return quoted[1].replace(/\\(.)/g, '$1').trim() || null
   const plain = /filename\s*=\s*([^;]+)/i.exec(disposition)
-  return plain ? plain[1].trim() : null
+  return plain?.[1].trim() || null
 }
 
 function lastPart(address) {

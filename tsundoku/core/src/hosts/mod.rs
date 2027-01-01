@@ -887,7 +887,7 @@ fn range_total(value: &str) -> Option<u64> {
 }
 
 /// The file name in a Content-Disposition: `filename*=UTF-8''<percent-encoded>` when there is one, since `filename`
-/// may have lost its non-ASCII characters, or else `filename="<name>"`.
+/// may have lost its non-ASCII characters, or else `filename="<name>"`. An empty or blank name is none.
 pub fn attachment_name(header: &str) -> Option<String> {
     let mut plain = None;
     for parameter in parameters(header) {
@@ -903,7 +903,7 @@ pub fn attachment_name(header: &str) -> Option<String> {
                     && charset.eq_ignore_ascii_case("utf-8")
                 {
                     let name = percent_decode(encoded);
-                    if !name.is_empty() {
+                    if !name.trim().is_empty() {
                         return Some(name);
                     }
                 }
@@ -912,7 +912,16 @@ pub fn attachment_name(header: &str) -> Option<String> {
             _ => {}
         }
     }
-    plain.filter(|name| !name.is_empty())
+    plain.filter(|name| !name.trim().is_empty())
+}
+
+/// The last part of an address's path, readable: "Spring Pack.zip".
+pub(crate) fn name_in_address(address: &str) -> Option<String> {
+    let url = reqwest::Url::parse(address).ok()?;
+    let last = url.path_segments()?.rfind(|part| !part.is_empty())?;
+    let name = percent_decode(last);
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// A header's parameters: split at each ";" that isn't inside quotes.
@@ -1292,6 +1301,14 @@ mod tests {
             Some("plain.zip")
         );
         assert_eq!(attachment_name("attachment"), None);
+        for nameless in [
+            r#"attachment; filename="""#,
+            r#"attachment; filename=" ""#,
+            "attachment; filename=",
+            "attachment; filename*=UTF-8''%20",
+        ] {
+            assert_eq!(attachment_name(nameless), None, "{nameless}");
+        }
 
         assert_eq!(range_total("bytes 0-0/498881336"), Some(498_881_336));
         assert_eq!(range_total("bytes */0"), Some(0));

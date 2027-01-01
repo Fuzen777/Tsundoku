@@ -85,6 +85,16 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// The offer with a name: when a site gives an empty or blank one, the end of the file's address, as browsers do.
+    pub fn named(mut self) -> Self {
+        if self.name.trim().is_empty() {
+            self.name = crate::hosts::name_in_address(&self.url)
+                .or_else(|| crate::hosts::name_in_address(self.first_url.as_deref()?))
+                .unwrap_or_else(|| "download".to_owned());
+        }
+        self
+    }
+
     /// How long the extension holds a download at its headers: longer when the address redirected.
     pub fn hold_duration(&self) -> Duration {
         if self.redirected() {
@@ -293,6 +303,22 @@ mod tests {
         assert_eq!(started.site(), "example.org", "the file's site");
         assert!(!started.redirected());
         assert_eq!(started.size, None);
+    }
+
+    #[test]
+    fn a_nameless_offer_is_named_after_its_address() {
+        let named = |name: &str, url: &str| {
+            let json = serde_json::json!({
+                "id": "o3", "via": "headers", "url": url, "firstUrl": "https://example.com/get/first.zip",
+                "name": name, "page": "https://example.com/post",
+            });
+            offer(&json.to_string()).named().name
+        };
+        let installer = "https://files.example.com/lch/Silver%20Palace_1.2.8.exe?";
+        assert_eq!(named("", installer), "Silver Palace_1.2.8.exe");
+        assert_eq!(named("  ", installer), "Silver Palace_1.2.8.exe");
+        assert_eq!(named("a.zip", installer), "a.zip", "the site's own name");
+        assert_eq!(named("", "https://files.example.com/"), "first.zip");
     }
 
     #[test]

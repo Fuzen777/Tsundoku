@@ -20,7 +20,7 @@ use ts_rs::TS;
 use crate::browser::look::{is_web, web_address};
 use crate::cancel::CancelToken;
 use crate::file_types::{self, FileType};
-use crate::hosts::{self, html_text, percent_decode, safe_name};
+use crate::hosts::{self, html_text, name_in_address, safe_name};
 use crate::metadata::{PreviewError, normalize_link};
 use crate::mirrors;
 use crate::sites;
@@ -462,17 +462,8 @@ fn is_image(extension: String) -> bool {
         .any(|kind| kind.id == file_types::IMAGES && kind.extensions.contains(&extension))
 }
 
-/// The last part of an address's path, readable: "Spring Pack.zip".
-fn file_name_of(address: &str) -> Option<String> {
-    let url = Url::parse(address).ok()?;
-    let last = url.path_segments()?.rfind(|part| !part.is_empty())?;
-    let name = percent_decode(last);
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_owned())
-}
-
 fn extension_of(address: &str) -> Option<String> {
-    let name = file_name_of(address)?;
+    let name = name_in_address(address)?;
     Path::new(&name)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -587,7 +578,7 @@ fn item_of(
     let words = short(found.text.trim());
     let link = |site: String| {
         let name = if words.is_empty() {
-            file_name_of(url).unwrap_or_else(|| site.clone())
+            name_in_address(url).unwrap_or_else(|| site.clone())
         } else {
             words.clone()
         };
@@ -614,7 +605,7 @@ fn item_of(
         })
         .map(|kind| kind.id.as_str());
     let named = |fallback: &str| {
-        let name = file_name_of(url).unwrap_or_default();
+        let name = name_in_address(url).unwrap_or_default();
         let name = safe_name(&short(&name));
         if name.is_empty() {
             format!("file.{fallback}")
@@ -645,7 +636,7 @@ fn item_of(
             if !found.download && (is_page || known_type.is_none()) {
                 return None;
             }
-            let name = safe_name(&short(&file_name_of(url).unwrap_or_default()));
+            let name = safe_name(&short(&name_in_address(url).unwrap_or_default()));
             let name = if name.is_empty() {
                 "file".to_owned()
             } else {

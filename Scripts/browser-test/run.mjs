@@ -330,6 +330,16 @@ async function main() {
         sha256(fs.readFileSync(takenPath)) === sha256(testServer.files['take-plain.bin']),
     )
 
+    // 3b. A site that sends an empty name: the end of its address, as the browser names it
+    await click(`${testServer.base}/file/nameless.exe`)
+    const namelessSeen = await waitForSeen('nameless.exe', (e) => e.verdict.kind === 'taken')
+    const namelessItem = await waitForQueue('nameless.exe', (i) => i.state === 'done')
+    check(
+      '3b. An empty name from the site: named after its address',
+      namelessSeen?.verdict.kind === 'taken' && path.basename(namelessItem?.result?.filePath ?? '') === 'nameless.exe',
+      JSON.stringify(namelessItem?.result),
+    )
+
     // 4. HttpOnly cookie Take
     await go(`${testServer.base}/set-cookie?value=s3cr3t-session`)
     await pause(400)

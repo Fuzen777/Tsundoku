@@ -1152,6 +1152,7 @@ impl Bridge {
                     .get("offer")
                     .cloned()
                     .and_then(|offer| serde_json::from_value::<Offer>(offer).ok())
+                    .map(Offer::named)
                 else {
                     reply(connection, id, json!({ "error": "not an offer" }));
                     return;
@@ -2596,16 +2597,8 @@ fn sent_link_name(url: &str) -> String {
     if url.trim().to_ascii_lowercase().starts_with("magnet:") {
         return magnet_display_name(url);
     }
-    Url::parse(url)
-        .ok()
-        .and_then(|parsed| {
-            parsed
-                .path_segments()
-                .and_then(|mut segments| segments.rfind(|seg| !seg.is_empty()))
-                .map(crate::hosts::percent_decode)
-                .filter(|seg| !seg.trim().is_empty())
-                .or_else(|| parsed.host_str().map(str::to_owned))
-        })
+    crate::hosts::name_in_address(url)
+        .or_else(|| Url::parse(url).ok()?.host_str().map(str::to_owned))
         .unwrap_or_else(|| url.to_owned())
 }
 
@@ -3040,9 +3033,12 @@ mod tests {
         assert_eq!(last.engine.as_deref(), Some("Firefox 161.0.1"));
         assert_eq!(last.mode.as_deref(), Some("on"));
 
+        // An older extension passes on the empty name a site gives.
+        let mut nameless = offer("o1", &server.url("/file.zip"), 300);
+        nameless["name"] = json!("");
         send(
             &helper,
-            json!({ "id": "e2", "type": "offer", "offer": offer("o1", &server.url("/file.zip"), 300) }),
+            json!({ "id": "e2", "type": "offer", "offer": nameless }),
         );
         let verdict = answer(&helper);
         assert_eq!(verdict["replyTo"], "e2");
@@ -3088,6 +3084,7 @@ mod tests {
         assert_eq!(seen[1].id, "o2");
         assert_eq!(seen[1].browser, Some(BrowserOutcome::Cancelled));
         assert_eq!(seen[2].id, "o1");
+        assert_eq!(seen[2].name, "file.zip", "the end of its address");
         assert_eq!(seen[2].verdict, SeenVerdict::WouldTake);
         assert_eq!(seen[2].answered_in, Some(40));
         assert_eq!(
