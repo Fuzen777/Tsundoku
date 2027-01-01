@@ -466,6 +466,8 @@ export const strings = {
     /** Remove, for a torrent that downloaded something: its files stay where they are. */
     removeKeepingFiles: "Remove and Keep Files",
     removeWithFiles: "Remove and Delete Files",
+    /** Both, for several torrents of which only some are unfinished: each follows where it stands. */
+    removeWithUnfinishedFiles: "Remove and Delete Unfinished Files",
     removeWithFilesTitle: "Delete This Torrent's Files?",
     removeWithFilesMessage: (name: string, folder: string) =>
       `${name} leaves the list, and what it downloaded into ${folder} is deleted. This can't be undone.`,
@@ -555,6 +557,14 @@ export const strings = {
     removeSelected: "Remove Selected",
     confirmRemove: (count: number) =>
       `Click again to remove ${count.toLocaleString()} ${count === 1 ? "torrent" : "torrents"}`,
+    /** The second click that removes unfinished torrents with their files. */
+    confirmRemoveWithFiles: (count: number) =>
+      count === 1
+        ? "Click again to remove and delete files"
+        : `Click again to remove ${count.toLocaleString()} torrents and delete their files`,
+    /** As many torrents, of which only some are unfinished: those alone lose their files. */
+    confirmRemoveWithUnfinishedFiles: (count: number, unfinished: number) =>
+      `Click again to remove ${count.toLocaleString()} torrents and delete the files of ${unfinished.toLocaleString()} unfinished`,
     removeManyWithFilesTitle: (count: number) =>
       `Delete Files for ${count.toLocaleString()} ${count === 1 ? "Torrent" : "Torrents"}?`,
     removeManyWithFilesMessage: (count: number, started: number) =>
@@ -574,6 +584,8 @@ export const strings = {
       usualFolder: (count: number) => `Use the Usual Folder for ${counted(count, "Torrent", "Torrents")}`,
       remove: (count: number) => `Remove ${counted(count, "Torrent", "Torrents")}`,
       removeKeepingFiles: (count: number) => `Remove ${counted(count, "Torrent", "Torrents")} and Keep Files`,
+      removeWithUnfinishedFiles: (count: number) =>
+        `Remove ${counted(count, "Torrent", "Torrents")} and Delete Unfinished Files`,
       removeWithFiles: (count: number) => `Remove ${counted(count, "Torrent", "Torrents")} and Delete Files`,
     },
     batch: {

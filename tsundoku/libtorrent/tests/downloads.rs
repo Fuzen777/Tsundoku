@@ -362,7 +362,7 @@ fn downloads_v1_hybrid_and_v2_only_torrents_from_a_peer_on_this_pc() {
 }
 
 #[test]
-fn a_file_left_out_is_never_written_and_remove_takes_everything() {
+fn a_file_left_out_is_never_written_and_release_lets_go_of_the_others() {
     // Files that pieces overlap: the first piece holds all of the first file and the start of the second, the second
     // piece the rest of the second and the start of the third.
     let files = [("a.bin", 10_000), ("b.bin", 10_000), ("c.bin", 20_000)];
@@ -411,14 +411,14 @@ fn a_file_left_out_is_never_written_and_remove_takes_everything() {
     assert_eq!((progress[0], progress[2]), (10_000, 20_000));
     println!("on disk: {on_disk:?}; progress {progress:?}");
 
-    session.remove(3, true).expect("its files are deleted");
+    // Let go of, its files and the parts of the file left out can be deleted at once.
+    session.release(3).expect("it lets go of its files");
     assert!(session.statuses().is_empty());
-    assert_eq!(
-        files_under(target.path()),
-        Vec::<String>::new(),
-        "nothing left behind, the pieces kept for the file left out included"
-    );
-    assert!(!target.path().join("Overlap").exists(), "nor its folder");
+    assert_eq!(files_under(target.path()).len(), 3, "the two and the parts");
+    fs::remove_dir_all(target.path().join("Overlap")).unwrap();
+    for left in files_under(target.path()) {
+        fs::remove_file(target.path().join(left)).unwrap();
+    }
 }
 
 #[test]
@@ -501,38 +501,72 @@ fn pauses_and_resumes_partway() {
 }
 
 #[test]
-fn deletes_the_files_of_a_torrent_it_no_longer_has() {
-    let source = tempfile::tempdir().unwrap();
-    let album = folder_of(source.path(), "Album", &ALBUM);
-    let torrent = make_torrent(&album, Kind::V2, PIECE, false).unwrap();
-    let (_seeding, peer) = seeder(&torrent, source.path(), None);
+fn a_file_left_out_that_was_there_already_is_never_touched() {
+    // Each piece overlaps the next file, so those left out share pieces with those wanted.
+    let files = [
+        ("09.bin", 20_000),
+        ("10.bin", 20_000),
+        ("11.bin", 20_000),
+        ("12.bin", 20_000),
+        ("13.bin", 20_000),
+    ];
+    let wanted = [false, false, true, true, false];
+    for kind in [Kind::V1, Kind::Hybrid, Kind::V2] {
+        let source = tempfile::tempdir().unwrap();
+        let folder = folder_of(source.path(), "Show", &files);
+        let torrent = make_torrent(&folder, kind, PIECE, false).unwrap();
+        let (_seeding, peer) = seeder(&torrent, source.path(), None);
 
-    let target = tempfile::tempdir().unwrap();
-    let session = local_session(None);
-    start_downloading(
-        &session,
-        9,
-        &torrent,
-        target.path(),
-        &[true, true, false],
-        peer,
-    );
-    wait_for("it's complete", Duration::from_secs(60), || {
-        status(&session, 9).phase == Phase::Complete
-    });
-    // Taken out of the session, as a finished torrent is, with its files kept.
-    session.remove(9, false).unwrap();
-    assert_eq!(
-        files_under(target.path()),
-        ["Album/01 Intro.flac", "Album/02 Theme.flac"]
-    );
-    // A file of the person's own beside them stays.
-    fs::write(target.path().join("Album").join("notes.txt"), "mine").unwrap();
+        // The person's own, which aren't the torrent's: other bytes under the same names.
+        let target = tempfile::tempdir().unwrap();
+        let show = target.path().join("Show");
+        fs::create_dir_all(&show).unwrap();
+        let mine = |name: &str| contents(u32::from(name.as_bytes()[1]) + 100, 20_000);
+        for name in ["09.bin", "10.bin", "13.bin"] {
+            fs::write(show.join(name), mine(name)).unwrap();
+        }
+        let untouched = |when: &str| {
+            for name in ["09.bin", "10.bin", "13.bin"] {
+                assert!(
+                    fs::read(show.join(name)).unwrap() == mine(name),
+                    "{name} changed {when}"
+                );
+            }
+        };
 
-    session
-        .delete_files(&torrent, target.path(), &[])
-        .expect("its files are deleted");
-    assert_eq!(files_under(target.path()), ["Album/notes.txt"]);
+        let session = local_session(None);
+        start_downloading(&session, 7, &torrent, target.path(), &wanted, peer);
+        wait_for("it's complete", Duration::from_secs(60), || {
+            status(&session, 7).phase == Phase::Complete
+        });
+        untouched("while it downloaded");
+        let resume = session.resume_data(&[7], false).remove(0).1;
+        session.release(7).expect("it lets go of its files");
+        untouched("once it left");
+
+        // It seeds again from its resume data, and without it once its files are checked: the parts are beside them.
+        for resume_data in [Some(resume.as_slice()), None] {
+            let again = local_session(None);
+            again
+                .start(&Download {
+                    key: 7,
+                    metadata: &torrent,
+                    folder: target.path(),
+                    wanted: &wanted,
+                    trackers: &[],
+                    resume_data,
+                    upload_only: true,
+                    file_paths: &[],
+                })
+                .unwrap();
+            wait_for("it's complete again", Duration::from_secs(30), || {
+                status(&again, 7).phase == Phase::Complete
+            });
+            assert_eq!(status(&again, 7).files_changed, None);
+            again.release(7).unwrap();
+            untouched("while it seeded");
+        }
+    }
 }
 
 /// Big pieces of many blocks, so a download stopped part-way has pieces it was in the middle of.
@@ -722,7 +756,7 @@ fn a_paused_download_taken_out_starts_again_at_once_from_its_resume_data() {
     let resume = session.resume_data(&[6], false);
     let stopped = status(&session, 6);
     // Taken out and started again in the same session, as Resume does, at once.
-    session.remove(6, false).unwrap();
+    session.remove(6);
     start_resuming(
         &session,
         6,
@@ -742,7 +776,7 @@ fn a_paused_download_taken_out_starts_again_at_once_from_its_resume_data() {
     // Paused again, its file cut short meanwhile: started again, it's checked instead.
     session.pause(6);
     let resume = session.resume_data(&[6], false);
-    session.remove(6, false).unwrap();
+    session.remove(6);
     let file = target.path().join("Again").join("big.bin");
     fs::OpenOptions::new()
         .write(true)
@@ -938,7 +972,7 @@ fn a_new_port_moves_its_listener_while_two_sessions_talk() {
     // Its connections went with the old port (a uTP one the other side only notices once it times out). Started again,
     // the download reaches it on the new port, and with the limit lifted it finishes; so does a new peer.
     let partway = status(&downloading, 2).done;
-    downloading.remove(2, false).unwrap();
+    downloading.remove(2);
     let new = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     start_downloading(&downloading, 2, &torrent, target.path(), &[true], new);
     let second_target = tempfile::tempdir().unwrap();
@@ -1482,7 +1516,7 @@ fn renaming_active_torrent_files_moves_them_and_keeps_resume_data() {
     let resume = downloading.resume_data(&[1], false);
     assert_eq!(resume.len(), 1);
     let resume_bytes = &resume[0].1;
-    downloading.remove(1, false).expect("removed from session");
+    downloading.remove(1);
 
     let resumed = local_session(None);
     resumed
@@ -1504,13 +1538,5 @@ fn renaming_active_torrent_files_moves_them_and_keeps_resume_data() {
         status(&resumed, 2).files_changed.is_none(),
         "resume data matched renamed paths without recheck"
     );
-    resumed.remove(2, false).expect("removed before delete");
-    resumed
-        .delete_files(&torrent, target.path(), &renamed_paths)
-        .expect("deletes renamed files");
-    assert!(
-        files_under(target.path()).is_empty(),
-        "renamed files removed: {:?}",
-        files_under(target.path())
-    );
+    resumed.release(2).expect("it lets go of its files");
 }

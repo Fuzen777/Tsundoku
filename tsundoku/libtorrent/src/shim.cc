@@ -56,8 +56,8 @@ constexpr auto READ_LOOKUP_EVERY = std::chrono::seconds(10);
 // How often a download without peers is looked up again through the DHT, for the same reason.
 constexpr auto DOWNLOAD_LOOKUP_EVERY = std::chrono::seconds(60);
 
-// How long removing a download with its files waits for them to be deleted.
-constexpr auto DELETE_WAIT = std::chrono::seconds(30);
+// How long removing a download whose files are then deleted waits for libtorrent to let go of them.
+constexpr auto RELEASE_WAIT = std::chrono::seconds(30);
 
 // How long renaming an active download's file waits for libtorrent's storage alert.
 constexpr auto RENAME_WAIT = std::chrono::seconds(30);
@@ -220,13 +220,6 @@ struct Observed {
     std::string proxy_error;
 };
 
-// Files being deleted, until libtorrent says they are.
-struct Deletion {
-    lt::info_hash_t hashes;
-    bool done = false;
-    std::string error;
-};
-
 // A file rename queued with libtorrent until its storage alert returns.
 struct PendingRename {
     lt::info_hash_t hashes;
@@ -240,6 +233,32 @@ std::string normalized_slashes(std::string path) {
     return path;
 }
 
+// A torrent's hash as its files' names have it: its v1 hash, else the first half of its v2 hash.
+std::string hash_in_names(lt::info_hash_t const& hashes) {
+    return hashes.has_v1() ? hex(hashes.v1) : hex(hashes.v2).substr(0, 40);
+}
+
+// The name a file left out goes by in libtorrent, which nothing on the disk has. libtorrent keeps the parts of pieces
+// such a file shares with the files wanted in a file of its own (".<hash>.parts"), but only while the file left out
+// isn't there: it would write them into one that is, the person's own, which may differ from the torrent's.
+std::string set_aside_name(lt::info_hash_t const& hashes, lt::file_index_t index) {
+    return "." + hash_in_names(hashes) + ".left-out/" + std::to_string(static_cast<int>(index));
+}
+
+// libtorrent's file of those parts, at the top of a download's folder.
+std::string parts_name(lt::info_hash_t const& hashes) { return "." + hash_in_names(hashes) + ".parts"; }
+
+// Gives each file left out its set-aside name, for a download starting anew. One going on from its resume data keeps the
+// names it has there, since the parts it has are where those say.
+void set_aside_left_out(lt::add_torrent_params& params) {
+    lt::file_storage const& files = params.ti->layout();
+    for (lt::file_index_t index : files.file_range()) {
+        if (files.pad_file_at(index)) continue;
+        if (params.file_priorities[static_cast<std::size_t>(static_cast<int>(index))] != lt::dont_download) continue;
+        params.renamed_files[index] = set_aside_name(params.ti->info_hashes(), index);
+    }
+}
+
 template <typename Strings>
 void apply_file_paths(lt::add_torrent_params& params, Strings const& file_paths) {
     if (file_paths.empty() || !params.ti) return;
@@ -249,7 +268,10 @@ void apply_file_paths(lt::add_torrent_params& params, Strings const& file_paths)
         if (files.pad_file_at(index)) continue;
         if (place < file_paths.size()) {
             std::string const target = normalized_slashes(std::string(file_paths[place]));
-            if (!target.empty()) {
+            auto const named = params.renamed_files.find(index);
+            bool const set_aside = named != params.renamed_files.end() &&
+                                   normalized_slashes(named->second) == set_aside_name(params.ti->info_hashes(), index);
+            if (!target.empty() && !set_aside) {
                 if (target == path_of(files, index)) {
                     params.renamed_files.erase(index);
                 } else {
@@ -331,7 +353,7 @@ lt::settings_pack settings_of(SessionSettings const& settings) {
 // (which decides how many download at once, so never queued or paused by libtorrent), in upload mode only when it's to
 // seed (never left in it by an earlier run), each file wanted by its place among the files that aren't padding, and its
 // trackers besides those it names (a magnet link's).
-void prepare_download(lt::add_torrent_params& params, DownloadParams const& wanted) {
+void prepare_download(lt::add_torrent_params& params, DownloadParams const& wanted, bool resumed) {
     params.save_path = std::string(wanted.save_path);
     params.flags &= ~lt::torrent_flags::auto_managed;
     params.flags &= ~lt::torrent_flags::paused;
@@ -357,6 +379,14 @@ void prepare_download(lt::add_torrent_params& params, DownloadParams const& want
         if (!params.tracker_tiers.empty()) params.tracker_tiers.push_back(0);
     }
     apply_file_paths(params, wanted.file_paths);
+    if (resumed) return;
+    // One that only seeds looks for the parts where they were kept: in the parts' own file when it's there.
+    std::error_code error;
+    if (!wanted.upload_only ||
+        std::filesystem::exists(
+            std::filesystem::u8path(params.save_path) / std::filesystem::u8path(parts_name(params.ti->info_hashes())), error)) {
+        set_aside_left_out(params);
+    }
 }
 
 // Why resume data no longer fits a download's files, else empty: a file wanted that it has some of is gone, shorter
@@ -406,7 +436,7 @@ std::string files_changed(lt::add_torrent_params const& params) {
 
 }  // namespace
 
-// The session and what it runs. Its lock is held by every method; `wait_for_deletion` lets it go while it waits.
+// The session and what it runs. Its lock is held by every method; what waits for an alert lets it go meanwhile.
 struct Session::State {
     std::mutex mutex;
     std::unique_ptr<lt::session> session;
@@ -414,7 +444,6 @@ struct Session::State {
     std::map<std::uint64_t, Read> reads;
     std::uint64_t next_read = 1;
     std::map<std::int64_t, Download> downloads;
-    std::vector<Deletion> deletions;
     std::vector<PendingRename> renames;
     // The listening settings it runs with, and what it found of them.
     std::string listen_interfaces;
@@ -539,19 +568,6 @@ struct Session::State {
                     if (file != nullptr && *file != '\0') why += std::string(" (") + file + ")";
                     download->refused = why;
                 }
-            } else if (auto* deleted = lt::alert_cast<lt::torrent_deleted_alert>(alert)) {
-                for (Deletion& deletion : deletions) {
-                    if (deletion.hashes == deleted->info_hashes) deletion.done = true;
-                }
-            } else if (auto* undeleted = lt::alert_cast<lt::torrent_delete_failed_alert>(alert)) {
-                for (Deletion& deletion : deletions) {
-                    if (!(deletion.hashes == undeleted->info_hashes)) continue;
-                    deletion.done = true;
-                    // A folder that holds other files besides the torrent's stays, as it should.
-                    if (undeleted->error != boost::system::errc::directory_not_empty) {
-                        deletion.error = undeleted->error.message();
-                    }
-                }
             } else if (auto* renamed = lt::alert_cast<lt::file_renamed_alert>(alert)) {
                 lt::info_hash_t const hashes = renamed->handle.info_hashes();
                 for (PendingRename& pending : renames) {
@@ -584,31 +600,6 @@ struct Session::State {
             download.next_lookup = now + DOWNLOAD_LOOKUP_EVERY;
             lt::torrent_status const status = download.handle.status({});
             if (status.num_peers == 0 && !(status.flags & lt::torrent_flags::paused)) download.handle.force_dht_announce();
-        }
-    }
-
-    // Waits, letting the lock go meanwhile, until libtorrent has deleted the files of a torrent just removed with
-    // them: why some couldn't be, else empty.
-    std::string wait_for_deletion(std::unique_lock<std::mutex>& lock, lt::info_hash_t const& hashes) {
-        deletions.push_back(Deletion{hashes, false, std::string()});
-        auto const deadline = steady::now() + DELETE_WAIT;
-        while (true) {
-            take_alerts();
-            auto found = std::find_if(deletions.begin(), deletions.end(),
-                                      [&](Deletion const& deletion) { return deletion.hashes == hashes; });
-            if (found == deletions.end()) return "the deletion was lost";
-            if (found->done) {
-                std::string const error = found->error;
-                deletions.erase(found);
-                return error;
-            }
-            if (steady::now() >= deadline || !session) {
-                deletions.erase(found);
-                return "its files weren't deleted in time";
-            }
-            lock.unlock();
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            lock.lock();
         }
     }
 
@@ -777,7 +768,7 @@ rust::String Session::start_download(DownloadParams const& wanted) const {
         lt::add_torrent_params const loaded = lt::load_torrent_buffer(metadata, error, lt::load_torrent_limits{});
         if (error || !loaded.ti) return rust::String(error ? error.message() : "no torrent in its metadata");
         lt::add_torrent_params params = loaded;
-        prepare_download(params, wanted);
+        prepare_download(params, wanted, false);
         // From its resume data when it has some, and its files still fit it: the pieces it has and the blocks of those
         // it was in the middle of, so its files aren't checked again and nothing it had is fetched again. Otherwise
         // libtorrent checks its files.
@@ -796,7 +787,7 @@ rust::String Session::start_download(DownloadParams const& wanted) const {
                     resumed.trackers = loaded.trackers;
                     resumed.tracker_tiers = loaded.tracker_tiers;
                 }
-                prepare_download(resumed, wanted);
+                prepare_download(resumed, wanted, true);
                 refused = files_changed(resumed);
                 if (refused.empty()) params = std::move(resumed);
             }
@@ -842,21 +833,51 @@ void Session::resume_download(std::int64_t key) const {
     }
 }
 
-rust::String Session::remove_download(std::int64_t key, bool delete_files) const {
+void Session::remove_download(std::int64_t key) const {
+    try {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        auto found = state->downloads.find(key);
+        if (found == state->downloads.end() || !state->session) return;
+        lt::torrent_handle const handle = found->second.handle;
+        state->downloads.erase(found);
+        if (handle.is_valid()) state->session->remove_torrent(handle);
+    } catch (std::exception const&) {
+        // A torrent that's gone has nothing left to remove.
+    }
+}
+
+rust::String Session::release_download(std::int64_t key) const {
     try {
         std::unique_lock<std::mutex> lock(state->mutex);
         auto found = state->downloads.find(key);
         if (found == state->downloads.end() || !state->session) return rust::String();
         lt::torrent_handle const handle = found->second.handle;
-        state->downloads.erase(found);
-        if (!handle.is_valid()) return rust::String();
-        lt::info_hash_t const hashes = handle.info_hashes();
-        if (!delete_files) {
-            state->session->remove_torrent(handle);
-            return rust::String();
+        bool released = true;
+        if (handle.is_valid()) {
+            // Paused, its peers are gone and no block comes in; the flush ends once every block it had is written and
+            // its files are closed.
+            handle.pause();
+            found->second.flushed = false;
+            handle.flush_cache();
+            auto const deadline = steady::now() + RELEASE_WAIT;
+            while (true) {
+                state->take_alerts();
+                // Looked for again each time, as the lock is let go meanwhile.
+                found = state->downloads.find(key);
+                if (found == state->downloads.end() || !state->session) return rust::String();
+                if (found->second.flushed || !handle.is_valid()) break;
+                if (steady::now() >= deadline) {
+                    released = false;
+                    break;
+                }
+                lock.unlock();
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                lock.lock();
+            }
         }
-        state->session->remove_torrent(handle, lt::session_handle::delete_files);
-        return rust::String(state->wait_for_deletion(lock, hashes));
+        state->downloads.erase(found);
+        if (handle.is_valid()) state->session->remove_torrent(handle);
+        return rust::String(released ? "" : "its files weren't let go of in time");
     } catch (std::exception const& problem) {
         return rust::String(problem.what());
     }
@@ -881,6 +902,7 @@ rust::String Session::rename_download_files(std::int64_t key, rust::Slice<const 
 
         lt::file_storage const& files = info->layout();
         lt::renamed_files const current = handle.get_renamed_files();
+        lt::info_hash_t const hashes = handle.info_hashes();
         std::vector<RenameStep> steps;
         std::size_t place = 0;
         for (lt::file_index_t index : files.file_range()) {
@@ -888,6 +910,10 @@ rust::String Session::rename_download_files(std::int64_t key, rust::Slice<const 
             if (place < file_paths.size()) {
                 std::string const target = normalized_slashes(std::string(file_paths[place]));
                 std::string const existing = normalized_slashes(current.file_path(files, index));
+                if (existing == set_aside_name(hashes, index)) {
+                    ++place;
+                    continue;
+                }
                 if (!target.empty() && target != existing) {
                     steps.push_back(RenameStep{index, existing, target});
                 }
@@ -896,7 +922,6 @@ rust::String Session::rename_download_files(std::int64_t key, rust::Slice<const 
         }
         if (steps.empty()) return rust::String();
 
-        lt::info_hash_t const hashes = handle.info_hashes();
         std::vector<RenameStep> completed;
         for (RenameStep const& step : steps) {
             handle.rename_file(step.index, step.new_path);
@@ -913,35 +938,6 @@ rust::String Session::rename_download_files(std::int64_t key, rust::Slice<const 
             completed.push_back(step);
         }
         return rust::String();
-    } catch (std::exception const& problem) {
-        return rust::String(problem.what());
-    }
-}
-
-rust::String Session::delete_download_files(rust::Slice<const std::uint8_t> metadata,
-                                            rust::Str save_path,
-                                            rust::Slice<const rust::String> file_paths) const {
-    try {
-        lt::error_code error;
-        lt::add_torrent_params params = lt::load_torrent_buffer(span_of(metadata), error, lt::load_torrent_limits{});
-        if (error || !params.ti) return rust::String(error ? error.message() : "no torrent in its metadata");
-        params.save_path = text_of(save_path);
-        // Added only to be removed with its files: paused, taking nothing, so it never checks or touches them.
-        params.flags &= ~lt::torrent_flags::auto_managed;
-        params.flags |= lt::torrent_flags::paused;
-        params.flags |= lt::torrent_flags::upload_mode;
-        params.flags |= lt::torrent_flags::default_dont_download;
-        params.trackers.clear();
-        params.tracker_tiers.clear();
-        apply_file_paths(params, file_paths);
-
-        std::unique_lock<std::mutex> lock(state->mutex);
-        if (!state->session) return rust::String("the session has ended");
-        lt::torrent_handle const handle = state->session->add_torrent(std::move(params), error);
-        if (error) return rust::String(error.message());
-        lt::info_hash_t const hashes = handle.info_hashes();
-        state->session->remove_torrent(handle, lt::session_handle::delete_files);
-        return rust::String(state->wait_for_deletion(lock, hashes));
     } catch (std::exception const& problem) {
         return rust::String(problem.what());
     }

@@ -8,6 +8,7 @@ import {
   matchesTorrentSearch,
   summarizeTorrentBatch,
   torrentBatchActions,
+  torrentRemoval,
 } from "./torrentBatch"
 
 const torrents = standIns.torrents
@@ -122,6 +123,7 @@ describe("torrentBatchActions", () => {
       onChooseRule: vi.fn(),
       onChooseFolder: vi.fn(),
       onResetFolder: vi.fn(),
+      onRemove: vi.fn(),
       onRemoveKeepingFiles,
       onRemoveWithFiles,
     })
@@ -157,6 +159,7 @@ describe("torrentBatchActions", () => {
       onChooseRule: vi.fn(),
       onChooseFolder: vi.fn(),
       onResetFolder: vi.fn(),
+      onRemove: vi.fn(),
       onRemoveKeepingFiles: vi.fn(),
       onRemoveWithFiles: vi.fn(),
     })
@@ -168,5 +171,68 @@ describe("torrentBatchActions", () => {
 
     const pause = actions.find((action) => action.label === "Pause 1 Torrent")
     expect(pause?.disabled).toBe(false)
+  })
+})
+
+describe("torrentRemoval", () => {
+  const unstarted = byId(4)
+  const unfinished: Torrent = { ...byId(9), id: 101, state: "stopped", finishedAt: null }
+  const finished: Torrent = { ...byId(9), id: 102, state: "finished", finishedAt: 1_700_000_000 }
+  const removalLabels = (torrents: Torrent[]) =>
+    torrentBatchActions({
+      torrents,
+      rules: undefined,
+      ruleLabel: String,
+      onStart: vi.fn(),
+      onPause: vi.fn(),
+      onResume: vi.fn(),
+      onStopSeeding: vi.fn(),
+      onResumeSeeding: vi.fn(),
+      onTryAgain: vi.fn(),
+      onChooseRule: vi.fn(),
+      onChooseFolder: vi.fn(),
+      onResetFolder: vi.fn(),
+      onRemove: vi.fn(),
+      onRemoveKeepingFiles: vi.fn(),
+      onRemoveWithFiles: vi.fn(),
+    })
+      .map((action) => action.label)
+      .filter((label) => label.startsWith("Remove"))
+
+  it("takes the files of unfinished torrents only, and says how many", () => {
+    const mixed = torrentRemoval([unstarted, unfinished, finished])
+    expect(mixed.withFiles).toEqual([101])
+    expect(mixed.keepingFiles).toEqual([4, 102])
+    expect(mixed.files).toBe("mixed")
+    expect(mixed.confirmLabel).toBe("Click again to remove 3 torrents and delete the files of 1 unfinished")
+    expect(removalLabels([unfinished, finished])).toEqual([
+      "Remove 2 Torrents and Delete Unfinished Files",
+      "Remove 2 Torrents and Keep Files",
+      "Remove 2 Torrents and Delete Files",
+    ])
+  })
+
+  it("deletes by default when none is finished", () => {
+    expect(torrentRemoval([unfinished]).confirmLabel).toBe("Click again to remove and delete files")
+    const two = torrentRemoval([unfinished, { ...unfinished, id: 103 }])
+    expect(two.confirmLabel).toBe("Click again to remove 2 torrents and delete their files")
+    expect(removalLabels([unfinished, unstarted])).toEqual([
+      "Remove 2 Torrents and Delete Files",
+      "Remove 2 Torrents and Keep Files",
+    ])
+  })
+
+  it("keeps files as before for finished and unstarted torrents", () => {
+    const kept = torrentRemoval([finished, unstarted])
+    expect(kept.withFiles).toEqual([])
+    expect(kept.files).toBe("keep")
+    expect(kept.confirmLabel).toBe("Click again to remove 2 torrents")
+    expect(removalLabels([finished])).toEqual(["Remove 1 Torrent and Keep Files", "Remove 1 Torrent and Delete Files"])
+    expect(removalLabels([unstarted])).toEqual(["Remove 1 Torrent"])
+  })
+
+  it("asks again when one completes between the two clicks", () => {
+    const completed: Torrent = { ...unfinished, state: "seeding", finishedAt: 1_700_000_000 }
+    expect(torrentRemoval([completed]).confirmTarget).not.toBe(torrentRemoval([unfinished]).confirmTarget)
   })
 })

@@ -31,7 +31,7 @@ pub const UNFINISHED_FOLDER: &str = "Unfinished Torrents";
 
 /// How long a file the engine just let go of may stay in use (its handles close a moment after it leaves the engine, and
 /// an antivirus may look at it), during which a move is tried again.
-const IN_USE_WAIT: Duration = Duration::from_secs(20);
+pub(super) const IN_USE_WAIT: Duration = Duration::from_secs(20);
 
 /// How long between two tries at a file in use.
 const IN_USE_RETRY: Duration = Duration::from_millis(250);

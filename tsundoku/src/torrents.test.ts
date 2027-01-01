@@ -23,6 +23,7 @@ import {
   fitsFilter,
   formatRatio,
   hoursField,
+  isUnfinished,
   networkLines,
   parseHoursField,
   parsePortField,
@@ -1290,5 +1291,18 @@ describe("torrentDestinationInfo", () => {
       source: String.raw`Moves to D:\Movies`,
       tooltip: "Saves in D:\\Temp\nMoves to D:\\Movies",
     })
+  })
+})
+
+describe("isUnfinished", () => {
+  it("is one started that never completed, whatever it does now", () => {
+    const started = { downloadFolder: "D:\\Torrent" }
+    for (const state of ["waiting", "checking", "downloading", "stopped", "needsAttention"] as const) {
+      expect(isUnfinished(torrent({ ...started, state }))).toBe(true)
+    }
+    expect(isUnfinished(torrent({ state: "ready" }))).toBe(false)
+    for (const state of ["moving", "seeding", "finished", "filesMissing", "needsAttention"] as const) {
+      expect(isUnfinished(torrent({ ...started, state, finishedAt: 5 }))).toBe(false)
+    }
   })
 })

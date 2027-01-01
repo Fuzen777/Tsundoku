@@ -148,6 +148,7 @@ import {
   filterCounts,
   fitsFilter,
   hasStarted,
+  isUnfinished,
   isTorrentFilter,
   picksFiles,
   readingStatus,
@@ -162,11 +163,12 @@ import {
   torrentTitle,
   type TorrentFilter,
 } from "../torrents"
-import { matchesTorrentSearch, torrentBatchActions } from "../torrentBatch"
+import { matchesTorrentSearch, torrentBatchActions, torrentRemoval, type TorrentRemoval } from "../torrentBatch"
+import { showTooltipNow } from "../tooltips"
 import { useTorrentCopies } from "../torrentCopies"
 import { useTorrentMoves } from "../torrentMoves"
 import { TORRENT_GROUPS, TORRENT_SORTS, torrentGroup, torrentSortKey, torrentStatusGroup } from "../torrentList"
-import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
+import { useTwoStepConfirm } from "../twoStepConfirm"
 import { useOfferUndo } from "../undo"
 import { useContextMenu } from "../useContextMenu"
 import { useDebouncedValue } from "../useDebouncedValue"
@@ -389,6 +391,15 @@ export function TorrentsView() {
     }
   }
 
+  /** Remove as each torrent stands: the unfinished ones with their files, then the others, which Undo puts back. */
+  async function removeAsTheyStand({ withFiles, keepingFiles }: TorrentRemoval) {
+    try {
+      if (withFiles.length > 0) await removeTorrents(withFiles, true)
+    } finally {
+      await removeKeepingFiles(keepingFiles)
+    }
+  }
+
   async function removeKeepingFiles(ids: number[]) {
     if (ids.length === 0) return
     await remove(ids)
@@ -446,20 +457,22 @@ export function TorrentsView() {
         })()
       },
       onResetFolder: (ids) => void runBatch(() => setTorrentFolders(ids, null)),
+      onRemove: (removal) => void runBatch(() => removeAsTheyStand(removal)),
       onRemoveKeepingFiles: (ids) => void runBatch(() => removeKeepingFiles(ids)),
       onRemoveWithFiles: (targets) => void runBatch(() => removeWithFiles(targets)),
     })
 
   const removeSelectedRef = useRef<HTMLButtonElement>(null)
+  const selectedRemoval = torrentRemoval(selected)
   const removeSelectedConfirm = useTwoStepConfirm({
-    targetKey: confirmTargetForIds(selectedIds),
+    targetKey: selectedRemoval.confirmTarget,
     enabled: selected.length > 0 && !batchBusy,
     containerRef: removeSelectedRef,
   })
   const triggerRemoveSelected = () =>
-    removeSelectedConfirm.trigger(() => void runBatch(() => removeKeepingFiles(selectedIds)))
+    removeSelectedConfirm.trigger(() => void runBatch(() => removeAsTheyStand(selectedRemoval)))
   useDeleteKey(selected.length > 0 && !batchBusy ? triggerRemoveSelected : null)
-  const confirmRemoveSelectedLabel = strings.torrents.confirmRemove(selected.length)
+  const confirmRemoveSelectedLabel = selectedRemoval.confirmLabel
 
   const groupActionsFor = (groupTorrents: readonly Torrent[]): HeadingAction[] => {
     const groupIds = groupTorrents.map((torrent) => torrent.id)
@@ -708,6 +721,7 @@ export function TorrentsView() {
               selected={selected}
               busy={batchBusy}
               startBlocked={rootNotChosen}
+              onRemove={(removal) => runBatch(() => removeAsTheyStand(removal))}
               onRemoveKeepingFiles={(ids) => runBatch(() => removeKeepingFiles(ids))}
               onRemoveWithFiles={(targets) => runBatch(() => removeWithFiles(targets))}
               onClearSelection={() => updateSelectionState(() => clearTorrentSelection())}
@@ -811,6 +825,7 @@ function TorrentRow({
   const video = torrent.video
   const pickable = picksFiles(torrent)
   const started = hasStarted(torrent)
+  const unfinished = isUnfinished(torrent)
   const destination = torrent.destination ?? undefined
   const hold = torrentHold(torrent)
   const filesChanged = filesChangedNotice(torrent)
@@ -981,14 +996,28 @@ function TorrentRow({
           },
         ]
       : []),
+    // An unfinished torrent goes with its files, after a second click; any other keeps them, with Undo.
+    ...(unfinished
+      ? [
+          {
+            label: strings.torrents.removeWithFiles,
+            icon: Trash2,
+            on: "button" as const,
+            danger: true,
+            confirmLabel: strings.torrents.confirmRemoveWithFiles(1),
+            confirmTarget: `remove-with-files:${torrent.id}`,
+            onSelect: () => act(() => removeTorrents([torrent.id], true)),
+          },
+        ]
+      : []),
     {
       label: started ? strings.torrents.removeKeepingFiles : strings.torrents.remove,
       icon: Trash2,
-      on: "button",
+      on: unfinished ? "more" : "button",
       danger: true,
       onSelect: () => act(() => remove([torrent.id])),
     },
-    ...(started
+    ...(started && !unfinished
       ? [
           {
             label: strings.torrents.removeWithFiles,
@@ -1312,20 +1341,34 @@ function TorrentRow({
 
 /** A row's actions shown as icon buttons. */
 function RowButtons({ actions, layout }: { actions: readonly RowAction[]; layout: TorrentLayout }) {
-  const size = layout === "compact" ? "iconSm" : "icon"
   return actions
     .filter((action) => action.on === "button")
-    .map((action) => (
-      <IconButton
-        key={action.label}
-        label={action.tooltip ?? action.label}
-        icon={action.icon}
-        size={size}
-        variant={torrentRowButtonVariant(layout, action.variant)}
-        disabled={action.disabled}
-        onClick={action.onSelect}
-      />
-    ))
+    .map((action) => <RowButton key={action.label} action={action} layout={layout} />)
+}
+
+/** One of them. With `confirmLabel`, the first click arms it in danger red and says so; the second does it. */
+function RowButton({ action, layout }: { action: RowAction; layout: TorrentLayout }) {
+  const { label, tooltip, icon, disabled, confirmLabel, confirmTarget, onSelect } = action
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const confirm = useTwoStepConfirm({
+    targetKey: confirmTarget ?? label,
+    enabled: Boolean(confirmLabel) && !disabled,
+    containerRef: buttonRef,
+  })
+  useEffect(() => {
+    if (confirm.armed) showTooltipNow(buttonRef.current)
+  }, [confirm.armed])
+  return (
+    <IconButton
+      ref={buttonRef}
+      label={confirm.armed && confirmLabel ? confirmLabel : (tooltip ?? label)}
+      icon={icon}
+      size={layout === "compact" ? "iconSm" : "icon"}
+      variant={confirm.armed ? "dangerTint" : torrentRowButtonVariant(layout, action.variant)}
+      disabled={disabled}
+      onClick={() => (confirmLabel ? confirm.trigger(onSelect) : onSelect())}
+    />
+  )
 }
 
 /** Removes torrents, keeping their files, then offers for a few seconds to put them back as they were. */

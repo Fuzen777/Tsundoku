@@ -399,7 +399,7 @@ impl Torrents {
         if in_engine {
             // Its resume data kept, so it goes on, or seeds again, from what it has, without its files checked.
             self.keep_resume_data(&[id], false);
-            let _ = self.engine.remove(id, false);
+            self.engine.remove(id);
             lock(&self.state).in_engine.remove(&id);
         }
         self.spawn_move(id);

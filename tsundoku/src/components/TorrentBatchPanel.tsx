@@ -29,7 +29,7 @@ import { describeDownloadError, type ErrorDescription } from "../errors"
 import { useFolderRules, useRuleLabel } from "../queries"
 import { ruleChoices } from "../ruleChoices"
 import { strings } from "../strings"
-import { summarizeTorrentBatch } from "../torrentBatch"
+import { type TorrentRemoval, summarizeTorrentBatch, torrentRemoval } from "../torrentBatch"
 import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
 import { Button } from "./Button"
 import { Card } from "./Card"
@@ -42,6 +42,8 @@ interface TorrentBatchPanelProps {
   selected: readonly Torrent[]
   busy: boolean
   startBlocked?: boolean
+  /** Remove as each torrent stands (`torrentRemoval`). */
+  onRemove: (removal: TorrentRemoval) => Promise<void>
   onRemoveKeepingFiles: (ids: number[]) => Promise<void>
   onRemoveWithFiles: (torrents: readonly Torrent[]) => Promise<void>
   onClearSelection: () => void
@@ -55,6 +57,7 @@ export function TorrentBatchPanel({
   selected,
   busy,
   startBlocked = false,
+  onRemove,
   onRemoveKeepingFiles,
   onRemoveWithFiles,
   onClearSelection,
@@ -63,15 +66,8 @@ export function TorrentBatchPanel({
   const ruleLabel = useRuleLabel()
   const [actionBusy, setActionBusy] = useState(false)
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
-  const removeButtonRef = useRef<HTMLButtonElement>(null)
   const summary = summarizeTorrentBatch(selected, rules)
   const disabled = busy || actionBusy
-
-  const removeConfirm = useTwoStepConfirm({
-    targetKey: confirmTargetForIds(summary.allIds),
-    enabled: summary.allIds.length > 0 && !disabled,
-    containerRef: removeButtonRef,
-  })
 
   async function runBulk(action: () => Promise<unknown>) {
     setActionBusy(true)
@@ -150,8 +146,13 @@ export function TorrentBatchPanel({
     },
   ]
 
-  const confirmRemoveLabel = text.confirmRemove(summary.allIds.length)
-  const removeLabel = summary.started.length > 0 ? text.removeKeepingFiles : text.remove
+  const removal = torrentRemoval(selected)
+  const removeLabels = {
+    none: text.remove,
+    keep: text.removeKeepingFiles,
+    delete: text.removeWithFiles,
+    mixed: text.removeWithUnfinishedFiles,
+  }
 
   return (
     <Card className="flex flex-col gap-2 p-3">
@@ -185,7 +186,7 @@ export function TorrentBatchPanel({
             </div>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           {lifecycleButtons.map(({ key, label, icon: Icon, ids, run }) => {
             if (ids.length === 0) return null
             const isBlocked = key === "start" && startBlocked
@@ -241,17 +242,23 @@ export function TorrentBatchPanel({
               </div>
             </>
           )}
-          <Button
-            ref={removeButtonRef}
-            variant={removeConfirm.armed ? "dangerTint" : "ghost"}
+          <ConfirmedRemoval
+            label={removeLabels[removal.files]}
+            confirmLabel={removal.confirmLabel}
+            confirmTarget={removal.confirmTarget}
             disabled={disabled}
-            data-tooltip={removeConfirm.armed ? confirmRemoveLabel : removeLabel}
-            onClick={() => removeConfirm.trigger(() => void runBulk(() => onRemoveKeepingFiles(summary.allIds)))}
-          >
-            <Trash2 size={16} aria-hidden />
-            {removeConfirm.armed ? confirmRemoveLabel : removeLabel}
-          </Button>
-          {summary.started.length > 0 && (
+            onConfirm={() => void runBulk(() => onRemove(removal))}
+          />
+          {removal.withFiles.length > 0 && (
+            <ConfirmedRemoval
+              label={text.removeKeepingFiles}
+              confirmLabel={text.confirmRemove(summary.allIds.length)}
+              confirmTarget={confirmTargetForIds(summary.allIds)}
+              disabled={disabled}
+              onConfirm={() => void runBulk(() => onRemoveKeepingFiles(summary.allIds))}
+            />
+          )}
+          {(removal.files === "keep" || removal.files === "mixed") && (
             <Button
               variant="ghost"
               disabled={disabled}
@@ -269,5 +276,36 @@ export function TorrentBatchPanel({
       </div>
       {actionError && <StatusMessage tone="danger" {...actionError} />}
     </Card>
+  )
+}
+
+/** One of the panel's ways to remove the torrents selected: its second click does it. */
+function ConfirmedRemoval({
+  label,
+  confirmLabel,
+  confirmTarget,
+  disabled,
+  onConfirm,
+}: {
+  label: string
+  confirmLabel: string
+  confirmTarget: string
+  disabled: boolean
+  onConfirm: () => void
+}) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const confirm = useTwoStepConfirm({ targetKey: confirmTarget, enabled: !disabled, containerRef: buttonRef })
+  const shownLabel = confirm.armed ? confirmLabel : label
+  return (
+    <Button
+      ref={buttonRef}
+      variant={confirm.armed ? "dangerTint" : "ghost"}
+      disabled={disabled}
+      data-tooltip={shownLabel}
+      onClick={() => confirm.trigger(onConfirm)}
+    >
+      <Trash2 size={16} aria-hidden />
+      {shownLabel}
+    </Button>
   )
 }

@@ -600,7 +600,7 @@ impl Torrents {
     /// and the next one is recorded once it's complete again. Returns once its files are deleted; when they can't all
     /// be, it's left paused, with nothing kept, so Resume downloads again what's gone, and the error says why.
     pub fn restart(&self, id: i64) -> Result<(), DownloadError> {
-        let mut deletions = Vec::new();
+        let deletion;
         {
             let mut state = lock(&self.state);
             if state.closed {
@@ -621,7 +621,6 @@ impl Torrents {
                 return Err(DownloadError::WrongState);
             }
             let (download_folder, move_to, extracted_to) = self.placed(entry)?;
-            let archives_cleaned = entry.archives_cleaned;
             // Its files stop moving, cleaning up, and unpacking: they're about to go.
             if let Some(mover) = state.moving.remove(&id) {
                 mover.cancel();
@@ -632,22 +631,8 @@ impl Torrents {
             if let Some(finishing) = state.finishing.get_mut(&id) {
                 finishing.restart();
             }
-            if state.in_engine.remove(&id) {
-                deletions.push(Deletion::InEngine(id));
-            } else if !archives_cleaned && let Ok(job) = self.job_for(&state.entries[index]) {
-                // Moving, or stopped partway through a move: those already in its own folder too. Before it moves,
-                // nothing of it is there.
-                let entry = &state.entries[index];
-                let moved_some = entry.state == TorrentState::Moving
-                    || matches!(entry.problem, Some(TorrentError::MoveFailed { .. }));
-                if let Some(folder) = entry.move_to.as_ref().filter(|_| moved_some) {
-                    deletions.push(Deletion::Left(TorrentJob {
-                        folder: PathBuf::from(folder),
-                        ..job.clone()
-                    }));
-                }
-                deletions.push(Deletion::Left(job));
-            }
+            let in_engine = state.in_engine.remove(&id);
+            deletion = Deletion::of(&state.entries[index], in_engine);
             state.live.remove(&id);
             state.holds.remove(&id);
             state.unpack_problems.remove(&id);
@@ -698,22 +683,18 @@ impl Torrents {
         self.notify();
         // Outside the lock: deleting waits until the files are gone.
         let mut first_error = None;
-        for deletion in deletions {
-            let deleted = match &deletion {
-                Deletion::InEngine(id) => self.engine.remove(*id, true),
-                Deletion::Left(job) => self.engine.delete_files(job),
-            };
-            if let Err(error) = deleted {
-                debug_log::write(
-                    Area::Torrents,
-                    format_args!("#{id}: couldn't delete a restarted torrent's files: {error}"),
-                );
-                first_error.get_or_insert(DownloadError::Torrent {
-                    error: TorrentError::FilesNotDeleted {
-                        detail: error.to_string(),
-                    },
-                });
-            }
+        if let Some(deletion) = deletion
+            && let Err(error) = deletion.run(self.engine.as_ref())
+        {
+            debug_log::write(
+                Area::Torrents,
+                format_args!("#{id}: couldn't delete a restarted torrent's files: {error}"),
+            );
+            first_error.get_or_insert(DownloadError::Torrent {
+                error: TorrentError::FilesNotDeleted {
+                    detail: error.to_string(),
+                },
+            });
         }
         {
             let mut state = lock(&self.state);
@@ -894,7 +875,7 @@ impl Torrents {
         };
         self.keep_resume_data(&seeds, false);
         for id in &seeds {
-            let _ = self.engine.remove(*id, false);
+            self.engine.remove(*id);
         }
         let mut state = lock(&self.state);
         for id in &seeds {
@@ -1797,7 +1778,7 @@ impl Torrents {
             self.keep_resume_data(&leaving, false);
         }
         for id in leaving.iter().chain(&missing) {
-            let _ = self.engine.remove(*id, false);
+            self.engine.remove(*id);
         }
         if !leaving.is_empty() || !missing.is_empty() {
             let mut state = lock(&self.state);
@@ -1920,7 +1901,7 @@ impl Torrents {
         let id = state.entries[index].id;
         let in_engine = state.in_engine.remove(&id);
         if in_engine {
-            let _ = self.engine.remove(id, false);
+            self.engine.remove(id);
         }
         let started = self
             .job_for(&state.entries[index])

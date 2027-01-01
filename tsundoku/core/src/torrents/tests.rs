@@ -40,6 +40,25 @@ fn v2_magnet(sha256: &str) -> String {
 }
 
 /// A torrent of two files, "Holiday/notes.txt" (5 bytes) and "Holiday/photos/beach.jpg" (7 bytes), with these hashes.
+/// Every file under a folder, by its path in it with "/", sorted.
+fn files_in(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(current) = folders.pop() {
+        for entry in std::fs::read_dir(current).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let inside = path.strip_prefix(folder).unwrap().to_string_lossy();
+                found.push(inside.replace('\\', "/"));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 fn holiday(v1: Option<&str>, v2: Option<&str>) -> TorrentContents {
     TorrentContents {
         v1: v1.map(str::to_owned),
@@ -81,10 +100,8 @@ struct FakeEngine {
     started: Mutex<Vec<TorrentJob>>,
     /// What it says of each download it has, which a test changes as it likes.
     downloads: Mutex<HashMap<i64, EngineStatus>>,
-    /// Each download removed, and whether with its files.
+    /// Each download removed, and whether its files were let go of first, to be deleted.
     removed: Mutex<Vec<(i64, bool)>>,
-    /// The files of downloads it hadn't deleted.
-    deleted: Mutex<Vec<TorrentJob>>,
     shut_down: AtomicBool,
     /// What it says of each download's files and peers.
     file_bytes: Mutex<HashMap<i64, Vec<u64>>>,
@@ -187,15 +204,16 @@ impl TorrentEngine for FakeEngine {
         }
     }
 
-    fn remove(&self, id: i64, delete_files: bool) -> Result<(), TorrentError> {
+    fn remove(&self, id: i64) {
         lock(&self.calls).push(format!("remove {id}"));
-        lock(&self.removed).push((id, delete_files));
+        lock(&self.removed).push((id, false));
         lock(&self.downloads).remove(&id);
-        Ok(())
     }
 
-    fn delete_files(&self, job: &TorrentJob) -> Result<(), TorrentError> {
-        lock(&self.deleted).push(job.clone());
+    fn release(&self, id: i64) -> Result<(), TorrentError> {
+        lock(&self.calls).push(format!("release {id}"));
+        lock(&self.removed).push((id, true));
+        lock(&self.downloads).remove(&id);
         Ok(())
     }
 
@@ -352,10 +370,13 @@ impl Test {
         );
         let recycle_bin = Arc::new(FakeRecycleBin::default());
         let registry = Arc::new(FakeRegistry::default());
-        // Unfinished torrents straight into their folders and a chosen root folder by default, except where a test
+        // A download folder of the test's own, since removing with files deletes them on the disk. Unfinished torrents
+        // straight into their folders and a chosen root folder by default, except where a test
         // tries them apart or checks `TorrentRoot::NotChosen`.
         settings
             .update(|settings| {
+                settings.downloads.folder =
+                    Some(folder.path().join("downloads").display().to_string());
                 settings.torrents.unfinished.on = false;
                 settings.torrents.root = TorrentRoot::DownloadFolder;
             })
@@ -1646,7 +1667,7 @@ fn remove_keeps_its_files_unless_asked_and_undo_brings_it_back_stopped() {
     assert_eq!(
         lock(&test.engine.removed).last(),
         Some(&(id, true)),
-        "the engine deletes its files"
+        "the engine lets go of its files"
     );
     assert_eq!(
         test.torrents.restore_removed().unwrap(),
@@ -1667,15 +1688,18 @@ fn remove_with_files_deletes_those_of_a_torrent_the_engine_no_longer_has() {
     test.torrents.tick(Instant::now());
     assert_eq!(test.state_of(finished), TorrentState::Finished);
     let never_started = test.ready(&hash(2));
+    let folder = test.torrent_folder();
+    test.write_holiday(&folder);
+    std::fs::write(folder.join("Holiday").join("mine.txt"), b"mine").unwrap();
 
     test.torrents
         .remove(&[finished, never_started], true)
         .unwrap();
-    let deleted = lock(&test.engine.deleted).clone();
-    assert_eq!(deleted.len(), 1, "only one that downloaded has files");
-    assert_eq!(deleted[0].id, finished);
-    assert_eq!(deleted[0].folder, test.torrent_folder());
-    assert_eq!(deleted[0].metadata, holiday(Some(&hash(1)), None).torrent);
+    assert_eq!(
+        files_in(&folder),
+        ["Holiday/mine.txt"],
+        "its files go, and nothing else"
+    );
     assert!(test.torrents.list().is_empty());
 }
 
@@ -4330,12 +4354,64 @@ fn remove_with_files_deletes_them_in_both_folders_while_they_move() {
     test.torrents.start(id).unwrap();
     test.complete_holiday(id, Instant::now());
     test.wait_for_state(id, TorrentState::NeedsAttention);
+    test.write_holiday(&apart);
+    test.write_holiday(&folder);
     test.torrents.remove(&[id], true).unwrap();
-    let folders: Vec<PathBuf> = lock(&test.engine.deleted)
-        .iter()
-        .map(|job| job.folder.clone())
-        .collect();
-    assert_eq!(folders, [folder, apart]);
+    assert_eq!(files_in(&apart), Vec::<String>::new());
+    assert_eq!(files_in(&folder), Vec::<String>::new());
+}
+
+#[test]
+fn remove_with_files_leaves_the_final_folder_alone_before_anything_moved_there() {
+    let test = Test::new();
+    let (apart, folder) = test.download_apart();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.torrents.stop(id).unwrap();
+    test.write_holiday(&apart);
+    // The same names, from before it: nothing of the torrent's is there yet.
+    test.write_holiday(&folder);
+
+    // The app started again, so the engine hasn't it.
+    test.reopened().remove(&[id], true).unwrap();
+    assert_eq!(files_in(&apart), Vec::<String>::new());
+    assert_eq!(
+        files_in(&folder),
+        ["Holiday/notes.txt", "Holiday/photos/beach.jpg"]
+    );
+}
+
+#[test]
+fn files_left_out_are_never_deleted_by_remove_or_restart() {
+    for (restart, loaded) in [(false, true), (false, false), (true, true), (true, false)] {
+        let test = Test::new();
+        let id = test.ready(UBUNTU);
+        test.torrents.set_shared_files(id, &[1]).unwrap();
+        test.torrents.start(id).unwrap();
+        let folder = test.torrent_folder();
+        test.write_holiday(&folder);
+        std::fs::write(folder.join(format!(".{UBUNTU}.parts")), b"parts").unwrap();
+        test.torrents.stop(id).unwrap();
+        let list = if loaded {
+            Arc::clone(&test.torrents)
+        } else {
+            test.reopened()
+        };
+        if restart {
+            list.restart(id).unwrap();
+        } else {
+            list.remove(&[id], true).unwrap();
+        }
+        assert_eq!(
+            files_in(&folder),
+            ["Holiday/notes.txt"],
+            "restart {restart}, loaded {loaded}"
+        );
+        assert!(
+            !folder.join("Holiday").join("photos").exists(),
+            "its empty folder goes"
+        );
+    }
 }
 
 #[test]
@@ -4696,7 +4772,7 @@ fn restart_deletes_what_a_download_has_and_starts_it_again_from_nothing() {
     assert_eq!(
         lock(&test.engine.removed).last(),
         Some(&(id, true)),
-        "the engine deletes its files"
+        "the engine lets go of its files"
     );
     assert_eq!(
         test.metadata_files(),
@@ -4737,10 +4813,9 @@ fn restart_deletes_a_finished_torrents_files_and_records_it_again_once_complete(
         test.torrent(id).last_download.is_some()
     });
 
+    test.write_holiday(&test.torrent_folder());
     test.torrents.restart(id).unwrap();
-    let deleted = lock(&test.engine.deleted).clone();
-    assert_eq!(deleted.len(), 1, "{deleted:?}");
-    assert_eq!(deleted[0].folder, test.torrent_folder());
+    assert_eq!(files_in(&test.torrent_folder()), Vec::<String>::new());
     let restarted = test.torrent(id);
     assert_eq!(restarted.state, TorrentState::Downloading);
     assert_eq!(restarted.finished_at, None);
@@ -4810,12 +4885,11 @@ fn restart_while_a_torrent_moves_deletes_its_files_in_both_folders() {
     test.complete_holiday(id, Instant::now());
     test.wait_for_state(id, TorrentState::NeedsAttention);
 
+    test.write_holiday(&apart);
+    test.write_holiday(&folder);
     test.torrents.restart(id).unwrap();
-    let folders: Vec<PathBuf> = lock(&test.engine.deleted)
-        .iter()
-        .map(|job| job.folder.clone())
-        .collect();
-    assert_eq!(folders, [folder.clone(), apart.clone()]);
+    assert_eq!(files_in(&apart), Vec::<String>::new());
+    assert_eq!(files_in(&folder), Vec::<String>::new());
     let restarted = test.torrent(id);
     assert_eq!(restarted.problem, None);
     assert_eq!(restarted.download_folder, Some(apart.display().to_string()));
@@ -4825,13 +4899,11 @@ fn restart_while_a_torrent_moves_deletes_its_files_in_both_folders() {
     // so only the folder apart is deleted.
     test.torrents.stop(id).unwrap();
     let reopened = test.reopened();
-    lock(&test.engine.deleted).clear();
+    test.write_holiday(&apart);
+    test.write_holiday(&folder);
     reopened.restart(id).unwrap();
-    let folders: Vec<PathBuf> = lock(&test.engine.deleted)
-        .iter()
-        .map(|job| job.folder.clone())
-        .collect();
-    assert_eq!(folders, [apart]);
+    assert_eq!(files_in(&apart), Vec::<String>::new());
+    assert_eq!(files_in(&folder).len(), 2);
 }
 
 impl Test {

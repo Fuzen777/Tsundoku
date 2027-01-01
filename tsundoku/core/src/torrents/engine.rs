@@ -50,13 +50,12 @@ pub trait TorrentEngine: Send + Sync {
     /// only once taken out (`remove`) and started again from its resume data.
     fn pause(&self, id: i64);
 
-    /// Takes a torrent out of the engine, with `delete_files` deleting what it downloaded, and returning only once
-    /// that's done. Without it, its files stay as they are.
-    fn remove(&self, id: i64, delete_files: bool) -> Result<(), TorrentError>;
+    /// Takes a torrent out of the engine, its files left as they are.
+    fn remove(&self, id: i64);
 
-    /// Deletes what a torrent the engine doesn't have downloaded into its folder (stopped before a restart, say):
-    /// its files and anything the engine kept beside them, nothing else.
-    fn delete_files(&self, job: &TorrentJob) -> Result<(), TorrentError>;
+    /// Takes a torrent out of the engine and returns once it writes nothing of it any more and its files are closed, so
+    /// the core can delete them (`deleting`).
+    fn release(&self, id: i64) -> Result<(), TorrentError>;
 
     /// Renames files of a torrent active in the engine (paths in non-pad order).
     fn rename_files(&self, _id: i64, _file_paths: &[String]) -> Result<(), TorrentError> {

@@ -109,6 +109,18 @@ export function hasStarted(torrent: Torrent): boolean {
   return torrent.downloadFolder !== null
 }
 
+/** Whether a torrent started and never completed (downloading, in line, paused, or needing attention before it was done):
+ * removing it deletes its files unless asked otherwise. One complete whose files still move into their folder is done. */
+export function isUnfinished(torrent: Torrent): boolean {
+  return (
+    hasStarted(torrent) &&
+    torrent.finishedAt === null &&
+    torrent.state !== "seeding" &&
+    torrent.state !== "finished" &&
+    torrent.state !== "filesMissing"
+  )
+}
+
 /** Whether the engine downloads a torrent now (checking its files or downloading): the close question counts it. */
 export function torrentRuns(torrent: Torrent): boolean {
   return torrent.state === "checking" || torrent.state === "downloading"

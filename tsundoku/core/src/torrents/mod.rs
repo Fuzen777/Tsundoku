@@ -19,6 +19,7 @@
 //! The engine is behind `TorrentEngine` (`engine`): the app answers it with libtorrent (the `tsundoku-libtorrent`
 //! crate), tests with a fake. `links` reads magnet links without it.
 
+mod deleting;
 mod downloading;
 mod engine;
 mod finishing;
@@ -44,6 +45,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use ts_rs::TS;
 
+use self::deleting::Deletion;
 use self::downloading::Live;
 pub use self::downloading::{
     FOLLOW_EVERY, RESUME_DATA_EVERY, STALLED_AFTER, TorrentDetails, TorrentFileProgress,
@@ -1175,7 +1177,8 @@ impl Torrents {
     }
 
     /// Removes torrents, stopping the reads of their file lists and their downloads, and deleting their metadata.
-    /// With `delete_files`, what each downloaded is deleted too (the call returns once it is), and Undo can't put them
+    /// With `delete_files`, what each downloaded is deleted too, only its files picked (`Deletion`; the call returns once
+    /// they are), and Undo can't put them
     /// back; without, their files stay where they are and they're kept until the next removal, so Undo can
     /// (`restore_removed`). How many were removed.
     pub fn remove(&self, ids: &[i64], delete_files: bool) -> Result<usize, DownloadError> {
@@ -1201,21 +1204,7 @@ impl Torrents {
                 };
                 let in_engine = state.in_engine.contains(id);
                 if delete_files {
-                    if in_engine {
-                        deletions.push(Deletion::InEngine(*id));
-                    } else if entry.download_folder.is_some()
-                        && !entry.archives_cleaned
-                        && let Ok(job) = self.job_for(entry)
-                    {
-                        // Moving, or stopped partway: those already in its own folder too.
-                        if let Some(folder) = &entry.move_to {
-                            deletions.push(Deletion::Left(TorrentJob {
-                                folder: PathBuf::from(folder),
-                                ..job.clone()
-                            }));
-                        }
-                        deletions.push(Deletion::Left(job));
-                    }
+                    deletions.extend(Deletion::of(entry, in_engine));
                 } else if in_engine {
                     // Paused now, so nothing changes before its resume data is asked for.
                     self.engine.pause(*id);
@@ -1269,7 +1258,7 @@ impl Torrents {
         if !leaving.is_empty() {
             let answers = self.engine.resume_data(&leaving, false);
             for id in &leaving {
-                let _ = self.engine.remove(*id, false);
+                self.engine.remove(*id);
             }
             let mut state = lock(&self.state);
             for (id, bytes) in answers {
@@ -1285,11 +1274,7 @@ impl Torrents {
         // Outside the lock: deleting waits until the files are gone.
         let mut first_error = None;
         for deletion in deletions {
-            let deleted = match &deletion {
-                Deletion::InEngine(id) => self.engine.remove(*id, true),
-                Deletion::Left(job) => self.engine.delete_files(job),
-            };
-            if let Err(error) = deleted {
+            if let Err(error) = deletion.run(self.engine.as_ref()) {
                 debug_log::write(
                     Area::Torrents,
                     format_args!("couldn't delete a removed torrent's files: {error}"),
@@ -1352,7 +1337,7 @@ impl Torrents {
             }
         }
         for id in leaving {
-            let _ = self.engine.remove(id, false);
+            self.engine.remove(id);
         }
         self.notify();
         self.schedule();
@@ -2065,14 +2050,6 @@ struct Shown {
     unpack_problem: Option<DownloadError>,
     files_changed: Option<String>,
     moved: Option<u64>,
-}
-
-/// Files a removed torrent leaves to be deleted, once the list's lock is let go.
-enum Deletion {
-    /// One the engine has.
-    InEngine(i64),
-    /// One the engine hasn't any more, which downloaded into its folder before.
-    Left(TorrentJob),
 }
 
 /// Reads file lists on a thread of its own, from `first` on, while there are some waiting and the list exists.

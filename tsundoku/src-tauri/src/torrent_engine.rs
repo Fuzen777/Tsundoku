@@ -151,18 +151,18 @@ impl TorrentEngine for Libtorrent {
         }
     }
 
-    fn remove(&self, id: i64, delete_files: bool) -> Result<(), TorrentError> {
+    fn remove(&self, id: i64) {
+        if let Some(session) = self.running() {
+            session.remove(id);
+        }
+    }
+
+    fn release(&self, id: i64) -> Result<(), TorrentError> {
         let Some(session) = self.running() else {
             return Ok(());
         };
         session
-            .remove(id, delete_files)
-            .map_err(|detail| TorrentError::FilesNotDeleted { detail })
-    }
-
-    fn delete_files(&self, job: &TorrentJob) -> Result<(), TorrentError> {
-        self.session()?
-            .delete_files(&job.metadata, &job.folder, &job.file_paths)
+            .release(id)
             .map_err(|detail| TorrentError::FilesNotDeleted { detail })
     }
 

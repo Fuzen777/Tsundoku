@@ -207,7 +207,7 @@ impl Torrents {
         }
         self.keep_resume_data(&stopped_ids, false);
         for &id in &stopped_ids {
-            let _ = self.engine.remove(id, false);
+            self.engine.remove(id);
         }
         {
             let mut state = lock(&self.state);
@@ -359,7 +359,7 @@ impl Torrents {
     ) {
         let id = state.entries[index].id;
         if state.in_engine.remove(&id) {
-            let _ = self.engine.remove(id, false);
+            self.engine.remove(id);
         }
         if state.paused.seeding {
             state.live.remove(&id);

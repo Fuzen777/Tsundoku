@@ -20,6 +20,7 @@ import {
   canStop,
   canTryAgain,
   hasStarted,
+  isUnfinished,
   torrentTitle,
 } from "./torrents"
 import { confirmTargetForIds } from "./twoStepConfirm"
@@ -137,6 +138,48 @@ export function summarizeTorrentBatch(
   }
 }
 
+/** What Remove does to torrents unless asked otherwise, as each one stands: an unfinished one goes with its files, any
+ * other keeps them. */
+export interface TorrentRemoval {
+  /** Those removed with their files, and those whose files stay (Undo puts them back). */
+  withFiles: number[]
+  keepingFiles: number[]
+  /** What's done with the files of those that started: none has any, all keep them, all lose them, or only the
+   * unfinished ones do. */
+  files: "none" | "keep" | "delete" | "mixed"
+  /** What its second click says. */
+  confirmLabel: string
+  /** Names the torrents and which lose their files, so one that completes between the two clicks asks again. */
+  confirmTarget: string
+}
+
+export function torrentRemoval(torrents: readonly Torrent[]): TorrentRemoval {
+  const unfinished = torrents.filter(isUnfinished)
+  const others = torrents.filter((torrent) => !isUnfinished(torrent))
+  const withFiles = unfinished.map((torrent) => torrent.id)
+  const files =
+    unfinished.length === 0
+      ? others.some(hasStarted)
+        ? "keep"
+        : "none"
+      : others.some(hasStarted)
+        ? "mixed"
+        : "delete"
+  const text = strings.torrents
+  return {
+    withFiles,
+    keepingFiles: others.map((torrent) => torrent.id),
+    files,
+    confirmLabel:
+      unfinished.length === 0
+        ? text.confirmRemove(torrents.length)
+        : others.length === 0
+          ? text.confirmRemoveWithFiles(torrents.length)
+          : text.confirmRemoveWithUnfinishedFiles(torrents.length, unfinished.length),
+    confirmTarget: `${confirmTargetForIds(torrents.map((torrent) => torrent.id))}|${confirmTargetForIds(withFiles)}`,
+  }
+}
+
 export interface TorrentBatchMenuOptions {
   torrents: readonly Torrent[]
   rules: readonly FolderRule[] | undefined
@@ -153,6 +196,8 @@ export interface TorrentBatchMenuOptions {
   onChooseRule: (ids: number[], ruleId: string | null) => void
   onChooseFolder: (ids: number[], defaultPath: string | undefined) => void
   onResetFolder: (ids: number[]) => void
+  /** Remove as each torrent stands (`torrentRemoval`). */
+  onRemove: (removal: TorrentRemoval) => void
   onRemoveKeepingFiles: (ids: number[]) => void
   onRemoveWithFiles: (torrents: Torrent[]) => void
 }
@@ -176,6 +221,7 @@ export function torrentBatchActions({
   onChooseRule,
   onChooseFolder,
   onResetFolder,
+  onRemove,
   onRemoveKeepingFiles,
   onRemoveWithFiles,
 }: TorrentBatchMenuOptions): HeadingAction[] {
@@ -294,20 +340,37 @@ export function torrentBatchActions({
       : []
 
   const allIds = summary.allIds
-  const removeKeepingLabel =
-    summary.started.length > 0 ? text.removeKeepingFiles(allIds.length) : text.remove(allIds.length)
+  const removal = torrentRemoval(torrents)
+  const removeLabels = {
+    none: text.remove,
+    keep: text.removeKeepingFiles,
+    delete: text.removeWithFiles,
+    mixed: text.removeWithUnfinishedFiles,
+  }
   const removals: HeadingAction[] = [
     {
-      label: removeKeepingLabel,
+      label: removeLabels[removal.files](allIds.length),
       icon: Trash2,
       inline: true,
       danger: true,
-      confirmLabel: strings.torrents.confirmRemove(allIds.length),
-      confirmTarget: confirmTargetForIds(allIds),
+      confirmLabel: removal.confirmLabel,
+      confirmTarget: removal.confirmTarget,
       disabled,
-      onSelect: () => onRemoveKeepingFiles(allIds),
+      onSelect: () => onRemove(removal),
     },
-    ...(summary.started.length > 0 && !disabled
+    ...(removal.withFiles.length > 0 && !disabled
+      ? [
+          {
+            label: text.removeKeepingFiles(allIds.length),
+            icon: Trash2,
+            danger: true,
+            confirmLabel: strings.torrents.confirmRemove(allIds.length),
+            confirmTarget: confirmTargetForIds(allIds),
+            onSelect: () => onRemoveKeepingFiles(allIds),
+          },
+        ]
+      : []),
+    ...((removal.files === "keep" || removal.files === "mixed") && !disabled
       ? [
           {
             label: text.removeWithFiles(allIds.length),

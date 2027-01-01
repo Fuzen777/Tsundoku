@@ -179,14 +179,9 @@ mod ffi {
         fn start_download(self: &Session, params: &DownloadParams) -> String;
         fn pause_download(self: &Session, key: i64);
         fn resume_download(self: &Session, key: i64);
-        fn remove_download(self: &Session, key: i64, delete_files: bool) -> String;
+        fn remove_download(self: &Session, key: i64);
+        fn release_download(self: &Session, key: i64) -> String;
         fn rename_download_files(self: &Session, key: i64, file_paths: &[String]) -> String;
-        fn delete_download_files(
-            self: &Session,
-            metadata: &[u8],
-            save_path: &str,
-            file_paths: &[String],
-        ) -> String;
         fn download_statuses(self: &Session) -> Vec<DownloadStatus>;
         fn file_progress(self: &Session, key: i64) -> FileProgress;
         fn download_peers(self: &Session, key: i64) -> Vec<PeerState>;
@@ -657,30 +652,21 @@ impl Session {
         self.session().resume_download(key);
     }
 
-    /// Takes a download out of the session, deleting what it downloaded with `delete_files` and returning once that's
-    /// done.
-    pub fn remove(&self, key: i64, delete_files: bool) -> Result<(), String> {
-        failure(self.session().remove_download(key, delete_files))
+    /// Takes a download out of the session, leaving its files as they are.
+    pub fn remove(&self, key: i64) {
+        self.session().remove_download(key);
+    }
+
+    /// Takes a download out of the session and returns once nothing of it is written any more and its files are closed,
+    /// so the caller can delete them. libtorrent's own deletion would take every file the torrent names, those left out
+    /// and there before it included.
+    pub fn release(&self, key: i64) -> Result<(), String> {
+        failure(self.session().release_download(key))
     }
 
     /// Renames one or more files of an active download in place (paths in the torrent's non-pad file order).
     pub fn rename_files(&self, key: i64, file_paths: &[String]) -> Result<(), String> {
         failure(self.session().rename_download_files(key, file_paths))
-    }
-
-    /// Deletes what a torrent the session doesn't have downloaded into `folder`: its files and what libtorrent kept
-    /// beside them (the pieces of files not wanted).
-    pub fn delete_files(
-        &self,
-        metadata: &[u8],
-        folder: &Path,
-        file_paths: &[String],
-    ) -> Result<(), String> {
-        failure(self.session().delete_download_files(
-            metadata,
-            &folder.to_string_lossy(),
-            file_paths,
-        ))
     }
 
     /// Every download, as it is now.
