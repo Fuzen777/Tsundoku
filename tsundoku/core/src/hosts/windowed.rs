@@ -1,17 +1,17 @@
-//! Files only the check window can give: a link from a known window site (`window_sites`), or any link whose own page
-//! a built-in reader found behind a check only a person can pass (`check`). Tsundoku never tries to get past the
-//! check: the link reads as one file named after the link (its ID, or the file name its address ends with), its size
-//! unknown, and its download waits for the person to open the link's page in the check window and start the download
-//! there. The window then offers that download to the queue, which decides, per download, whether Tsundoku fetches
-//! the file itself or the window saves it (`downloads::window_offer`). Tsundoku's own client never takes the window's
-//! cookies.
+//! Files only the check window can give: a link from a known window site (`window_sites`), or any link whose own page a
+//! built-in reader found behind a check only a person can pass (`check`). Tsundoku never tries to get past the check:
+//! the link reads as one file named after the link (its address, or the file name that ends with) unless the person's
+//! browser shows its name (`page_names`), its size unknown, and its download waits for the person to open the link's
+//! page in the check window and start the download there. The window then offers that download to the queue, which
+//! decides, per download, whether Tsundoku fetches the file itself or the window saves it (`downloads::window_offer`).
+//! Tsundoku's own client never takes the window's cookies.
 
 use std::path::{Path, PathBuf};
 
 use reqwest::Url;
 
-use super::{FileSource, Host, RemoteFile, Share, percent_decode, safe_name};
-use crate::metadata::PreviewError;
+use super::{FileSource, Host, RemoteFile, Share, page_names, percent_decode, safe_name};
+use crate::metadata::{PreviewError, VideoInfo};
 
 /// A link's file, as the window opens it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,16 +69,31 @@ pub(crate) fn caught(link: &str) -> Option<(&str, Caught<'_>)> {
     Some((id, Caught::Saved(Path::new(path))))
 }
 
-/// The share of a link only the window can read: one file, named after the link, its size unknown (0) until its
-/// download starts. A known window site's link is named by its ID; any other host's by the end of its address.
+/// The share of a link only the window can read: one file, named as the person's browser shows it, else after the
+/// link, its size unknown (0) until its download starts. A known window site's link is named by its page's address;
+/// any other host's by the end of its own.
 pub(crate) fn share(host: Host, link: &str) -> Share {
-    let found = host.window_link(link).unwrap_or_else(|| any_link(link));
-    let name = found.name.clone().unwrap_or_else(|| found.id.clone());
+    let (found, unnamed) = match host.window_link(link) {
+        Some(found) => {
+            let address = address_shown(&found.page);
+            (found, address)
+        }
+        None => {
+            let found = any_link(link);
+            let id = found.id.clone();
+            (found, id)
+        }
+    };
+    let known = found
+        .name
+        .clone()
+        .or_else(|| page_names::name_of(host, &found.id));
+    let name = known.clone().unwrap_or_else(|| found.id.clone());
     Share {
         host,
         id: found.id.clone(),
         url: link.to_owned(),
-        title: name.clone(),
+        title: known.unwrap_or(unnamed),
         upload_date: None,
         files: vec![RemoteFile {
             path: PathBuf::from(safe_name(&name)),
@@ -90,6 +105,30 @@ pub(crate) fn share(host: Host, link: &str) -> Share {
             }),
         }],
     }
+}
+
+/// A page's address as the UI shows a link not read yet: "buzzheavier.com/gdu0wp25j61a".
+fn address_shown(page: &str) -> String {
+    page.trim_start_matches("https://").to_owned()
+}
+
+/// Whether a file is still named after its link, since nothing said its name yet.
+pub(crate) fn is_named_after_link(video: &VideoInfo) -> bool {
+    video.files.is_some()
+        && (video.title == video.video_id
+            || window_page(video).is_some_and(|page| video.title == address_shown(&page)))
+}
+
+/// Whether the name its site gives a file is better than the one it has: it's named after its link, or as a tab's
+/// title names it.
+pub(crate) fn takes_its_files_name(video: &VideoInfo) -> bool {
+    is_named_after_link(video) || window_page(video).is_some()
+}
+
+/// The page of a known window site's file.
+fn window_page(video: &VideoInfo) -> Option<String> {
+    let host = Host::of(&video.url)?;
+    host.window_link(&video.url).map(|found| found.page)
 }
 
 /// Any link as one file the window opens: its address without the scheme and host as its ID, and the last part of

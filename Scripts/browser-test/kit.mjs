@@ -40,6 +40,8 @@ const manifestPath = path.join(repoRoot, 'tsundoku', 'browser-extension', 'manif
 export const expectedExtensionVersion = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version
 export const screenshotsDir = flag('--screenshots')
 export const keepFiles = hasFlag('--keep')
+/** The path of the file page given with --file-page, which the test server answers as it does its own. */
+const FILE_PAGE = flag('--file-page') ? new URL(flag('--file-page')).pathname : null
 export const workRoot = flag('--dir') ?? fs.mkdtempSync(path.join(os.tmpdir(), 'tsundoku-browser-test-'))
 export const dataFolder = path.join(workRoot, 'data')
 export const extensionFolder = path.join(dataFolder, 'browser-extension')
@@ -475,6 +477,10 @@ export function startTestServer() {
           <p><a id="sixth" href="/attachment?id=6">Attachment 6</a></p>
           <p><a id="here" href="/page/files.html">This page</a></p>
           <p><a id="front" href="/">The front page</a></p>`)
+      // A file host's page, which the test's browser opens under the host's own name: its check first, then the file's.
+      case '/tab0named0file':
+      case FILE_PAGE:
+        return sendHtml(res, 200, `<script>document.title = 'Just a moment...'; setTimeout(() => { document.title = 'Tab Pack v2.zip - Buzzheavier' }, 700)</script>`)
       case '/redirect/marks':
         res.writeHead(302, { Location: '/file/marks-moved.bin?sig=marks-secret' })
         return res.end()

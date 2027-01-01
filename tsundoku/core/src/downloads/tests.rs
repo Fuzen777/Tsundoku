@@ -3048,16 +3048,21 @@ type Answers = Arc<Mutex<Vec<WindowAnswer>>>;
 impl Test {
     /// Adds a Workupload link, and waits until its run is told it needs the check.
     fn held_for_window(&self) -> i64 {
+        self.held_for_window_as("abcdefgh")
+    }
+
+    /// `held_for_window`, for the file with this ID.
+    fn held_for_window_as(&self, file_id: &str) -> i64 {
         let file = VideoInfo {
             site: "workupload".to_owned(),
             site_name: "workupload.com".to_owned(),
-            url: WORKUPLOAD_LINK.to_owned(),
+            url: WORKUPLOAD_LINK.replace("abcdefgh", file_id),
             // Named after the link until its file is known, as a link read through the window is.
-            title: "abcdefgh".to_owned(),
+            title: format!("workupload.com/file/{file_id}"),
             duration_seconds: None,
             best_height: None,
             files: Some(crate::metadata::FileContents { count: 1, bytes: 0 }),
-            ..video("abcdefgh")
+            ..video(file_id)
         };
         let id = self.queue.add_post(file).unwrap().id;
         wait_until("it runs", || self.times_started(id) == 1);
@@ -3110,6 +3115,7 @@ fn a_download_started_in_the_window_that_tsundoku_can_fetch_is_fetched() {
     let offer = test.runner.last_job(id).window_offer.unwrap();
     assert_eq!(offer.file_id, "abcdefgh");
     assert_eq!(offer.offer, window_offer());
+    assert_eq!(test.item(id).video.title, "Sample.png", "named at once");
     assert!(
         offer.fetch(),
         "the run's first request answered with the file"
@@ -3186,6 +3192,87 @@ fn a_file_the_window_saves_is_handed_to_its_download() {
     wait_until("it runs again", || test.times_started(id) == 3);
     assert_eq!(test.runner.last_job(id).caught_links, [link]);
     assert!(!test.queue.waits_for_window(id));
+    test.cancel_all();
+}
+
+impl Test {
+    /// Adds a rule that sends files with "Sample" in their name to a folder of their own, as "My <name>".
+    fn sort_samples(&self) -> String {
+        use crate::rules::{RuleCondition, RuleField, RuleOperator};
+        let samples = self.folder.path().join("samples").display().to_string();
+        self.settings
+            .update(|settings| {
+                settings.rules.list.push(crate::rules::FolderRule {
+                    id: "samples".to_owned(),
+                    conditions: vec![RuleCondition {
+                        field: RuleField::Title,
+                        operator: RuleOperator::Matches,
+                        value: r"(Sample)".to_owned(),
+                        case_sensitive: false,
+                        join: crate::rules::ConditionJoin::All,
+                    }],
+                    folder: samples.clone(),
+                    file_name: "My {1}".to_owned(),
+                    ..crate::rules::catch_all_rule()
+                });
+            })
+            .unwrap();
+        samples
+    }
+}
+
+#[test]
+fn a_files_name_known_at_its_check_goes_through_the_rules() {
+    let test = Test::new();
+    let samples = test.sort_samples();
+    let id = test.held_for_window();
+    let chosen = test.held_for_window_as("ijklmnop");
+    test.queue
+        .set_folder(chosen, Some(test.folder.path().display().to_string()))
+        .unwrap();
+    assert_ne!(test.item(id).folder, samples, "the rules only had its link");
+
+    test.offer(id);
+    let item = test.item(id);
+    assert_eq!(item.video.title, "Sample.png", "before the download runs");
+    assert_eq!(item.video.files.map(|contents| contents.bytes), Some(3));
+    assert_eq!(
+        (item.folder.as_str(), item.file_name.as_deref()),
+        (samples.as_str(), Some("My Sample"))
+    );
+    wait_until("it runs", || test.times_started(id) == 2);
+    let job = test.runner.last_job(id);
+    assert_eq!(job.folder, Path::new(&samples));
+    assert!(job.temp_folder.starts_with(&samples));
+    assert_eq!(job.shared_file_name.as_deref(), Some("My Sample"));
+    let saved = test.queue.store.load().unwrap();
+    let saved = saved.iter().find(|item| item.id == id).unwrap();
+    assert_eq!(
+        (saved.folder.as_str(), saved.file_name.as_deref()),
+        (samples.as_str(), Some("My Sample")),
+        "as after a restart"
+    );
+
+    // A tab names the other, whose folder was picked.
+    test.queue.name_file(&NamedFile {
+        host: crate::hosts::Host::of(WORKUPLOAD_LINK).unwrap(),
+        id: "ijklmnop".to_owned(),
+        name: "Sample 2.png".to_owned(),
+    });
+    let item = test.item(chosen);
+    assert_eq!(item.video.title, "Sample 2.png");
+    assert_eq!(item.folder, test.folder.path().display().to_string());
+    test.cancel_all();
+}
+
+#[test]
+fn a_name_given_by_the_person_stays() {
+    let test = Test::new();
+    let id = test.held_for_window();
+    test.queue.rename(id, "Mine").unwrap();
+    test.offer(id);
+    assert_eq!(test.item(id).custom_name.as_deref(), Some("Mine"));
+    assert!(test.item(id).video.title.starts_with("Mine"));
     test.cancel_all();
 }
 

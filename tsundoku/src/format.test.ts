@@ -12,6 +12,7 @@ import {
   formatMonth,
   formatRoughAge,
   formatSpeed,
+  isNamedAfterLink,
   joinDetails,
   linkLabel,
 } from "./format"
@@ -117,18 +118,29 @@ describe("joinDetails", () => {
 })
 
 describe("formatContents", () => {
+  const named = { title: "Pack.zip", siteName: "buzzheavier.com" }
+
+  it("says when a file named after its link gets its name", () => {
+    const unnamed = { title: "buzzheavier.com/gdu0wp25j61a", siteName: "buzzheavier.com" }
+    const unknown = { post: null, files: { count: 1, bytes: 0 } }
+    expect(isNamedAfterLink(unnamed)).toBe(true)
+    expect(formatContents({ ...unnamed, ...unknown })).toBe("Name and size known after its check")
+    expect(isNamedAfterLink(named)).toBe(false)
+    expect(formatContents({ ...named, ...unknown })).toBe("Size unknown")
+  })
+
   it("counts a post's images and videos", () => {
-    expect(formatContents({ post: { images: 2, videos: 1, others: 0 }, files: null })).toBe("2 images, 1 video")
-    expect(formatContents({ post: { images: 0, videos: 0, others: 1 }, files: null })).toBe("1 file")
+    expect(formatContents({ ...named, post: { images: 2, videos: 1, others: 0 }, files: null })).toBe("2 images, 1 video")
+    expect(formatContents({ ...named, post: { images: 0, videos: 0, others: 1 }, files: null })).toBe("1 file")
   })
 
   it("shows one file's size, or a folder's count and size", () => {
-    expect(formatContents({ post: null, files: { count: 1, bytes: 23_592_960 } })).toBe("22.5 MB")
-    expect(formatContents({ post: null, files: { count: 14, bytes: 1_288_490_189 } })).toBe("14 files, 1.2 GB")
+    expect(formatContents({ ...named, post: null, files: { count: 1, bytes: 23_592_960 } })).toBe("22.5 MB")
+    expect(formatContents({ ...named, post: null, files: { count: 14, bytes: 1_288_490_189 } })).toBe("14 files, 1.2 GB")
   })
 
   it("has nothing to say about a video", () => {
-    expect(formatContents({ post: null, files: null })).toBeNull()
+    expect(formatContents({ ...named, post: null, files: null })).toBeNull()
   })
 })
 

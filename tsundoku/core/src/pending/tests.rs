@@ -803,6 +803,44 @@ fn reads_each_link_once_in_the_order_added() {
 }
 
 #[test]
+fn a_tab_names_a_link_whose_page_hides_its_files_name() {
+    let test = Test::new();
+    let (link, other) = (
+        "https://buzzheavier.com/pending0named",
+        "https://buzzheavier.com/pending0other",
+    );
+    let host = crate::hosts::Host::of(link).unwrap();
+    for link in [link, other] {
+        let share = crate::hosts::windowed::share(host, link);
+        test.reader.answer(link, Ok(fetched(share.video_info())));
+    }
+    test.add(&[link, other]);
+    let title = |link: &str| Some(test.link(link)?.preview?.video.title);
+    wait_until("both are read", || {
+        title(link).is_some() && title(other).is_some()
+    });
+    assert_eq!(
+        title(link).as_deref(),
+        Some("buzzheavier.com/pending0named")
+    );
+
+    let named = crate::hosts::page_names::learn(link, "Pack.zip - Buzzheavier").unwrap();
+    test.links.name_file(&named);
+    assert_eq!(title(link).as_deref(), Some("Pack.zip"));
+    assert_eq!(
+        title(other).as_deref(),
+        Some("buzzheavier.com/pending0other")
+    );
+    assert!(
+        test.reopen().list().iter().any(|link| link
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.video.title == "Pack.zip")),
+        "still there after a restart"
+    );
+}
+
+#[test]
 fn starting_a_read_link_puts_it_in_the_queue() {
     let test = Test::new();
     let post = "https://www.instagram.com/p/Post1/";

@@ -22,6 +22,7 @@ use tsundoku_core::downloads::{
 };
 use tsundoku_core::extension_sign_ins::{self, ExtensionSignIns};
 use tsundoku_core::history::{History, PastDownload};
+use tsundoku_core::hosts::page_names::NamedFile;
 use tsundoku_core::metadata::{DirectDetails, VideoInfo};
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::rules::{self, RuleSubject, TakeBrowserRule};
@@ -223,6 +224,15 @@ fn torrent_stand_in(url: String, title: String, page: Option<String>) -> VideoIn
 }
 
 impl TakeSink for QueueTakeSink {
+    fn name_file(&self, named: &NamedFile) {
+        if let Some(pending) = self.pending.upgrade() {
+            pending.name_file(named);
+        }
+        if let Some(queue) = self.queue.upgrade() {
+            queue.name_file(named);
+        }
+    }
+
     fn take_browser_download(&self, taken: TakenDirect) -> Result<i64, String> {
         let queue = self
             .queue

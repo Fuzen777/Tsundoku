@@ -38,6 +38,7 @@ use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::downloads::{DirectFile, DownloadError, DownloadQueue, TakenDirect, same_browser};
 use crate::history::History;
+use crate::hosts::page_names::NamedFile;
 use crate::listing::saved::{PendingListingSummary, PendingListings, merge_refresh};
 use crate::listing::{self, Listing, ListingKind};
 use crate::metadata::{self, Fetched, PreviewError, VideoInfo};
@@ -2748,6 +2749,31 @@ impl PendingLinks {
         };
         self.notify();
         Ok(updated)
+    }
+
+    /// Gives the links to a file still named after its link the name a browser shows for it (`page_names`).
+    pub fn name_file(&self, named: &NamedFile) {
+        let mut renamed = false;
+        {
+            let mut state = lock(&self.state);
+            for entry in &mut state.entries {
+                let Some(video) = entry
+                    .fetched
+                    .as_mut()
+                    .map(|fetched| &mut fetched.video)
+                    .filter(|video| named.names(video))
+                else {
+                    continue;
+                };
+                video.title.clone_from(&named.name);
+                // Kept for this run either way: the next read of the link finds the name again.
+                let _ = self.store.update(entry);
+                renamed = true;
+            }
+        }
+        if renamed {
+            self.notify();
+        }
     }
 
     /// Sets or clears (`None`) a custom file/folder name for a Pending link before it starts.

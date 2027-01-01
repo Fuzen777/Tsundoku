@@ -2144,6 +2144,8 @@ export const strings = {
       ].filter(Boolean)
       return parts.join(", ")
     },
+    /** A file whose page only tells its name to a person, named after its link until then. */
+    nameAfterCheck: "Name and size known after its check",
     /** A file host's link: one file's size, or a shared folder's file count and size. */
     fileContents: (count: number, size: string | null) =>
       size === null ? (count === 1 ? "Size unknown" : `${count} files`) : count === 1 ? size : `${count} files, ${size}`,

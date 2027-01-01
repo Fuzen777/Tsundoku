@@ -50,6 +50,8 @@ use crate::debug_log::{self, Area};
 use crate::history::{
     History, HistoryError, NewDownload, PastDownload, RuleDetails, SavedFile, canonical_url,
 };
+use crate::hosts::page_names::NamedFile;
+use crate::hosts::windowed;
 use crate::listing::ListingKind;
 use crate::metadata::{DirectDetails, PreviewError, VideoInfo};
 use crate::packages::{Package, PackageEditSummary, PackageError, PackageStore};
@@ -2815,6 +2817,63 @@ impl DownloadQueue {
         Ok(detached)
     }
 
+    /// Gives the downloads of a file still named after its link the name a browser shows for it (`page_names`).
+    pub fn name_file(&self, named: &NamedFile) {
+        let mut renamed = false;
+        {
+            let mut state = lock(&self.state);
+            for item in &mut state.items {
+                if item.custom_name.is_none()
+                    && matches!(
+                        item.state,
+                        QueueState::Waiting | QueueState::Stopped | QueueState::Failed
+                    )
+                    && named.names(&item.video)
+                {
+                    self.name_after_file(item, Some(&named.name));
+                    renamed = true;
+                }
+            }
+        }
+        if renamed {
+            self.notify();
+        }
+    }
+
+    /// Saves what's known of a download's file now, `name` included when there's one, and asks the rules again: they
+    /// only had its link. One that runs keeps its folder.
+    fn name_after_file(&self, item: &mut QueueItem, name: Option<&str>) {
+        if let Some(name) = name {
+            item.video.title = name.to_owned();
+        }
+        if item.state != QueueState::Running {
+            item.file_name = self.rule_file_name(&item.video, item.rule_id.as_deref());
+            if !item.folder_chosen && item.package_id.is_none() {
+                let (folder, folder_from) = self.folder_by_rules(
+                    &item.video,
+                    item.preset.as_ref(),
+                    item.rule_id.as_deref(),
+                );
+                if !item.folder.eq_ignore_ascii_case(&folder) {
+                    remove_folder(&temp_folder(item));
+                    item.progress = None;
+                }
+                item.folder = folder;
+                item.folder_from = folder_from;
+            }
+        }
+        if let Err(error) = self
+            .store
+            .update(item)
+            .and_then(|()| self.store.set_folder(item))
+        {
+            debug_log::write(
+                Area::Downloads,
+                format_args!("#{} its file's name wasn't saved: {error:?}", item.id),
+            );
+        }
+    }
+
     /// Renames a download, leaving it in its folder (`rename_following`).
     pub fn rename(&self, id: i64, new_name: &str) -> Result<QueueItem, DownloadError> {
         self.rename_following(id, new_name, false)
@@ -4706,8 +4765,7 @@ fn apply_queued_rename(
 }
 
 fn name_after_its_file(video: &mut VideoInfo, files: &[PathBuf]) {
-    if video.files.is_some()
-        && video.title == video.video_id
+    if windowed::is_named_after_link(video)
         && let [file] = files
         && let Some(name) = file.file_name().and_then(|name| name.to_str())
     {

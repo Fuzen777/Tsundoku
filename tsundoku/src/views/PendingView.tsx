@@ -140,7 +140,7 @@ import { knownTileShapes } from "../masonryLayout"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describePreviewError, fixFor, mayHoldPageFiles, needsPassword, type ErrorDescription } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
-import { formatCalendarDate, formatContents, formatDay, formatDuration, hostOf, joinDetails, linkLabel } from "../format"
+import { formatCalendarDate, formatContents, formatDay, formatDuration, hostOf, isNamedAfterLink, joinDetails, linkLabel } from "../format"
 import { listsPostFiles, pickedOf, pickSummary, postLeftOutMessage } from "../postFiles"
 import { videoGalleryInfo } from "../multiImagePreview"
 import { useHeldTicks } from "../heldTicks"
@@ -1285,7 +1285,7 @@ function PendingRow({
               <p className="min-w-0 truncate text-xs text-fg-secondary tabular-nums">
                 {joinDetails([
                   video.uploader,
-                  video.siteName,
+                  !isNamedAfterLink(video) && video.siteName,
                   video.durationSeconds !== null && formatDuration(video.durationSeconds),
                   video.uploadDate && formatCalendarDate(video.uploadDate),
                   pickSummary(video) ??
@@ -1854,7 +1854,7 @@ function PendingTile({
     : video
       ? joinDetails([
           video.uploader,
-          video.siteName,
+          !isNamedAfterLink(video) && video.siteName,
           video.durationSeconds !== null && formatDuration(video.durationSeconds),
           pickSummary(video) ?? formatContents(video),
         ])

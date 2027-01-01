@@ -1,6 +1,6 @@
 //! Sites read only through the check window: their links' own pages are behind a check Tsundoku's client never gets
 //! past (Cloudflare's, a proof of work their page runs), so Tsundoku reads nothing of them. A link from one of them
-//! reads as one file named after the link's ID, its size unknown, and its download waits for the person to open the
+//! reads as one file named after the link, its size unknown, and its download waits for the person to open the
 //! link's page in the check window and start the download there (`windowed`, `check`).
 //!
 //! An entry is the site's name, its domains and the shape of its file links: nothing about its pages, so a change to
@@ -177,7 +177,8 @@ mod tests {
     fn a_link_read_through_the_window_is_one_file_named_after_it() {
         let host = Host::of("https://workupload.com/file/Xk3mP9qR2tW").unwrap();
         let share = super::super::windowed::share(host, "https://workupload.com/file/Xk3mP9qR2tW");
-        assert_eq!(share.title, "Xk3mP9qR2tW");
+        assert_eq!(share.title, "workupload.com/file/Xk3mP9qR2tW");
+        assert_eq!(share.files[0].path.to_str(), Some("Xk3mP9qR2tW"));
         assert_eq!((share.files.len(), share.files[0].size), (1, 0));
         assert_eq!(share.video_info().site, "workupload");
     }

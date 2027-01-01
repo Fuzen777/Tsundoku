@@ -16,6 +16,7 @@ pub mod mediafire;
 pub mod mega;
 pub mod onedrive;
 pub mod onefichier;
+pub mod page_names;
 pub mod patreon;
 pub mod pcloud;
 pub mod swisstransfer;

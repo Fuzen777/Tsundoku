@@ -5,10 +5,13 @@
 //! `OFFER_WAIT` (the queue is full), the window saves the file itself into the download's temporary folder
 //! (`WindowAnswer::SaveIn`), the row shows its progress, and the download moves it into place once it arrives. A
 //! download stopped or removed meanwhile refuses the offer, and the window stops its download.
+//!
+//! The offer is also the first time a link read through the window has its file's name and size: the download takes
+//! them at once, and goes where the rules send a file of that name.
 
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
@@ -193,6 +196,7 @@ impl DownloadQueue {
             let mut state = lock(&self.state);
             match super::find(&mut state.items, id) {
                 Ok(item) if takes_offer(item, file_id) => {
+                    self.take_offered_name(item, &offer);
                     item.recovery.offer = Some(offered.clone());
                     true
                 }
@@ -203,12 +207,34 @@ impl DownloadQueue {
             offered.refuse();
             return;
         }
+        // Its name, and where it goes.
+        self.notify();
         let queue = self.myself.clone();
         thread::spawn(move || {
             thread::sleep(OFFER_WAIT);
             leave_to_window(&queue, id, &offer, &slot);
         });
         self.schedule();
+    }
+
+    /// Gives a download its file's name and size as the site says them, when it's only known by its link or by a tab's
+    /// title so far.
+    fn take_offered_name(&self, item: &mut QueueItem, offer: &WindowOffer) {
+        if item.custom_name.is_some() || !windowed::takes_its_files_name(&item.video) {
+            return;
+        }
+        let bytes = item.video.files.as_ref().map(|contents| contents.bytes);
+        if let (Some(0), Some(size), Some(contents)) =
+            (bytes, offer.total, item.video.files.as_mut())
+        {
+            contents.bytes = size;
+        }
+        // An address without a file's name in it ends with the file's ID.
+        let name = match &offer.name {
+            Some(_) => Some(file_name(offer)),
+            None => Some(file_name(offer)).filter(|name| Path::new(name).extension().is_some()),
+        };
+        self.name_after_file(item, name.as_deref());
     }
 
     /// The run fetches the offered file itself: the download keeps the address for its next runs, and stops waiting
@@ -229,9 +255,8 @@ impl DownloadQueue {
     }
 
     /// Where the window saves an offered file: the download's temporary folder, made if it isn't there, under the
-    /// name the site gives it. The download waits for the window meanwhile (`Hold::WindowDownload`), and a link read
-    /// through the window takes the file's name and size at once, when the site gives them. `WrongState` once the
-    /// download no longer waits for the file (stopped, removed, failed).
+    /// name the site gives it. The download waits for the window meanwhile (`Hold::WindowDownload`). `WrongState` once
+    /// the download no longer waits for the file (stopped, removed, failed).
     pub(crate) fn save_in_window(
         &self,
         id: i64,
@@ -265,15 +290,6 @@ impl DownloadQueue {
                 return Err(DownloadError::WrongState);
             }
             item.recovery.window_download = Some(site);
-            if item.video.files.is_some() && item.video.title == item.video.video_id {
-                item.video.title = name.clone();
-                if let (Some(contents), Some(size)) = (&mut item.video.files, offer.total)
-                    && contents.bytes == 0
-                {
-                    contents.bytes = size;
-                }
-                let _ = self.store.update(item);
-            }
             super::temp_folder(item)
         };
         fs::create_dir_all(&folder).map_err(|error| DownloadError::Folder {

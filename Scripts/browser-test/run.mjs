@@ -4,6 +4,7 @@
 // live OtherCopy / Repair Connection, Clear Seen, pasted direct HTTP file links, privacy, and light/dark UI screenshots.
 //
 // Usage: node run.mjs [--exe <path>] [--zen <path>] [--screenshots <dir>] [--dir <workDir>] [--keep]
+//   [--file-page <a Buzzheavier file's link, which Tsundoku asks the site for once>]
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -145,6 +146,8 @@ async function main() {
     'app.update.auto': false,
     'zen.welcome-screen.seen': true,
     'network.security.ports.banned.override': '1-65535',
+    // The file host's page of test 30 is the test server's: nothing is asked of the real one.
+    'network.dns.localDomains': 'buzzheavier.com',
   }
   fs.writeFileSync(
     path.join(profile, 'user.js'),
@@ -1042,6 +1045,48 @@ async function main() {
       await pause(1000)
       const asked = addresses.map((address, at) => askedFor(address) - before[at])
       check("29c. Download Again in its badge's menu fetches the file, not its page", asked[0] > 0 && asked[1] === 0, JSON.stringify(asked))
+    }
+
+    // 30. A file whose page only tells its name to a person: the tab's title gives it
+    const logged = () => {
+      const folder = path.join(dataFolder, 'logs', 'debug')
+      return fs.readdirSync(folder).map((name) => fs.readFileSync(path.join(folder, name), 'utf8')).join('\n')
+    }
+    // With --file-page, its link waits in Pending: Tsundoku asks the real site for it once.
+    const filePage = flag('--file-page')
+    const pendingTitle = async () => (await invoke('pending_links')).find((link) => link.link === filePage)?.preview?.video.title ?? null
+    const waitForTitle = async (holds) => {
+      let title = null
+      for (const until = Date.now() + 15_000; Date.now() < until && !holds(title); await pause(300)) title = await pendingTitle()
+      return title
+    }
+    const showFilePage = async (title) => {
+      await cdpEvaluate(`[...document.querySelectorAll('header button')].find((button) => button.textContent.trim().startsWith('Pending'))?.click()`)
+      await pause(800)
+      await cdpEvaluate(`[...document.querySelectorAll('main p')].find((line) => line.textContent === ${JSON.stringify(title)})?.scrollIntoView({ block: 'center' })`)
+      await pause(300)
+    }
+    if (filePage) {
+      await invoke('add_pending_links', { links: [filePage], packageId: null })
+      const unnamed = await waitForTitle((title) => title !== null)
+      check('30a. Until then a link to it shows itself', unnamed === filePage.replace('https://', ''), String(unnamed))
+      await showFilePage(unnamed)
+      await snap('file-page-unnamed')
+    }
+    const address = filePage ? new URL(filePage).pathname : '/tab0named0file'
+    await go(`http://buzzheavier.com:${new URL(testServer.base).port}${address}`)
+    for (const until = Date.now() + 10_000; Date.now() < until && !logged().includes('A tab named a file of Buzzheavier'); ) await pause(300)
+    const log = logged()
+    check(
+      "30b. A file host's tab names its file once its check is passed, and the log doesn't say which",
+      log.split('A tab named a file of Buzzheavier').length === 2 && !log.includes('Tab Pack'),
+      log.split('\n').filter((line) => line.includes('A tab named')).join(' / '),
+    )
+    if (filePage) {
+      const named = await waitForTitle((title) => title === 'Tab Pack v2.zip')
+      check('30c. The link in Pending has that name at once', named === 'Tab Pack v2.zip', String(named))
+      await showFilePage(named)
+      await snap('file-page-named')
     }
 
     // 19. Check zero .torrent entries leaked into History

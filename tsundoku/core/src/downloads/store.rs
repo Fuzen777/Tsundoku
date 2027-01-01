@@ -259,13 +259,14 @@ impl QueueStore {
         Ok(())
     }
 
-    /// Saves an item's folder, whether it was picked for it, what gave it otherwise, its package ID, and progress.
+    /// Saves an item's folder, whether it was picked for it, what gave it otherwise, its package ID, the name a rule
+    /// gives its file, and progress.
     pub fn set_folder(&self, item: &QueueItem) -> Result<(), DownloadError> {
         self.database
             .lock()
             .execute(
                 "UPDATE queue_items SET folder = ?2, folder_chosen = ?3, folder_from = ?4, package_id = ?5, progress = ?6,
-                    move_when_done = ?7 WHERE id = ?1",
+                    move_when_done = ?7, file_name = ?8 WHERE id = ?1",
                 params![
                     item.id,
                     item.folder,
@@ -274,6 +275,7 @@ impl QueueStore {
                     item.package_id,
                     persisted_progress(item),
                     item.move_when_done.as_ref().map(to_json),
+                    item.file_name,
                 ],
             )
             .map_err(storage_error)?;

@@ -23,6 +23,7 @@ import {
   sendLinkToast,
   streamToast,
 } from './confirmations.js'
+import { filePagesIn } from './filePages.js'
 import {
   CHECK_CHUNK_SIZE,
   RESTYLE_STORAGE_KEYS,
@@ -1022,6 +1023,7 @@ async function greet(opened, { noLaunch = false } = {}) {
       tell('subscribeDownloads')
     }
     void notifyRestyleTabsUrlsChanged()
+    void browser.tabs.query({}).then(tellFilePages, () => null)
     void browser.storage.local.set(updates).catch(() => null)
   } else if (answer?.error === 'noApp') {
     if (noLaunch) {
@@ -1185,6 +1187,17 @@ function tell(type, payload = {}) {
     // Gone meanwhile: the browser goes on by itself, which is the point.
   }
 }
+
+/** Gives Tsundoku the titles of the file pages among some tabs (`filePages.js`). It's never started for that. */
+async function tellFilePages(tabs) {
+  const pages = filePagesIn(tabs)
+  if (pages.length === 0 || !(await isEnabled())) return
+  if (await reachQuietly()) tell('event', { name: 'filePages', data: { pages } })
+}
+
+browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.title || changeInfo.status === 'complete') void tellFilePages([tab])
+})
 
 function fromApp(opened, message) {
   if (typeof message.replyTo === 'string') {

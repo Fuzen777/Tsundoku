@@ -121,10 +121,27 @@ export function joinDetails(parts: readonly (string | null | undefined | false)[
   return parts.filter(Boolean).join(strings.separator)
 }
 
+/** Whether a file is named after its link ("buzzheavier.com/gdu0wp25j61a"), its site included: its page only tells its
+ * name to a person. A file's own name never has a "/". */
+export function isNamedAfterLink({ title, siteName }: { title: string; siteName: string }): boolean {
+  return title.startsWith(`${siteName}/`)
+}
+
 /** What a post or a file host's link holds: "2 images, 1 video", "1 file" (a .zip on Pixeldrain), "3 files, 1.2 GB".
  * Null for a video. */
-export function formatContents({ post, files }: { post: PostContents | null; files: FileContents | null }): string | null {
+export function formatContents({
+  title,
+  siteName,
+  post,
+  files,
+}: {
+  title: string
+  siteName: string
+  post: PostContents | null
+  files: FileContents | null
+}): string | null {
   if (post) return strings.preview.postContents(post.images, post.videos, post.others)
+  if (files && files.bytes === 0 && isNamedAfterLink({ title, siteName })) return strings.preview.nameAfterCheck
   // A host read through the check window gives its size only once the check is passed; a Fanbox post picked from a
   // list says how many files it holds only once its download reads it (none counted yet).
   if (files && files.count > 0) {

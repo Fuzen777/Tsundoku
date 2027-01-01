@@ -39,6 +39,7 @@ use crate::debug_log::{self, Area};
 use crate::downloads::{AdoptedDirect, BrowserCookies, TakenDirect};
 use crate::extension_sign_ins::{self, ExtensionSignIns};
 use crate::history::PastDownload;
+use crate::hosts::page_names::{self, NamedFile};
 use crate::page_files::{MOST_ITEMS, SentPage};
 use crate::pending::files::MAX_FILE_BYTES;
 use crate::rules::{TakeBrowserAction, TakeBrowserRule};
@@ -133,6 +134,8 @@ enum KeptConnections {
     Each(Vec<BrowserConnection>),
     One(BrowserConnection),
 }
+/// The most file pages read from one message: as many as anyone has open at once.
+const MOST_FILE_PAGES: usize = 200;
 /// The reason Firefox gives a download the person cancelled.
 const CANCELLED_BY_USER: &str = "USER_CANCELED";
 /// How long an un-decided `PendingTake` keeps its live HTTP `Response` before dropping it.
@@ -474,6 +477,8 @@ pub trait TakeSink: Send + Sync {
     fn show_extension_toast(&self, _toast: ExtensionToast) -> bool {
         false
     }
+    /// A tab showed the name of a file whose page doesn't tell it to Tsundoku.
+    fn name_file(&self, _named: &NamedFile) {}
     /// A browser's extension said hello, so what waited for that browser can go on.
     fn browser_connected(&self, browser: Option<&str>);
     /// Whether anything is set to use the browser's sign-ins: its extension then finds Tsundoku by itself.
@@ -2396,6 +2401,22 @@ impl Bridge {
                     now_ms(),
                 )));
             }
+            "filePages" => {
+                let pages = data.get("pages").and_then(Value::as_array);
+                for page in pages.into_iter().flatten().take(MOST_FILE_PAGES) {
+                    let text = |name: &str| page.get(name).and_then(Value::as_str);
+                    let (Some(url), Some(title)) = (text("url"), text("title")) else {
+                        continue;
+                    };
+                    if let Some(named) = page_names::learn(url, title) {
+                        debug_log::write(
+                            Area::Browser,
+                            format_args!("A tab named a file of {}", named.host.name()),
+                        );
+                        self.sink.name_file(&named);
+                    }
+                }
+            }
             "browserInterrupted" => {
                 if let Some(offer) = text("offerId") {
                     self.forget_adoptable(&offer);
@@ -2725,9 +2746,13 @@ mod tests {
         pages: Mutex<Vec<SentPage>>,
         url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
         connected: AtomicUsize,
+        named: Mutex<Vec<NamedFile>>,
     }
 
     impl TakeSink for TestSink {
+        fn name_file(&self, named: &NamedFile) {
+            self.named.lock().unwrap().push(named.clone());
+        }
         fn take_browser_download(&self, taken: TakenDirect) -> Result<i64, String> {
             self.taken.lock().unwrap().push(taken);
             Ok(1)
@@ -3440,6 +3465,27 @@ mod tests {
                 reason: LeftReason::Bypassed
             }
         ));
+
+        // The tabs of files whose pages only tell their names to a person.
+        send(
+            &helper,
+            json!({ "type": "event", "name": "filePages", "data": { "pages": [
+                { "url": "https://buzzheavier.com/bridge0named", "title": "Just a moment..." },
+                { "url": "https://buzzheavier.com/bridge0named", "title": "Pack.zip" },
+                { "url": "https://example.com/bridge0named", "title": "Other.zip" },
+                { "url": "https://buzzheavier.com/bridge0named" },
+            ] } }),
+        );
+        wait_for(|| !sink.named.lock().unwrap().is_empty());
+        let named = sink.named.lock().unwrap();
+        assert_eq!(
+            named
+                .iter()
+                .map(|file| (file.id.as_str(), file.name.as_str()))
+                .collect::<Vec<_>>(),
+            [("bridge0named", "Pack.zip")]
+        );
+        drop(named);
         // 6. checkUrls returns matching URL statuses from the sink.
         sink.url_statuses.lock().unwrap().insert(
             "https://example.com/done.zip".to_owned(),
