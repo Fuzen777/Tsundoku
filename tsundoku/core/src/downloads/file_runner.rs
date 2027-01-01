@@ -341,6 +341,7 @@ fn download(
                     &client,
                     host,
                     &address,
+                    &mut || Ok(file.source.address(&client, cancel)?),
                     &file,
                     &part,
                     Some(answer.response),
@@ -380,6 +381,7 @@ fn download(
                         &client,
                         host,
                         &address,
+                        &mut || Ok(file.source.address(&client, cancel)?),
                         &file,
                         &part,
                         None,
@@ -582,7 +584,7 @@ fn open_file(
     expected: Option<u64>,
     cancel: &CancelToken,
 ) -> Result<Option<Opened>, Stop> {
-    let answer = send(client, host, url, offset, cancel);
+    let answer = send(client, host, url, offset, None, cancel);
     // Stopped while asking: nothing is decided, and the window's download stops with the download.
     if cancel.is_cancelled() {
         return Err(Stop::Cancelled);
@@ -615,7 +617,8 @@ fn strictly_the_file(
     })
 }
 
-/// Downloads a file to `part`, continuing what's already there when the host allows.
+/// Downloads a file to `part`, continuing what's already there when the host allows. MEGA's come in pieces
+/// (`mega::Pieces`), and `renew` asks where the file downloads from now once its address no longer works.
 #[expect(
     clippy::too_many_arguments,
     reason = "one file's download, with everything around it"
@@ -624,9 +627,10 @@ fn fetch(
     client: &Client,
     host: Host,
     address: &Address,
+    renew: &mut dyn FnMut() -> Result<Address, Stop>,
     file: &RemoteFile,
     part: &Path,
-    opened: Option<reqwest::blocking::Response>,
+    mut opened: Option<reqwest::blocking::Response>,
     cancel: &CancelToken,
     meter: &mut Meter,
     log: &mut Option<File>,
@@ -642,45 +646,113 @@ fn fetch(
         meter.skip(offset);
         return Ok(());
     }
-    let mut response = match opened {
-        // Already strictly the file (`strictly_the_file`).
-        Some(response) => response,
-        None => {
-            let response = send(client, host, &address.url, offset, cancel)?;
-            if let Some(error) = hosts::status_error(host, &response) {
-                // MEGA says when its transfer quota frees up.
-                let quota = matches!(host, Host::Mega)
-                    .then(|| mega::quota_wait(response.status(), response.headers()))
-                    .flatten();
-                return Err(quota.unwrap_or(error).into());
+    let mut url = address.url.clone();
+    let mut pieces = (matches!(host, Host::Mega) && known).then(mega::Pieces::default);
+    let mut renewed_at = None;
+    let mut started = false;
+    loop {
+        let end = pieces.as_ref().map(|pieces| pieces.end(offset, file.size));
+        let response = match opened.take() {
+            // Already strictly the file (`strictly_the_file`).
+            Some(response) => response,
+            None => send(client, host, &url, offset, end, cancel)?,
+        };
+        if let Some(error) = hosts::status_error(host, &response) {
+            let status = response.status();
+            if let (Some(pieces), Some(end)) = (&mut pieces, end) {
+                let quota = mega::quota_wait(status, response.headers());
+                let asked = end + 1 - offset;
+                if let Some(quota) = quota {
+                    write_log(
+                        log,
+                        &format!("no quota for {asked} bytes at {offset} bytes"),
+                    );
+                    if pieces.refuse(asked) {
+                        continue;
+                    }
+                    return Err(quota.into());
+                }
+                // An address works for a while only, which a long download outlives.
+                if matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND)
+                    && renewed_at != Some(offset)
+                {
+                    renewed_at = Some(offset);
+                    url = renew()?.url;
+                    continue;
+                }
             }
-            // A page about an error, such as Google Drive's download limit, mustn't be saved as part of the file.
-            if host.sends_attachments() && !hosts::is_attachment(response.headers()) {
-                return Err(host.page_error(&Page::read(response)).into());
-            }
-            response
+            return Err(error.into());
         }
-    };
-    if offset > 0 {
-        if response.status() == StatusCode::PARTIAL_CONTENT {
-            write_log(log, &format!("continuing at {offset} bytes"));
-        } else {
+        // A page about an error, such as Google Drive's download limit, mustn't be saved as part of the file.
+        if host.sends_attachments() && !hosts::is_attachment(response.headers()) {
+            return Err(host.page_error(&Page::read(response)).into());
+        }
+        if offset > 0 && response.status() != StatusCode::PARTIAL_CONTENT {
+            if started {
+                return Err(PreviewError::Network {
+                    detail: format!("{} sent the whole file instead of a piece", host.name()),
+                }
+                .into());
+            }
             // The host sent the whole file instead.
             offset = 0;
         }
-    }
-    let expected = if known {
-        Some(file.size)
-    } else {
-        let whole = response.content_length().map(|length| offset + length);
-        if let Some(whole) = whole {
-            meter.grow(whole);
+        let expected = if known {
+            Some(end.map_or(file.size, |end| end + 1))
+        } else {
+            let whole = response.content_length().map(|length| offset + length);
+            if let Some(whole) = whole {
+                meter.grow(whole);
+            }
+            whole
+        };
+        if !started {
+            started = true;
+            if offset > 0 {
+                write_log(log, &format!("continuing at {offset} bytes"));
+            }
+            meter.skip(offset);
+            meter.start_transfer();
         }
-        whole
-    };
-    meter.skip(offset);
-    meter.start_transfer();
+        offset = receive(
+            response,
+            &address.check,
+            part,
+            offset,
+            cancel,
+            meter,
+            on_progress,
+        )?;
+        if known && offset == file.size {
+            return Ok(());
+        }
+        match (expected, &mut pieces) {
+            (Some(expected), _) if offset != expected => {
+                // What arrived is kept, so Retry continues from there.
+                return Err(PreviewError::Network {
+                    detail: format!(
+                        "{} stopped sending after {offset} of {expected} bytes",
+                        host.name()
+                    ),
+                }
+                .into());
+            }
+            (_, Some(pieces)) => pieces.arrived(),
+            (_, None) => return Ok(()),
+        }
+    }
+}
 
+/// Saves an answer's body to `part` from `offset`, decrypting MEGA's, and answers where it ends.
+fn receive(
+    mut response: reqwest::blocking::Response,
+    check: &FileCheck,
+    part: &Path,
+    mut offset: u64,
+    cancel: &CancelToken,
+    meter: &mut Meter,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<u64, Stop> {
     let mut output = OpenOptions::new()
         .create(true)
         .write(true)
@@ -693,7 +765,7 @@ fn fetch(
     output
         .seek(SeekFrom::Start(offset))
         .map_err(|error| file_error(part, &error))?;
-    let mut decryptor = match &address.check {
+    let mut decryptor = match check {
         FileCheck::Mega(key) => Some(key.decryptor(offset)),
         _ => None,
     };
@@ -721,22 +793,10 @@ fn fetch(
         meter.add(count as u64, cancel, on_progress)?;
     }
     output.flush().map_err(|error| file_error(part, &error))?;
-    if let Some(expected) = expected
-        && offset != expected
-    {
-        // What arrived is kept, so Retry continues from there.
-        return Err(PreviewError::Network {
-            detail: format!(
-                "{} stopped sending after {offset} of {expected} bytes",
-                host.name()
-            ),
-        }
-        .into());
-    }
-    Ok(())
+    Ok(offset)
 }
 
-/// Asks `host` for a file from `offset`. A server that can't be reached is asked again at once, twice: a host that
+/// Asks `host` for a file from `offset`, up to the byte `end` when given. A server that can't be reached is asked again at once, twice: a host that
 /// sends requests on to its servers (archive.org) may pick another one. A check only a person can pass is
 /// `PreviewError::BrowserCheck`, as for every request (`hosts::checked`).
 fn send(
@@ -744,6 +804,7 @@ fn send(
     host: Host,
     url: &str,
     offset: u64,
+    end: Option<u64>,
     cancel: &CancelToken,
 ) -> Result<reqwest::blocking::Response, Stop> {
     let mut tries = 0;
@@ -752,8 +813,9 @@ fn send(
             return Err(Stop::Cancelled);
         }
         let mut request = client.get(url);
-        if offset > 0 {
-            request = request.header(RANGE, format!("bytes={offset}-"));
+        if offset > 0 || end.is_some() {
+            let end = end.map_or_else(String::new, |end| end.to_string());
+            request = request.header(RANGE, format!("bytes={offset}-{end}"));
         }
         match debug_log::send(request) {
             Ok(response) => return Ok(hosts::checked(host.name(), response)?),
@@ -1300,7 +1362,7 @@ mod tests {
     }
 
     #[test]
-    fn continues_a_part_file_and_waits_as_long_as_mega_says() {
+    fn continues_a_part_file_and_waits_for_megas_quota() {
         use hosts::mediafire::MediaFireFile;
         use hosts::test_server::{Reply, TestServer};
         let server = TestServer::start(|request| match request.path.as_str() {
@@ -1308,7 +1370,7 @@ mod tests {
                 Reply::new(206, "345").with("Content-Range", "bytes 2-4/5")
             }
             "/file" => Reply::new(200, "12345"),
-            "/quota" => Reply::new(509, "").with("X-MEGA-Time-Left", "5400"),
+            "/quota" => Reply::new(509, "").with("X-MEGA-Time-Left", "600"),
             "/quota-untimed" => Reply::new(509, ""),
             _ => Reply::new(404, "Not found"),
         });
@@ -1334,6 +1396,7 @@ mod tests {
                 &client,
                 host,
                 &address,
+                &mut || panic!("its address works"),
                 &file,
                 &part,
                 None,
@@ -1361,12 +1424,12 @@ mod tests {
             error(Host::Mega, "/quota"),
             PreviewError::WaitBetweenDownloads {
                 site: "MEGA".to_owned(),
-                seconds: 5400
+                seconds: 600
             }
         );
         assert!(matches!(
             error(Host::Mega, "/quota-untimed"),
-            PreviewError::LimitReached { .. }
+            PreviewError::WaitBetweenDownloads { .. }
         ));
         assert!(
             matches!(
@@ -1374,6 +1437,114 @@ mod tests {
                 PreviewError::LimitReached { .. }
             ),
             "only MEGA's own answer says how long"
+        );
+    }
+
+    #[test]
+    fn fetches_megas_file_in_pieces_as_its_quota_allows() {
+        use hosts::test_server::{Reply, TestServer};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::{Arc, Mutex};
+        const MIB: usize = 1024 * 1024;
+        let content: Arc<Vec<u8>> = Arc::new((0..50 * MIB).map(|at| (at / 7) as u8).collect());
+        let quota = Arc::new(AtomicU64::new(42 * MIB as u64 + 5));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let server = {
+            let (content, quota, asked) = (content.clone(), quota.clone(), asked.clone());
+            TestServer::start(move |request| {
+                let range = request.header("range").expect("only ever a piece");
+                let (start, end) = range["bytes=".len()..].split_once('-').unwrap();
+                let (start, end): (usize, usize) = (start.parse().unwrap(), end.parse().unwrap());
+                // The first address works for the first piece only.
+                if request.path == "/old" && start > 0 {
+                    return Reply::new(403, "");
+                }
+                let length = end + 1 - start;
+                let left = quota.load(Ordering::SeqCst);
+                asked
+                    .lock()
+                    .unwrap()
+                    .push((start / MIB, length / MIB, length as u64 <= left));
+                if length as u64 > left {
+                    return Reply::new(509, "");
+                }
+                quota.store(left - length as u64, Ordering::SeqCst);
+                Reply::new(206, &content[start..=end]).with(
+                    "Content-Range",
+                    format!("bytes {start}-{end}/{}", content.len()),
+                )
+            })
+        };
+        let client = hosts::tsundoku_client().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let part = folder.path().join("0.part");
+        let file = RemoteFile {
+            path: PathBuf::from("a.zip"),
+            size: content.len() as u64,
+            source: FileSource::Dropbox(hosts::dropbox::DropboxFile { url: String::new() }),
+        };
+        let address = |path: &str| Address {
+            url: server.url(path),
+            check: FileCheck::None,
+        };
+        let mut renewals = 0;
+        let mut run = |path: &str| {
+            fetch(
+                &client,
+                Host::Mega,
+                &address(path),
+                &mut || {
+                    renewals += 1;
+                    Ok(address("/new"))
+                },
+                &file,
+                &part,
+                None,
+                &CancelToken::new(),
+                &mut Meter::new(file.size, None),
+                &mut None,
+                &mut |_| {},
+            )
+        };
+
+        assert!(matches!(
+            run("/old"),
+            Err(Stop::Failed(DownloadError::YtDlp {
+                error: PreviewError::WaitBetweenDownloads { .. }
+            }))
+        ));
+        assert_eq!(
+            fs::metadata(&part).unwrap().len(),
+            42 * MIB as u64,
+            "what the quota covered is kept"
+        );
+        assert_eq!(
+            std::mem::take(&mut *asked.lock().unwrap()),
+            [
+                (0, 16, true),
+                (16, 32, false),
+                (16, 16, true),
+                (32, 16, false),
+                (32, 8, true),
+                (40, 8, false),
+                (40, 4, false),
+                (40, 2, true),
+                (42, 2, false),
+                (42, 1, false),
+            ]
+        );
+
+        quota.store(100 * MIB as u64, Ordering::SeqCst);
+        assert!(run("/new").is_ok());
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [(42, 8, true)],
+            "it went on from there"
+        );
+        assert!(fs::read(&part).unwrap() == *content, "the whole file");
+        assert_eq!(
+            renewals, 1,
+            "a new address once the first one stopped working"
         );
     }
 
@@ -1482,6 +1653,7 @@ mod onedrive_live {
             &client,
             Host::OneDrive,
             &address,
+            &mut || Ok(file.source.address(&client, &CancelToken::new())?),
             file,
             &part,
             None,
@@ -1624,6 +1796,7 @@ mod host_live {
             &client,
             share.host,
             &address,
+            &mut || Ok(file.source.address(&client, &CancelToken::new())?),
             file,
             &part,
             None,

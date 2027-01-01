@@ -1,8 +1,8 @@
 //! MEGA: links to a file or a shared folder, read through MEGA's JSON API (`g.api.mega.co.nz/cs`). Files and their
 //! names are encrypted. The key is the part of the link after "#", which never leaves the PC: names are decrypted
 //! here, and a file's content as it's saved (AES-128 in counter mode), then checked against the MAC in its key.
-//! Once this connection's transfer quota is used up, MEGA says how long until it frees up (`quota_wait`, and `tl` in
-//! a file's address), and the download waits until then.
+//! MEGA refuses a request for more than this connection's transfer quota has left, so a file is fetched in `Pieces`.
+//! Once the quota is used up (`quota_wait`, or no address for the file), the download waits, then goes on from there.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -47,6 +47,16 @@ pub(super) const FACTS: HostFacts = HostFacts {
 const API: &str = "https://g.api.mega.co.nz/cs";
 /// How many times a request MEGA answers "busy" (-3) is tried again, waiting twice as long each time.
 const RETRIES: u32 = 4;
+/// MEGA's error for a used-up transfer quota, and its download server's status for it.
+const OVER_QUOTA: i64 = -17;
+const OVER_QUOTA_STATUS: u16 = 509;
+/// The longest wait for the quota, in seconds, before asking again: 30 minutes with the minute the queue adds to a wait
+/// a host names.
+const QUOTA_CHECK: u64 = 29 * 60;
+/// The sizes of a file's `Pieces`.
+const FIRST_PIECE: u64 = 16 * 1024 * 1024;
+const LARGEST_PIECE: u64 = 256 * 1024 * 1024;
+const SMALLEST_PIECE: u64 = 1024 * 1024;
 /// MEGA's base64: the URL-safe alphabet without padding. Old links may still carry some.
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::URL_SAFE,
@@ -312,30 +322,71 @@ pub(super) fn address(
     answer.address(&file.key)
 }
 
-/// What MEGA's download server answers once this connection's transfer quota is used up: 509, with the seconds until
-/// it frees up in `X-MEGA-Time-Left`, as MEGA's own SDK reads it. The download then waits until then
-/// (`PreviewError::WaitBetweenDownloads`). `None` for any other answer, or one without a time, which waits as any
-/// used-up limit does.
+/// What MEGA's download server answers when this connection's transfer quota can't cover the bytes asked for: 509,
+/// often with the seconds until the quota frees up in `X-MEGA-Time-Left`, as MEGA's own SDK reads it. `None` for any
+/// other answer.
 pub fn quota_wait(status: StatusCode, headers: &HeaderMap) -> Option<PreviewError> {
-    if status.as_u16() != 509 {
-        return None;
-    }
-    let seconds = headers
-        .get("x-mega-time-left")?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    quota_used_up(seconds)
+    (status.as_u16() == OVER_QUOTA_STATUS).then(|| {
+        quota_used_up(
+            headers
+                .get("x-mega-time-left")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse().ok()),
+        )
+    })
 }
 
-/// The transfer quota used up for `seconds` more, as MEGA says: `None` when it doesn't say (0).
-fn quota_used_up(seconds: u64) -> Option<PreviewError> {
-    (seconds > 0).then(|| PreviewError::WaitBetweenDownloads {
+/// The transfer quota used up, for `seconds` more when MEGA says. Some of it frees up well before the time MEGA
+/// gives, so the download asks again after `QUOTA_CHECK` at the latest.
+fn quota_used_up(seconds: Option<i64>) -> PreviewError {
+    PreviewError::WaitBetweenDownloads {
         site: FACTS.name.to_owned(),
-        seconds,
-    })
+        seconds: seconds
+            .and_then(|seconds| u64::try_from(seconds).ok())
+            .filter(|&seconds| seconds > 0)
+            .map_or(QUOTA_CHECK, |seconds| seconds.min(QUOTA_CHECK)),
+    }
+}
+
+/// How much of a file to ask MEGA for at a time. It refuses a request for more bytes than the transfer quota has left,
+/// so a file is fetched in pieces: each twice as large as the last, since asking takes time, until one is refused, then
+/// smaller ones to use up what's left.
+pub struct Pieces {
+    size: u64,
+    refused: bool,
+}
+
+impl Default for Pieces {
+    fn default() -> Self {
+        Self {
+            size: FIRST_PIECE,
+            refused: false,
+        }
+    }
+}
+
+impl Pieces {
+    /// The last byte to ask for, from `offset`, in a file of `total` bytes.
+    pub fn end(&self, offset: u64, total: u64) -> u64 {
+        offset.saturating_add(self.size).min(total) - 1
+    }
+
+    /// A piece arrived.
+    pub fn arrived(&mut self) {
+        if !self.refused {
+            self.size = (self.size * 2).min(LARGEST_PIECE);
+        }
+    }
+
+    /// The quota didn't cover a piece of `asked` bytes: whether a smaller one is worth asking for.
+    pub fn refuse(&mut self, asked: u64) -> bool {
+        if asked <= SMALLEST_PIECE {
+            return false;
+        }
+        self.refused = true;
+        self.size = (asked / 2).max(SMALLEST_PIECE);
+        true
+    }
 }
 
 #[derive(Deserialize)]
@@ -361,28 +412,17 @@ impl AddressAnswer {
     /// Where the file downloads from now, or why it can't.
     fn address(&self, key: &FileKey) -> Result<Address, PreviewError> {
         // MEGA leaves the address out while this connection's transfer quota is used up, and may say for how long.
-        let used_up = || {
-            self.time_left
-                .and_then(|seconds| u64::try_from(seconds).ok())
-                .and_then(quota_used_up)
-        };
-        if let Some(code) = self.error {
-            return Err(match error_for(code) {
-                PreviewError::LimitReached { site, detail } => {
-                    used_up().unwrap_or(PreviewError::LimitReached { site, detail })
-                }
-                other => other,
-            });
+        if let Some(code) = self.error
+            && code != OVER_QUOTA
+        {
+            return Err(error_for(code));
         }
         match &self.url {
             Some(url) if !url.is_empty() => Ok(Address {
                 url: url.clone(),
                 check: FileCheck::Mega(key.clone()),
             }),
-            _ => Err(used_up().unwrap_or_else(|| PreviewError::LimitReached {
-                site: Host::Mega.name().to_owned(),
-                detail: "MEGA gave no download address".to_owned(),
-            })),
+            _ => Err(quota_used_up(self.time_left)),
         }
     }
 }
@@ -504,7 +544,8 @@ fn error_for(code: i64) -> PreviewError {
         -16 => PreviewError::Unavailable {
             detail: format!("MEGA has taken it down (error {code})"),
         },
-        -4 | -6 | -17 => PreviewError::LimitReached {
+        OVER_QUOTA => quota_used_up(None),
+        -4 | -6 => PreviewError::LimitReached {
             site,
             detail: format!("MEGA error {code}"),
         },

@@ -355,13 +355,16 @@ fn sorts_megas_errors() {
     assert!(
         matches!(error_for(-16), PreviewError::Unavailable { detail } if detail.contains("taken it down"))
     );
-    assert!(matches!(error_for(-17), PreviewError::LimitReached { site, .. } if site == "MEGA"));
+    assert!(matches!(error_for(-4), PreviewError::LimitReached { site, .. } if site == "MEGA"));
+    assert!(
+        matches!(error_for(-17), PreviewError::WaitBetweenDownloads { site, .. } if site == "MEGA")
+    );
     assert!(matches!(error_for(-3), PreviewError::Network { .. }));
     assert!(matches!(error_for(-999), PreviewError::Failed { .. }));
 }
 
 #[test]
-fn waits_as_long_as_mega_says_its_transfer_quota_is_used_up() {
+fn asks_again_for_a_used_up_quota_within_half_an_hour() {
     let key = file_key(FILE_KEY);
     let answer = |json: Value| {
         serde_json::from_value::<AddressAnswer>(json)
@@ -374,20 +377,14 @@ fn waits_as_long_as_mega_says_its_transfer_quota_is_used_up() {
             seconds,
         })
     };
-    assert_eq!(answer(json!({"e": -17, "tl": 4200})), quota(4200));
+    assert_eq!(answer(json!({"e": -17, "tl": 4200})), quota(29 * 60));
     assert_eq!(answer(json!({"s": 5, "tl": 600})), quota(600), "no address");
     for untimed in [
         json!({"e": -17}),
         json!({"e": -17, "tl": 0}),
         json!({"s": 5}),
     ] {
-        assert!(
-            matches!(
-                answer(untimed.clone()),
-                Err(PreviewError::LimitReached { .. })
-            ),
-            "{untimed}"
-        );
+        assert_eq!(answer(untimed.clone()), quota(29 * 60), "{untimed}");
     }
     assert!(
         matches!(
@@ -404,11 +401,40 @@ fn waits_as_long_as_mega_says_its_transfer_quota_is_used_up() {
         headers
     };
     let bandwidth = StatusCode::from_u16(509).unwrap();
-    assert_eq!(quota_wait(bandwidth, &headers(" 3600 ")), quota(3600).err());
-    assert_eq!(quota_wait(bandwidth, &headers("0")), None);
-    assert_eq!(quota_wait(bandwidth, &headers("soon")), None);
-    assert_eq!(quota_wait(bandwidth, &HeaderMap::new()), None);
+    assert_eq!(quota_wait(bandwidth, &headers(" 600 ")), quota(600).err());
+    for value in ["21319", "0", "soon"] {
+        assert_eq!(
+            quota_wait(bandwidth, &headers(value)),
+            quota(29 * 60).err(),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        quota_wait(bandwidth, &HeaderMap::new()),
+        quota(29 * 60).err()
+    );
     assert_eq!(quota_wait(StatusCode::FORBIDDEN, &headers("3600")), None);
+}
+
+#[test]
+fn pieces_grow_until_one_is_refused_then_shrink() {
+    const MIB: u64 = 1024 * 1024;
+    let total = 5_000 * MIB;
+    let mut pieces = Pieces::default();
+    let mut sizes = Vec::new();
+    for _ in 0..6 {
+        sizes.push((pieces.end(0, total) + 1) / MIB);
+        pieces.arrived();
+    }
+    assert_eq!(sizes, [16, 32, 64, 128, 256, 256]);
+    assert_eq!(pieces.end(10, 50), 49, "never past the file's end");
+
+    assert!(pieces.refuse(20 * MIB), "the file's last 20 MiB");
+    pieces.arrived();
+    assert_eq!(pieces.end(0, total) + 1, 10 * MIB, "no longer growing");
+    assert!(pieces.refuse(MIB + 1));
+    assert_eq!(pieces.end(0, total) + 1, MIB);
+    assert!(!pieces.refuse(MIB), "nothing smaller is worth asking for");
 }
 
 #[test]
