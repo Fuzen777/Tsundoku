@@ -230,6 +230,10 @@ pub struct PendingLink {
     /// Alternate mirrors and alias URLs attached to this pending link (`TSUN-121`).
     #[serde(default)]
     pub mirrors: Vec<crate::mirrors::MirrorEntry>,
+    /// For a browser's file, the link the person followed to it, as its page has it: `link` is where it led.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub followed_link: Option<String>,
 }
 
 /// What adding links did.
@@ -856,13 +860,7 @@ impl PendingLinks {
         drop(response);
         let expected_size = (size > 0).then_some(size);
         let video = crate::downloads::video_for_direct(&offer, expected_size);
-        let direct = DirectFile {
-            download_url: offer.url.clone(),
-            file_name: video.title.clone(),
-            expected_size,
-            browser,
-            store_id: offer.store_id,
-        };
+        let direct = DirectFile::offered(&offer, &video.title, expected_size, browser);
         let id = {
             let mut state = lock(&self.state);
             let Contents {
@@ -4315,6 +4313,7 @@ impl PendingLinks {
             cookie_source,
             removed_before,
             mirrors,
+            followed_link: entry.direct.and_then(|direct| direct.followed_link),
         }
     }
 

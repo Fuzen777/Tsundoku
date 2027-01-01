@@ -29,6 +29,7 @@ import {
   buildStyleCss,
   isSiteListed,
   isRestyleTargetTab,
+  linksToMark,
   normalizeHost,
   normalizeRestyleSettings,
   partitionRestyleTabs,
@@ -1252,9 +1253,7 @@ function fromApp(opened, message) {
       if (toast) void notifyConfirmation(ctx?.tabId ?? -1, toast, { afterClose: ctx?.afterClose })
     }
     const updates = {}
-    for (const candidateUrl of [message.url, message.firstUrl, message.page]) {
-      if (shouldScanUrl(candidateUrl)) updates[candidateUrl] = 'downloaded'
-    }
+    for (const link of linksToMark(message)) updates[link] = 'downloaded'
     void broadcastUrlStatuses(ctx?.tabId ?? -1, updates, ctx?.afterClose)
     return
   }
@@ -1726,9 +1725,7 @@ function finalizeTakeDecision(offer, verdict, outcome = { cancelled: false }, { 
   if (cancelled || (browserFinished && verdict?.take === true && verdict?.match === true)) {
     const status = duplicate ? 'downloaded' : 'queued'
     const updates = {}
-    for (const candidateUrl of [offer.url, offer.firstUrl, offer.page]) {
-      if (shouldScanUrl(candidateUrl)) updates[candidateUrl] = status
-    }
+    for (const link of linksToMark(offer)) updates[link] = status
     void broadcastUrlStatuses(confirmContext.tabId ?? -1, updates, confirmContext.afterClose)
   }
   return cancelled

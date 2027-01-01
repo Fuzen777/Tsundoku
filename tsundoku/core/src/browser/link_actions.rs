@@ -57,7 +57,7 @@ pub struct Controlled {
 pub struct FoundLink {
     pub view: LinkView,
     pub controlled: Option<Controlled>,
-    /// Its last download, with its title and address in the history.
+    /// Its last download, with its title, and the address to download it again from.
     pub downloaded: Option<(PastDownload, String, String)>,
 }
 
@@ -124,6 +124,12 @@ pub fn find_link(
     let downloaded = check.known_by.get(url).and_then(|(site, id)| {
         let download = history.last_download(site, id).ok()??;
         let (title, link) = history.title_and_link(site, id).ok()??;
+        // The history has the page a browser file came from: the file's own link is the one on the page.
+        let link = if check.to_files.contains(url) {
+            url.to_owned()
+        } else {
+            link
+        };
         Some((download, title, link))
     });
 
@@ -200,9 +206,13 @@ mod tests {
     }
 
     fn record(history: &History, id: u32, file: &Path) {
+        record_video(history, &work(id), file);
+    }
+
+    fn record_video(history: &History, video: &crate::metadata::VideoInfo, file: &Path) -> i64 {
         history
             .record(
-                &work(id),
+                video,
                 &NewDownload {
                     preset: String::new(),
                     file_path: file.display().to_string(),
@@ -216,7 +226,7 @@ mod tests {
                     rule_details: Default::default(),
                 },
             )
-            .unwrap();
+            .unwrap()
     }
 
     #[test]
@@ -310,6 +320,16 @@ mod tests {
             state(&magnet),
             (LinkView::Torrents, Some((true, 9)), vec![OpenInApp, Resume])
         );
+
+        // A browser file, known in the history by its page: downloaded again from the link on that page.
+        let page = "https://example.com/files";
+        let file = "https://example.com/attachment?id=5";
+        let recorded = record_video(&history, &sample_video("example.com", "b", page), &kept);
+        history.keep_file_link(recorded, file).unwrap();
+        for address in [page, file] {
+            let again = find(address).unwrap().again().unwrap();
+            assert_eq!(again.link.as_deref(), Some(address));
+        }
         assert_eq!(find(&link(7)), None);
         assert_eq!(find(&link(99)), None);
         assert_eq!(find("not a link"), None);

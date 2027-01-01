@@ -9,6 +9,7 @@
 
 mod bridge;
 pub mod extension;
+mod file_link;
 mod frames;
 #[cfg(windows)]
 pub mod helper;
@@ -29,6 +30,7 @@ pub use self::bridge::{
     ExtensionProgressIndicator, ExtensionToast, KnownBrowser, ResolvedTheme, SentImagesOutcome,
     SentLinkOutcome, ShippedExtension, TakeSink, browser_rows, magnet_display_name,
 };
+pub use self::file_link::FileLink;
 #[cfg(windows)]
 pub use self::link_actions::{Controlled, FoundLink, LinkAction, LinkToShow, LinkView, find_link};
 pub use self::look::{HOLD, LeftReason, Look, LookAnswer, REDIRECT_HOLD, client, look};

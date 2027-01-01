@@ -415,6 +415,7 @@ async function main() {
   await browser.command('Target.closeTarget', { targetId: optionsPage.targetId })
   await click(`${base}/file/pasted-direct.zip`)
   await outcome('pasted-direct.zip', 'taken')
+  await invoke('add_pending_links', { links: [`${base}/file/marks-waiting.zip`], packageId: null })
   await go(`${base}/page/marks.html`)
   const marksOnPage = () =>
     besidePage(`
@@ -434,7 +435,11 @@ async function main() {
     return read
   }
   const marked = await waitForMarks((read) => read.states?.waiting === 'pending' && read.shown > 0)
-  check('6c. The page marks what Tsundoku has', marked.states?.waiting === 'pending' && marked.shown > 0 && marked.states.none === null, JSON.stringify(marked))
+  check(
+    '6c. The page marks what Tsundoku has, a file taken from the browser too',
+    marked.states?.waiting === 'pending' && marked.states.done === 'downloaded' && marked.shown > 0 && marked.states.none === null,
+    JSON.stringify(marked),
+  )
 
   const shownOnPage = async (expected) => {
     let read = null
@@ -443,7 +448,7 @@ async function main() {
     }
     return read
   }
-  // What the browser downloads is known by the page it came from, which this one links to.
+  // What the browser downloads is known by its own link and by the page it came from, and this one links to both.
   const popupCounts = await openPopup()
   // Opened again with the page in front, as it asks about the tab that is.
   await popupCounts.evaluate(`location.reload()`)
@@ -453,16 +458,16 @@ async function main() {
       .evaluate(`document.getElementById('restyle-hide-row').hidden ? '' : document.getElementById('restyle-work-count').textContent`)
       .catch(() => '')
   }
-  check('6d. The popup counts the works of the page that are downloaded', counted === '1 of 3 Already Downloaded', counted)
+  check('6d. The popup counts the works of the page that are downloaded', counted === '2 of 4 Already Downloaded', counted)
   await popupCounts.evaluate(`document.getElementById('restyle-hide-site').click()`)
-  const hidden = await shownOnPage('none,pic,waiting')
-  check('6e. Its switch hides those, and only those', hidden === 'none,pic,waiting', hidden)
+  const hidden = await shownOnPage('none,waiting')
+  check('6e. Its switch hides those, and only those', hidden === 'none,waiting', hidden)
   await go('about:blank')
   await go(`${base}/page/marks.html`)
-  const nextTime = await shownOnPage('none,pic,waiting')
+  const nextTime = await shownOnPage('none,waiting')
   await pause(1500)
   const recounted = await popupCounts.evaluate(`document.getElementById('restyle-work-count').textContent`)
-  check('6f. It stays on for the site, and what is hidden still counts', nextTime === 'none,pic,waiting' && recounted === counted, JSON.stringify([nextTime, recounted]))
+  check('6f. It stays on for the site, and what is hidden still counts', nextTime === 'none,waiting' && recounted === counted, JSON.stringify([nextTime, recounted]))
   await browser.command('Target.closeTarget', { targetId: popupCounts.targetId })
   const sitesPage = await browser.open(`chrome-extension://${extensionId}/options.html`)
   await pause(600)
@@ -471,6 +476,25 @@ async function main() {
   await browser.command('Target.closeTarget', { targetId: sitesPage.targetId })
   const back = await shownOnPage('none,pic,waiting,unread')
   check('6g. The options list the site, and Show brings everything back', /127\.0\.0\.1/.test(sites) && back === 'none,pic,waiting,unread', JSON.stringify([sites, back]))
+
+  // Files whose links stay marked once their page is opened again.
+  await go(`${base}/page/files.html`)
+  for (const [id, name] of [['taken', 'marks-taken.zip'], ['moved', 'marks-moved.bin']]) {
+    await page.evaluate(`document.getElementById('${id}').click()`)
+    await outcome(name, 'taken')
+  }
+  // Not through about:blank: the extension closes an empty tab a download leaves.
+  await go(`${base}/page/plain.html`)
+  await go(`${base}/page/files.html`)
+  let fileMarks = null
+  for (const until = Date.now() + 10_000; Date.now() < until && !(fileMarks?.taken && fileMarks.moved); await pause(300)) {
+    fileMarks = await page.evaluate(`Object.fromEntries(['taken', 'moved', 'fifth', 'front'].map((id) => [id, document.getElementById(id)?.getAttribute('data-tsundoku-state') ?? null]))`)
+  }
+  check(
+    "6h. Once its page is opened again, a file's link is marked, also one that redirects, and not the front page",
+    fileMarks?.taken === 'downloaded' && fileMarks.moved === 'downloaded' && fileMarks.fifth === null && fileMarks.front === null,
+    JSON.stringify(fileMarks),
+  )
 
   // Videos -----------------------------------------------------------------------------------------------------------
 
@@ -517,7 +541,7 @@ async function main() {
   let now = older
   for (const until = Date.now() + 20_000; Date.now() < until && now !== expectedExtensionVersion; await pause(300)) now = await version()
   await waitForMarks((read) => read.shown > 0)
-  await page.evaluate(`document.body.insertAdjacentHTML('beforeend', '<p><a id="added" href="/file/take-plain.bin">Added since</a></p>')`)
+  await page.evaluate(`document.body.insertAdjacentHTML('beforeend', '<p><a id="added" href="/file/marks-waiting.zip">Added since</a></p>')`)
   const goesOn = await waitForMarks((read) => read.added === 'pending')
   check('8c. Once its folder has a newer version it loads it, and the open pages go on', older === '0.0.1' && now === expectedExtensionVersion && goesOn.added === 'pending' && goesOn.layers === 1, JSON.stringify([older, now, goesOn]))
 

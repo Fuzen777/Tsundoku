@@ -362,6 +362,10 @@ export function startTestServer() {
     'slow-slot.bin': fileBytes('slow-slot.bin', 512 * 1024),
     'slow-direct.bin': fileBytes('slow-direct.bin', 512 * 1024),
     'marks-slow.bin': fileBytes('marks-slow.bin', 2 * 1024 * 1024),
+    'marks-waiting.zip': makeStoreZip('marks-waiting.txt', 'marks-waiting-ok'),
+    'marks-taken.zip': makeStoreZip('marks-taken.txt', 'marks-taken-ok'),
+    'marks-moved.bin': fileBytes('marks-moved.bin', 24 * 1024),
+    'marks-front.bin': fileBytes('marks-front.bin', 24 * 1024),
     'wait-cookie.bin': fileBytes('wait-cookie.bin', 64 * 1024),
     'small-rule.bin': fileBytes('small-rule.bin', 32 * 1024),
     'leave-me.bin': fileBytes('leave-me.bin', 48 * 1024),
@@ -455,11 +459,29 @@ export function startTestServer() {
           <a id="none" href="/file/never-seen.bin">One I don't</a></p>
           <div><a id="pic" href="/file/pasted-direct.zip"><img src="/page/pic.svg" width="160" height="120" alt=""></a>
           <a id="title" href="/file/pasted-direct.zip?from=title">Its title</a></div>
-          <p><a id="waiting" href="/file/take-plain.bin">One waiting in Pending</a></p>
+          <p><a id="waiting" href="/file/marks-waiting.zip">One waiting in Pending</a></p>
           <p><a id="unread" href="/page/send-me.html">A page that couldn't be read</a></p>
           <p><a id="slow" href="/file/marks-slow.bin">A slow one</a></p>
           <p><a id="post" href="https://www.pixiv.net/en/artworks/424242">A post of 12 images</a></p>
           <p><a id="artist" href="https://www.pixiv.net/en/users/11">An artist</a></p>`)
+      case '/':
+        return sendHtml(res, 200, '<p>The front page.</p>')
+      // Links to files the browser hands over: one with a private query, one that redirects to another address, two that
+      // only differ by their query, and links to this page and to the front page, which files came from too.
+      case '/page/files.html':
+        return sendHtml(res, 200, `<p><a id="taken" href="/file/marks-taken.zip?token=one">A file</a></p>
+          <p><a id="moved" href="/redirect/marks?id=7">One that redirects</a></p>
+          <p><a id="fifth" href="/attachment?id=5">Attachment 5</a></p>
+          <p><a id="sixth" href="/attachment?id=6">Attachment 6</a></p>
+          <p><a id="here" href="/page/files.html">This page</a></p>
+          <p><a id="front" href="/">The front page</a></p>`)
+      case '/redirect/marks':
+        res.writeHead(302, { Location: '/file/marks-moved.bin?sig=marks-secret' })
+        return res.end()
+      case '/attachment': {
+        const name = `attachment-${url.searchParams.get('id')}.bin`
+        return sendAttachment(res, name, fileBytes(name, 24 * 1024))
+      }
       case '/page/members.html':
       case '/page/members-too.html':
         if (cookies.get('session') !== 'members-secret') return sendHtml(res, 403, 'Members only')
@@ -604,6 +626,10 @@ high.m3u8
         return sendAttachment(res, name, files[name], 'application/zip')
       }
       case '/file/plain.bin':
+      case '/file/marks-waiting.zip':
+      case '/file/marks-taken.zip':
+      case '/file/marks-moved.bin':
+      case '/file/marks-front.bin':
       case '/file/take-plain.bin':
       case '/file/small-rule.bin':
       case '/file/leave-me.bin':

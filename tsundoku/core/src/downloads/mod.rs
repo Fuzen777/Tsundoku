@@ -757,6 +757,10 @@ impl DownloadQueue {
             if matches!(item.state, QueueState::Stopped | QueueState::Failed) {
                 runner::shield_temp_files(&temp_folder(item));
             }
+            // Downloaded before the history kept its link (0.4.16).
+            if let (QueueState::Done, Some(result)) = (item.state, &item.result) {
+                keep_file_link(&services.history, item, result.download_id);
+            }
         }
         prune_logs(&services.logs_folder, LOG_LIFETIME);
         let queue = Arc::new_cyclic(|myself| Self {
@@ -1246,12 +1250,19 @@ impl DownloadQueue {
                         store_id: store_id.clone(),
                         ..DirectDetails::default()
                     });
+                    // The link its page has stays the one it was taken from.
+                    let followed_link = item
+                        .direct
+                        .as_ref()
+                        .filter(|direct| direct.browser.is_some())
+                        .map(|direct| direct.link().to_owned());
                     item.direct = Some(DirectFile {
                         download_url: url,
                         file_name,
                         expected_size: Some(size),
                         browser,
                         store_id,
+                        followed_link,
                     });
                     let mut runtime = lock(&self.direct_runtime);
                     if headers.is_empty() {
@@ -1933,6 +1944,7 @@ impl DownloadQueue {
                         }),
                     browser: None,
                     store_id: None,
+                    followed_link: None,
                 }
             });
         let mut mirrors = mirrors;
@@ -2035,13 +2047,7 @@ impl DownloadQueue {
             None => self.folder_by_rules(&video, None, None),
         };
         let file_name = self.rule_file_name(&video, None);
-        let direct = DirectFile {
-            download_url: offer.url,
-            file_name: video.title.clone(),
-            expected_size: Some(size),
-            browser,
-            store_id: offer.store_id,
-        };
+        let direct = DirectFile::offered(&offer, &video.title, Some(size), browser);
         let cookie_source =
             direct_cookie_source(direct.browser.as_deref(), direct.store_id.as_deref());
         let mut item = QueueItem {
@@ -2115,13 +2121,7 @@ impl DownloadQueue {
             None => self.folder_by_rules(&video, None, None),
         };
         let file_name = self.rule_file_name(&video, None);
-        let direct = DirectFile {
-            download_url: offer.url,
-            file_name: video.title.clone(),
-            expected_size,
-            browser,
-            store_id: offer.store_id,
-        };
+        let direct = DirectFile::offered(&offer, &video.title, expected_size, browser);
         let cookie_source =
             direct_cookie_source(direct.browser.as_deref(), direct.store_id.as_deref());
         let mut item = QueueItem {
@@ -2194,13 +2194,7 @@ impl DownloadQueue {
         );
         let moved_path = move_adopted_file(&source_path, &destination)?;
 
-        let direct = DirectFile {
-            download_url: offer.url,
-            file_name: video.title.clone(),
-            expected_size: actual_size,
-            browser,
-            store_id: offer.store_id,
-        };
+        let direct = DirectFile::offered(&offer, &video.title, actual_size, browser);
         let cookie_source =
             direct_cookie_source(direct.browser.as_deref(), direct.store_id.as_deref());
         let mut item = QueueItem {
@@ -4361,6 +4355,7 @@ impl DownloadQueue {
             .map_err(|error| DownloadError::Storage {
                 detail: error.to_string(),
             })?;
+        keep_file_link(&self.history, item, download_id);
         Ok(DownloadResult {
             file_path: download.file_path,
             file_size,
@@ -4485,6 +4480,7 @@ fn apply_mirror_switch(item: &mut QueueItem, target_url: &str) {
             expected_size: (prev_bytes > 0).then_some(prev_bytes),
             browser: None,
             store_id: None,
+            followed_link: None,
         });
     }
 
@@ -4724,6 +4720,24 @@ fn name_after_its_file(video: &mut VideoInfo, files: &[PathBuf]) {
     }
 }
 
+/// Keeps the link a browser's file was taken from with its download in the history, which only names its page. Without
+/// it the link isn't marked on that page, which is no reason to fail the download.
+fn keep_file_link(history: &History, item: &QueueItem, download_id: i64) {
+    let Some(direct) = item
+        .direct
+        .as_ref()
+        .filter(|direct| direct.browser.is_some() || direct.followed_link.is_some())
+    else {
+        return;
+    };
+    if let Err(error) = history.keep_file_link(download_id, direct.link()) {
+        debug_log::write(
+            Area::Downloads,
+            format_args!("#{} its link wasn't kept: {error}", item.id),
+        );
+    }
+}
+
 pub fn video_for_direct(offer: &crate::browser::Offer, size: Option<u64>) -> VideoInfo {
     let site = {
         let host = offer.site();
@@ -4832,6 +4846,7 @@ pub fn video_for_stream(stream: &BrowserStream) -> (VideoInfo, Option<DirectFile
             expected_size: stream.size,
             browser: None,
             store_id: stream.store_id.clone(),
+            followed_link: None,
         })
     } else {
         None
@@ -4999,6 +5014,7 @@ pub(crate) fn video_for_page_file(
         expected_size: None,
         browser,
         store_id: store_id.map(str::to_owned),
+        followed_link: None,
     };
     let video = VideoInfo {
         site: site.clone(),

@@ -541,6 +541,15 @@ const MIGRATIONS: &[&str] = &[
     UPDATE watched_sources SET
         last_found_at = (SELECT MAX(first_seen_at) FROM watched_items WHERE source = watched_sources.id),
         last_worked_at = CASE WHEN last_error IS NULL THEN last_checked_at END;",
+    // 61: the links browser files were taken from, to know them again on their page (`browser::FileLink`; TSUN-232).
+    "CREATE TABLE file_links (
+        video INTEGER NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
+        fingerprint TEXT NOT NULL,
+        address TEXT,
+        PRIMARY KEY (video, fingerprint)
+    ) WITHOUT ROWID;
+    CREATE INDEX idx_file_links_fingerprint ON file_links (fingerprint);
+    CREATE INDEX idx_file_links_address ON file_links (address) WHERE address IS NOT NULL;",
 ];
 
 pub struct Database {

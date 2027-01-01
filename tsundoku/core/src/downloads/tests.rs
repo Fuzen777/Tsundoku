@@ -3954,6 +3954,26 @@ fn take_direct_routes_and_wakes_on_browser_connected() {
             .total,
         1
     );
+    let known = |link: &str| {
+        let link = crate::browser::FileLink::of(link).unwrap();
+        let found = test.history.match_urls(&[], &[link], &[], false).unwrap();
+        found.taken_files.len()
+    };
+    assert_eq!(known("https://example.com/mod/1"), 1, "the link followed");
+    assert_eq!(
+        known("https://files.example.com/patch.zip?token=secret"),
+        0,
+        "not where it led"
+    );
+
+    // One downloaded before its link was kept has it once Tsundoku starts again.
+    test.database
+        .lock()
+        .execute("DELETE FROM file_links", [])
+        .unwrap();
+    assert_eq!(known("https://example.com/mod/1"), 0);
+    let _reopened = test.reopen();
+    assert_eq!(known("https://example.com/mod/1"), 1);
 }
 
 #[test]

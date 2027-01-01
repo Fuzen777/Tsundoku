@@ -7,6 +7,7 @@ use std::hash::Hash;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
+use super::file_link::FileLink;
 use crate::downloads::{DownloadQueue, Hold, QueueItem, QueueState};
 use crate::history::{History, PartlyTaken};
 use crate::listing;
@@ -181,6 +182,9 @@ pub struct PageCheck {
     /// The site and ID the history knows each downloaded link by.
     #[serde(skip)]
     pub(super) known_by: HashMap<String, (String, String)>,
+    /// Those of these links a browser file was taken from, which the history has the page's address for.
+    #[serde(skip)]
+    pub(super) to_files: HashSet<String>,
 }
 
 /// What's in Pending, Downloads and Torrents, by each way a link can name it.
@@ -190,6 +194,8 @@ pub(super) struct Queued {
     site_ids: HashMap<(String, String), LinkMark>,
     exact: HashMap<String, LinkMark>,
     canonical: HashMap<String, LinkMark>,
+    /// The links browser files are taken from, by their fingerprint.
+    file_links: HashMap<String, LinkMark>,
 }
 
 /// Keeps `mark` under `key`, unless what's there wins over it.
@@ -231,6 +237,16 @@ impl Queued {
         self.add_file_url(url, mark);
     }
 
+    /// The link a browser file is taken from.
+    fn add_file_link(&mut self, link: &str, mark: LinkMark) {
+        if let Some(link) = FileLink::of(link) {
+            keep(&mut self.file_links, link.fingerprint, mark);
+            if let Some(address) = link.address {
+                keep(&mut self.canonical, address, mark);
+            }
+        }
+    }
+
     /// An address only the file itself has.
     fn add_file_url(&mut self, url: &str, mark: LinkMark) {
         if let Some(exact) = normalize_exact_url(url) {
@@ -244,6 +260,9 @@ impl Queued {
     pub(super) fn add_pending(&mut self, item: &PendingLink) {
         let mark = LinkMark::of_pending(item.state);
         self.add_url(&item.link, mark);
+        if let Some(link) = &item.followed_link {
+            self.add_file_link(link, mark);
+        }
         if let Some(preview) = &item.preview {
             self.add_video(&preview.video, mark);
         }
@@ -255,13 +274,21 @@ impl Queued {
         };
         self.add_video(&item.video, mark);
         if let Some(direct) = &item.direct {
-            self.add_file_url(&direct.download_url, mark);
+            for link in std::iter::once(&direct.download_url).chain(&direct.followed_link) {
+                self.add_file_link(link, mark);
+            }
         }
     }
 
     fn add_video(&mut self, video: &VideoInfo, mark: LinkMark) {
         self.add_site_id(&video.site, &video.video_id, mark);
-        self.add_url(&video.url, mark);
+        let from_browser = video
+            .direct
+            .as_ref()
+            .is_some_and(|direct| direct.from_browser);
+        if !(from_browser && is_front_page(&video.url)) {
+            self.add_url(&video.url, mark);
+        }
         if let Some(thumbnail) = &video.thumbnail_url {
             self.add_file_url(thumbnail, mark);
         }
@@ -295,6 +322,12 @@ impl Queued {
                     .as_ref()
                     .and_then(|pair| self.site_ids.get(pair)),
             )
+            .chain(
+                candidate
+                    .file_link
+                    .as_ref()
+                    .and_then(|link| self.file_links.get(&link.fingerprint)),
+            )
             .chain(candidate.exact.as_ref().and_then(|url| self.exact.get(url)))
             .chain(
                 candidate
@@ -314,6 +347,7 @@ pub(super) struct Candidate {
     site_id: Option<(String, String)>,
     exact: Option<String>,
     canonical: Option<String>,
+    file_link: Option<FileLink>,
 }
 
 impl Candidate {
@@ -325,6 +359,7 @@ impl Candidate {
             site_id: extract_site_id(raw),
             exact: normalize_exact_url(raw),
             canonical: normalize_canonical_url(raw),
+            file_link: FileLink::of(raw),
         };
         let known = !candidate.hashes.is_empty()
             || candidate.site_id.is_some()
@@ -588,6 +623,13 @@ pub fn normalize_canonical_url(url: &str) -> Option<String> {
     Some(parsed.to_string())
 }
 
+/// Whether a link leads to a site's front page, which the files taken from it don't make a downloaded work.
+fn is_front_page(link: &str) -> bool {
+    Url::parse(link.trim()).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https") && url.path() == "/" && url.query().is_none()
+    })
+}
+
 /// Evaluates `urls` (capped at [`MAX_CHECK_URLS`]) against Tsundoku's History, Pending links, Download Queue, and
 /// Torrents. Unmatched URLs have no status. `Downloaded` always takes precedence over `Queued`.
 pub fn resolve_url_statuses(
@@ -673,8 +715,12 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
 
     let bare_hosts: Vec<String> = candidate_hosts.into_iter().collect();
     let full_url_scan = bare_hosts.len() > MAX_HOST_LIKE_CLAUSES;
+    let file_links: Vec<FileLink> = candidates
+        .iter()
+        .filter_map(|candidate| candidate.file_link.clone())
+        .collect();
     let history_matches = history
-        .match_urls(&requested_site_ids, &bare_hosts, full_url_scan)
+        .match_urls(&requested_site_ids, &file_links, &bare_hosts, full_url_scan)
         .unwrap_or_default();
 
     // Each way a link can name what's downloaded, with the site and ID the history knows it by.
@@ -698,6 +744,15 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         }
     }
 
+    let mut files_by_fingerprint = HashMap::new();
+    let mut files_by_address = HashMap::new();
+    for file in history_matches.taken_files {
+        let known_by = (file.site, file.video_id);
+        if let Some(address) = file.link.address {
+            files_by_address.insert(address, known_by.clone());
+        }
+        files_by_fingerprint.insert(file.link.fingerprint, known_by);
+    }
     let mut downloaded_exact = HashMap::new();
     let mut downloaded_canonical = HashMap::new();
     for row in history_matches.urls {
@@ -705,7 +760,8 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
         if let Some(pair) = extract_site_id(&row.url) {
             downloaded_site_ids.insert(pair, known_by.clone());
         }
-        for url in std::iter::once(&row.url).chain(&row.thumbnail_url) {
+        let page = Some(&row.url).filter(|url| !(row.from_browser && is_front_page(url)));
+        for url in page.into_iter().chain(&row.thumbnail_url) {
             if let Some(exact) = normalize_exact_url(url) {
                 downloaded_exact.insert(exact, known_by.clone());
             }
@@ -714,11 +770,18 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
             }
         }
     }
+    let file_of = |candidate: &Candidate| {
+        let link = candidate.file_link.as_ref()?;
+        files_by_fingerprint
+            .get(&link.fingerprint)
+            .or_else(|| files_by_address.get(link.address.as_ref()?))
+    };
     let downloaded_as = |candidate: &Candidate| {
         candidate
             .site_id
             .as_ref()
             .and_then(|pair| downloaded_site_ids.get(pair))
+            .or_else(|| file_of(candidate))
             .or_else(|| downloaded_exact.get(candidate.exact.as_ref()?))
             .or_else(|| downloaded_canonical.get(candidate.canonical.as_ref()?))
     };
@@ -757,15 +820,27 @@ pub(crate) fn resolve_url_statuses_with_snapshots(
             None if is_downloaded => Some(LinkMark::new(LinkState::Downloaded)),
             None => queued.mark_of(&candidate),
         };
+        let to_file = is_downloaded && file_of(&candidate).is_some();
+        // Two files only their links' queries tell apart are two works.
+        let told_by_query = candidate.file_link.as_ref().is_some_and(|link| {
+            link.address.is_none() && (to_file || queued.file_links.contains_key(&link.fingerprint))
+        });
         let work = known_work.or_else(|| {
             mark?;
-            candidate.canonical.or(candidate.exact)
+            if told_by_query {
+                candidate.exact
+            } else {
+                candidate.canonical.or(candidate.exact)
+            }
         });
         if let Some(work) = work {
             result.works.insert(candidate.raw.clone(), work);
         }
         if let Some(known_by) = known_by {
             result.known_by.insert(candidate.raw.clone(), known_by);
+        }
+        if to_file {
+            result.to_files.insert(candidate.raw.clone());
         }
         if let Some(mark) = mark {
             let status = if is_downloaded {
@@ -951,6 +1026,7 @@ pub(super) mod tests {
             cookie_source: None,
             removed_before: false,
             mirrors: Vec::new(),
+            followed_link: None,
         }
     }
 
@@ -1259,6 +1335,7 @@ pub(super) mod tests {
                     expected_size: None,
                     browser: None,
                     store_id: None,
+                    followed_link: None,
                 }),
                 ..sample_queue_item(
                     1,
@@ -1374,6 +1451,140 @@ pub(super) mod tests {
             work("https://example.com/download.php?file=unmatched.zip"),
             None
         );
+    }
+
+    #[test]
+    fn a_browser_files_own_link_is_known_on_its_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let history = History::new(Arc::clone(&db), dir.path().join("archive.txt")).unwrap();
+        let from = |id: &str, page: &str| VideoInfo {
+            direct: Some(DirectDetails {
+                from_browser: true,
+                page: Some(page.to_owned()),
+                ..DirectDetails::default()
+            }),
+            ..sample_video("example.com", id, page)
+        };
+        let record = |id: &str, page: &str, link: &str| {
+            let download = history
+                .record(
+                    &from(id, page),
+                    &NewDownload {
+                        preset: String::new(),
+                        file_path: dir.path().join(id).display().to_string(),
+                        files: Vec::new(),
+                        file_size: None,
+                        format: None,
+                        downloaded_at: 1,
+                        origin: crate::history::HistoryOrigin::Browser,
+                        kind: DownloadKind::File,
+                        share_paths: Vec::new(),
+                        rule_details: Default::default(),
+                    },
+                )
+                .unwrap();
+            history.keep_file_link(download, link).unwrap();
+            // Downloaded again from the same link: it's kept once.
+            history.keep_file_link(download, link).unwrap();
+        };
+        let page = "https://example.com/mods/1";
+        record("a", page, "https://example.com/get/Brushes.zip?token=one");
+        record("b", page, "https://example.com/attachment?id=5");
+        record("c", "https://example.com/", "https://example.com/Notes.pdf");
+
+        let taken = |id: i64, state: QueueState, page: &str, link: &str, led_to: &str| QueueItem {
+            state,
+            direct: Some(DirectFile {
+                download_url: led_to.to_owned(),
+                file_name: "file.bin".to_owned(),
+                expected_size: None,
+                browser: Some("Zen".to_owned()),
+                store_id: None,
+                followed_link: Some(link.to_owned()),
+            }),
+            ..sample_queue_item(id, from(&format!("q{id}"), page))
+        };
+        let queue = [
+            taken(
+                1,
+                QueueState::Running,
+                "https://www.example.org/",
+                "https://example.org/out/7",
+                "https://cdn.example.net/a1b2?sig=x",
+            ),
+            taken(
+                2,
+                QueueState::Waiting,
+                "https://example.org/files",
+                "https://example.org/attachment?id=8",
+                "https://cdn.example.net/c3d4?sig=y",
+            ),
+        ];
+        let pending = [PendingLink {
+            followed_link: Some("https://example.org/out/9".to_owned()),
+            ..sample_pending(1, "https://cdn.example.net/e5f6?sig=z")
+        }];
+
+        let links = [
+            (
+                "https://example.com/get/Brushes.zip?token=two",
+                Some(LinkState::Downloaded),
+            ),
+            (
+                "http://www.example.com/attachment?id=5#top",
+                Some(LinkState::Downloaded),
+            ),
+            ("https://example.com/attachment?id=6", None),
+            ("https://example.com/Notes.pdf", Some(LinkState::Downloaded)),
+            (page, Some(LinkState::Downloaded)),
+            ("https://example.com/", None),
+            ("https://example.org/out/7", Some(LinkState::Downloading)),
+            (
+                "https://cdn.example.net/a1b2?sig=x",
+                Some(LinkState::Downloading),
+            ),
+            (
+                "https://example.org/attachment?id=8",
+                Some(LinkState::Pending),
+            ),
+            ("https://example.org/attachment?id=9", None),
+            ("https://example.org/files", Some(LinkState::Pending)),
+            ("https://example.org/", None),
+            ("https://example.org/out/9", Some(LinkState::Pending)),
+        ];
+        let asked: Vec<String> = links.iter().map(|(link, _)| (*link).to_owned()).collect();
+        let check = resolve_url_statuses_with_snapshots(&asked, &history, &pending, &queue, &[]);
+        for (link, expected) in links {
+            assert_eq!(
+                check.marks.get(link).map(|mark| mark.state),
+                expected,
+                "{link}"
+            );
+        }
+        assert!(
+            check
+                .to_files
+                .contains("https://example.com/get/Brushes.zip?token=two")
+        );
+        assert!(!check.to_files.contains(page));
+        assert_eq!(
+            check
+                .works
+                .get("http://www.example.com/attachment?id=5#top")
+                .map(String::as_str),
+            Some("https://example.com/attachment?id=5"),
+            "another attachment is another work"
+        );
+        let kept: String = db
+            .lock()
+            .query_row(
+                "SELECT group_concat(coalesce(address, '') || fingerprint) FROM file_links",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!kept.contains("token") && !kept.contains("id=5"), "{kept}");
     }
 
     #[test]

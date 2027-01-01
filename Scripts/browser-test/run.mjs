@@ -757,6 +757,7 @@ async function main() {
           JSON.stringify(Object.entries({ restyleEnabled: true, restyleImages: 'outline', restyleImagesBadge: true, restyleLinks: 'tint', restyleLinksBadge: true }).sort()),
         JSON.stringify(optionsMarked?.value),
       )
+      await invoke('add_pending_links', { links: [`${testServer.base}/file/marks-waiting.zip`], packageId: null })
       // In a tab of its own: Zen hides the empty one it starts with from extensions, so its marks would never change.
       const opened = await remote.send('WebDriver:NewWindow', { type: 'tab', focus: true })
       await remote.send('WebDriver:SwitchToWindow', { handle: opened.handle ?? opened.value?.handle, focus: true })
@@ -995,6 +996,52 @@ async function main() {
         following?.following === 'Following in Tsundoku' && unfollowed?.following === null,
         JSON.stringify([added, following?.following, unfollowed?.following]),
       )
+
+      // 29. Files taken from the browser, whose links stay marked once their page is opened again
+      const clickLink = (id) => remote.send('WebDriver:ExecuteScript', { script: `document.getElementById(arguments[0]).click()`, args: [id] })
+      const fileStates = async () =>
+        (
+          await remote.send('WebDriver:ExecuteScript', {
+            script: `return Object.fromEntries(['taken', 'moved', 'fifth', 'sixth', 'here', 'front'].map((id) => [id, document.getElementById(id)?.getAttribute('data-tsundoku-state') ?? null]))`,
+            args: [],
+          })
+        ).value
+      await go(`${testServer.base}/`)
+      await pause(600)
+      await click(`${testServer.base}/file/marks-front.bin`)
+      const fromFront = await waitForQueue('marks-front.bin', (item) => item.state === 'done')
+      await go(`${testServer.base}/page/files.html`)
+      await pause(600)
+      const taken = [fromFront]
+      for (const [id, name] of [['taken', 'marks-taken.zip'], ['moved', 'marks-moved.bin'], ['fifth', 'attachment-5.bin']]) {
+        await clickLink(id)
+        taken.push(await waitForQueue(name, (item) => item.state === 'done'))
+      }
+      await go(`${testServer.base}/page/files.html`)
+      const expectedStates = { taken: 'downloaded', moved: 'downloaded', fifth: 'downloaded', sixth: null, here: 'downloaded', front: null }
+      let fileMarks = null
+      for (const until = Date.now() + 10_000; Date.now() < until; await pause(300)) {
+        fileMarks = await fileStates()
+        if (JSON.stringify(fileMarks) === JSON.stringify(expectedStates)) break
+      }
+      check(
+        "29a. Once its page is opened again, a file's link is marked, also one that redirects or is told by its query",
+        fileMarks?.taken === 'downloaded' && fileMarks.moved === 'downloaded' && fileMarks.fifth === 'downloaded' && fileMarks.sixth === null,
+        JSON.stringify([fileMarks, taken.map((item) => item?.state)]),
+      )
+      check(
+        '29b. Links to the page files came from are marked, not those to a front page',
+        fileMarks?.here === 'downloaded' && fileMarks.front === null,
+        JSON.stringify(fileMarks),
+      )
+      const askedFor = (address) => testServer.requests.filter((request) => request.path === address).length
+      const addresses = ['/file/marks-taken.zip?token=one', '/page/files.html']
+      const before = addresses.map(askedFor)
+      await pick(await openMenuOf('taken'), 'Download Again')
+      for (const until = Date.now() + 10_000; Date.now() < until && askedFor(addresses[0]) === before[0]; ) await pause(250)
+      await pause(1000)
+      const asked = addresses.map((address, at) => askedFor(address) - before[at])
+      check("29c. Download Again in its badge's menu fetches the file, not its page", asked[0] > 0 && asked[1] === 0, JSON.stringify(asked))
     }
 
     // 19. Check zero .torrent entries leaked into History
@@ -1029,7 +1076,7 @@ async function main() {
     ? fs.readdirSync(dlLogsDir).map((f) => fs.readFileSync(path.join(dlLogsDir, f), 'utf8')).join('\n')
     : ''
   const allLogs = debugText + '\n' + dlText
-  for (const secret of ['s3cr3t-session', 'initial-secret', 'fresh-rotated', 'only-once', 'torrent-once', 'passkey-secret', 'expect=']) {
+  for (const secret of ['s3cr3t-session', 'initial-secret', 'fresh-rotated', 'only-once', 'torrent-once', 'passkey-secret', 'expect=', 'marks-secret']) {
     check(`13. Privacy: logs never contain ${secret}`, !allLogs.includes(secret))
   }
   } finally {

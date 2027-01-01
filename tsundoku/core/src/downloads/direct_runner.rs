@@ -22,7 +22,7 @@ use super::file_answer::{self, NotTheFile};
 use super::file_runner::{BUFFER_SIZE, Meter, bytes_per_second, destination_of, file_error, place};
 use super::runner::{JobOutcome, JobSpec, make_folders, open_log, seconds_since_epoch, write_log};
 use super::{DownloadError, DownloadProgress, DownloadStage};
-use crate::browser::{SentHeader, look};
+use crate::browser::{Offer, SentHeader, look};
 use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::metadata::PreviewError;
@@ -39,6 +39,36 @@ pub struct DirectFile {
     pub expected_size: Option<u64>,
     pub browser: Option<String>,
     pub store_id: Option<String>,
+    /// The link the person followed to it, when that redirected to `download_url`: the one on the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub followed_link: Option<String>,
+}
+
+impl DirectFile {
+    /// The file the browser offers.
+    pub(crate) fn offered(
+        offer: &Offer,
+        file_name: &str,
+        expected_size: Option<u64>,
+        browser: Option<String>,
+    ) -> Self {
+        Self {
+            download_url: offer.url.clone(),
+            file_name: file_name.to_owned(),
+            expected_size,
+            browser,
+            store_id: offer.store_id.clone(),
+            followed_link: offer
+                .redirected()
+                .then(|| offer.first_url.clone())
+                .flatten(),
+        }
+    }
+
+    /// The link to it, as its page has it.
+    pub(crate) fn link(&self) -> &str {
+        self.followed_link.as_deref().unwrap_or(&self.download_url)
+    }
 }
 
 /// Asks the extension connected from `browser` (any, when the download doesn't say which it came from) for fresh cookies
@@ -1482,6 +1512,7 @@ mod tests {
             expected_size,
             browser: browser.map(str::to_owned),
             store_id: None,
+            followed_link: None,
         }
     }
 

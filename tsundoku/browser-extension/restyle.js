@@ -167,6 +167,18 @@ export function shouldScanUrl(url) {
 }
 
 /**
+ * The links a download is known by on a page: its own, before and after any redirect, and its page's, unless that's a
+ * site's front page, which the files taken from it don't make a downloaded work.
+ * @param {{ url?: unknown, firstUrl?: unknown, page?: unknown }} download
+ * @returns {string[]}
+ */
+export function linksToMark({ url, firstUrl, page }) {
+  const links = [url, firstUrl]
+  if (!/^https?:\/\/[^/?#]+\/?(#.*)?$/i.test(String(page ?? '').trim())) links.push(page)
+  return links.filter(shouldScanUrl)
+}
+
+/**
  * Deduplicates `urls` (preserving order) and splits them into batches of at most `size`.
  * @param {readonly (string | null | undefined)[]} urls
  * @param {number} [size]

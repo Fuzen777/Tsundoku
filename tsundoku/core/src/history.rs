@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::atomic_file::write_atomically;
+use crate::browser::FileLink;
 use crate::database::Database;
 use crate::metadata::{FileContents, PostContents, VideoInfo, VideoTag};
 use crate::passwords::Password;
@@ -552,6 +553,14 @@ const VIDEO_COLUMNS: &str =
     "v.id, v.site, v.site_name, v.video_id, v.url, v.title, v.uploader, v.duration_seconds,
     v.upload_date, v.thumbnail_url, v.best_height, v.first_downloaded_at, v.post_images, v.post_videos,
     v.file_count, v.file_bytes";
+/// The columns `HistoryUrl::from_row` reads, of the table `videos v`.
+macro_rules! history_url_columns {
+    () => {
+        "v.url, v.thumbnail_url, v.site, v.video_id, \
+         EXISTS (SELECT 1 FROM downloads b WHERE b.video = v.id AND b.origin = 'browser')"
+    };
+}
+
 macro_rules! download_columns {
     () => {
         "d.id, d.preset, d.file_path, d.file_size, d.format, d.downloaded_at, \
@@ -762,6 +771,19 @@ impl History {
         transaction.commit()?;
         self.write_archive(&connection)?;
         Ok(download_id)
+    }
+
+    /// Keeps the link a download's file was taken from, to know it again on its page.
+    pub fn keep_file_link(&self, download_id: i64, link: &str) -> Result<(), HistoryError> {
+        let Some(link) = FileLink::of(link) else {
+            return Ok(());
+        };
+        self.database.lock().execute(
+            "INSERT OR IGNORE INTO file_links (video, fingerprint, address)
+            SELECT video, ?2, ?3 FROM downloads WHERE id = ?1",
+            params![download_id, link.fingerprint, link.address],
+        )?;
+        Ok(())
     }
 
     /// The latest download of a video, found by its site and ID: the duplicate check.
@@ -2341,10 +2363,12 @@ impl History {
     }
 
     /// Queries the history in batch for downloaded `(site, video_id)` pairs and candidate page/thumbnail URLs
-    /// matching the given hosts (or every downloaded video when `full_url_scan` is set).
+    /// matching the given hosts (or every downloaded video when `full_url_scan` is set), and the files taken from
+    /// `file_links`.
     pub fn match_urls(
         &self,
         site_ids: &[(String, String)],
+        file_links: &[FileLink],
         bare_hosts: &[String],
         full_url_scan: bool,
     ) -> Result<HistoryUrlMatches, HistoryError> {
@@ -2385,12 +2409,46 @@ impl History {
             }
         }
 
+        let mut taken_files = Vec::new();
+        for chunk in file_links.chunks(400) {
+            let places = |count: usize| vec!["?"; count].join(", ");
+            let addresses: Vec<&str> = chunk
+                .iter()
+                .filter_map(|link| link.address.as_deref())
+                .collect();
+            let mut statement = connection.prepare(&format!(
+                "SELECT f.fingerprint, f.address, v.site, v.video_id FROM file_links f JOIN videos v ON v.id = f.video
+                WHERE (f.fingerprint IN ({}) OR f.address IN ({}))
+                    AND EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)",
+                places(chunk.len()),
+                places(addresses.len())
+            ))?;
+            let values = chunk
+                .iter()
+                .map(|link| link.fingerprint.as_str())
+                .chain(addresses);
+            let rows = statement.query_map(params_from_iter(values), |row| {
+                Ok(TakenFile {
+                    link: FileLink {
+                        fingerprint: row.get(0)?,
+                        address: row.get(1)?,
+                    },
+                    site: row.get(2)?,
+                    video_id: row.get(3)?,
+                })
+            })?;
+            for row in rows {
+                taken_files.push(row?);
+            }
+        }
+
         let mut urls = Vec::new();
         if full_url_scan {
-            let mut statement = connection.prepare(
-                "SELECT v.url, v.thumbnail_url, v.site, v.video_id FROM videos v
-                WHERE EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)",
-            )?;
+            let mut statement = connection.prepare(concat!(
+                "SELECT ",
+                history_url_columns!(),
+                " FROM videos v WHERE EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)"
+            ))?;
             let rows = statement.query_map([], HistoryUrl::from_row)?;
             for row in rows {
                 urls.push(row?);
@@ -2410,8 +2468,11 @@ impl History {
             }
             if !conditions.is_empty() {
                 let sql = format!(
-                    "SELECT v.url, v.thumbnail_url, v.site, v.video_id FROM videos v
-                    WHERE ({}) AND EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)",
+                    concat!(
+                        "SELECT ",
+                        history_url_columns!(),
+                        " FROM videos v WHERE ({}) AND EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)"
+                    ),
                     conditions.join(" OR ")
                 );
                 let mut statement = connection.prepare(&sql)?;
@@ -2424,6 +2485,7 @@ impl History {
 
         Ok(HistoryUrlMatches {
             site_ids: matched_site_ids,
+            taken_files,
             urls,
         })
     }
@@ -2491,7 +2553,16 @@ fn counts_in_post(path: &str) -> bool {
 #[derive(Debug, Default)]
 pub struct HistoryUrlMatches {
     pub site_ids: HashSet<(String, String)>,
+    pub taken_files: Vec<TakenFile>,
     pub urls: Vec<HistoryUrl>,
+}
+
+/// The link a downloaded file was taken from, with what the history knows the file by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenFile {
+    pub link: FileLink,
+    pub site: String,
+    pub video_id: String,
 }
 
 /// A downloaded video's or post's addresses, with what the history knows it by.
@@ -2501,6 +2572,8 @@ pub struct HistoryUrl {
     pub thumbnail_url: Option<String>,
     pub site: String,
     pub video_id: String,
+    /// Taken from the browser: `url` is the page it came from.
+    pub from_browser: bool,
 }
 
 impl HistoryUrl {
@@ -2510,6 +2583,7 @@ impl HistoryUrl {
             thumbnail_url: row.get(1)?,
             site: row.get(2)?,
             video_id: row.get(3)?,
+            from_browser: row.get(4)?,
         })
     }
 }

@@ -325,6 +325,7 @@ fn replace_history(database: &Database, backup: &Path) -> Result<(), BackupError
             INSERT INTO main.downloads SELECT * FROM backup.downloads;
             INSERT INTO main.download_files SELECT * FROM backup.download_files;
             INSERT INTO main.download_aliases SELECT * FROM backup.download_aliases;
+            INSERT INTO main.file_links SELECT * FROM backup.file_links;
             DELETE FROM main.past_passwords;
             INSERT INTO main.past_passwords SELECT * FROM backup.past_passwords;
             DELETE FROM main.queue_items WHERE state = 'done';",
@@ -768,7 +769,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_and_restore_preserves_download_aliases() {
+    fn backup_and_restore_keeps_the_links_of_downloads() {
         let test = TestData::new();
         test.add_video("mirrored");
         test.database
@@ -789,16 +790,25 @@ mod tests {
                 [],
             )
             .unwrap();
+        test.database
+            .lock()
+            .execute(
+                "INSERT INTO file_links (video, fingerprint, address)
+                 VALUES ((SELECT id FROM videos WHERE video_id = 'mirrored'), 'f00d', NULL)",
+                [],
+            )
+            .unwrap();
 
         create(&test.data(), &test.backup_path()).unwrap();
         test.database
             .lock()
-            .execute("DELETE FROM download_aliases", [])
+            .execute_batch("DELETE FROM download_aliases; DELETE FROM file_links;")
             .unwrap();
         assert_eq!(test.count("download_aliases"), 0);
 
         restore(&test.data(), &test.backup_path()).unwrap();
         assert_eq!(test.count("download_aliases"), 1);
+        assert_eq!(test.count("file_links"), 1);
         let (url, host_name, checksum): (String, String, Option<String>) = test
             .database
             .lock()

@@ -9,6 +9,7 @@ import {
   describeWorkCount,
   isSiteListed,
   isRestyleTargetTab,
+  linksToMark,
   mergeStatus,
   normalizeHost,
   normalizeRestyleSettings,
@@ -202,6 +203,16 @@ describe("extension restyle helpers", () => {
     expect(twice).toEqual(["www.reddit.com", "x.com"])
 
     expect(toggleListedSite(twice, "WWW.REDDIT.COM", false)).toEqual(["x.com"])
+  })
+
+  it("marks a download's own links and its page, but not a site's front page", () => {
+    const own = { url: "https://cdn.example.com/a.zip?sig=x", firstUrl: "https://example.com/get/1" }
+    const links = [own.url, own.firstUrl]
+    expect(linksToMark({ ...own, page: "https://example.com/mods/1" })).toEqual([...links, "https://example.com/mods/1"])
+    for (const page of ["https://example.com", "https://example.com/", "http://www.example.com/#top", null, undefined]) {
+      expect(linksToMark({ ...own, page })).toEqual(links)
+    }
+    expect(linksToMark({ url: own.url, page: "https://example.com/?p=5" })).toEqual([own.url, "https://example.com/?p=5"])
   })
 
   it("filters scannable URLs, chunks batches, and enforces downloaded > queued precedence", () => {
