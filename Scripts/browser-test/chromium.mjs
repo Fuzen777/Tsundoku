@@ -494,6 +494,19 @@ async function main() {
   const joined = await waitForQueue('host-page.bin', (item) => item.state === 'done')
   check("6g-2. A file host's page sends its link, and its download takes that link's place", sentFromPage === 1 && joined?.state === 'done' && (await sentLinks()).length === 0, JSON.stringify([sentFromPage, joined?.state, (await sentLinks()).length]))
 
+  const startsPage = await browser.open(`chrome-extension://${extensionId}/options.html`)
+  await pause(600)
+  await startsPage.evaluate(`document.querySelector('#host-pages-form input[data-start="buzzheavier"]').click()`)
+  await pause(400)
+  await browser.command('Target.closeTarget', { targetId: startsPage.targetId })
+  for (const id of ['tab0start0file', 'tab0click0file']) {
+    await go(`http://buzzheavier.com:${new URL(base).port}/${id}`)
+    const startedAlone = await waitForQueue(`${id}.bin`, (item) => item.state === 'done', 25_000)
+    await pause(1000)
+    const left = (await invoke('pending_links')).filter((link) => link.link.includes(id)).length
+    check(`6g-3. Past its check, a page's download starts by itself (${id})`, startedAlone?.state === 'done' && left === 0, JSON.stringify([startedAlone?.state, left]))
+  }
+
   // Files whose links stay marked once their page is opened again.
   await go(`${base}/page/files.html`)
   for (const [id, name] of [['taken', 'marks-taken.zip'], ['moved', 'marks-moved.bin']]) {

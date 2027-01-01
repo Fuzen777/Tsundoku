@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FILE_HOSTS, fileHostOf, hostPageAction, hostPageName, normalizeHostPages } from "../browser-extension/hostPages.js"
+import { FILE_HOSTS, fileHostOf, hostPageAction, hostPageName, normalizeHostPages, normalizeHostStarts } from "../browser-extension/hostPages.js"
 
 const FILE_PAGES: [string, string][] = [
   ["mediafire", "https://www.mediafire.com/file/x7k2j9q4zbbwm1n/Pack_v2.zip/file"],
@@ -65,6 +65,12 @@ describe("file host pages", () => {
     expect(hostPageAction({ url, incognito: true }, { mega: "send" })).toBeNull()
     expect(hostPageAction({ url }, { mega: "send" })).toEqual({ action: "send", hostId: "mega", url })
     expect(normalizeHostPages({ mega: "copy", gofile: "off", workupload: "other", unknown: "send" })).toEqual({ mega: "copy" })
+  })
+
+  it("starts downloads only where it can, once turned on", () => {
+    expect(normalizeHostStarts(undefined)).toEqual({})
+    expect(normalizeHostStarts({ buzzheavier: true, mega: true })).toEqual({ buzzheavier: true })
+    expect(normalizeHostStarts({ buzzheavier: "yes" })).toEqual({})
   })
 
   it("names a page by its title, unless that's still the check's", () => {

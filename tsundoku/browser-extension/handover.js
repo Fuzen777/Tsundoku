@@ -21,11 +21,18 @@ import {
   downloadToast,
   isOlderVersion,
   magnetToast,
+  notStartedToast,
   sendLinkToast,
   streamToast,
 } from './confirmations.js'
 import { filePagesIn } from './filePages.js'
-import { HOST_PAGES_STORAGE_KEY, hostPageAction, hostPageName } from './hostPages.js'
+import {
+  HOST_PAGES_STORAGE_KEY,
+  HOST_STARTS_STORAGE_KEY,
+  hostPageAction,
+  hostPageName,
+  normalizeHostStarts,
+} from './hostPages.js'
 import {
   CHECK_CHUNK_SIZE,
   RESTYLE_STORAGE_KEYS,
@@ -1200,39 +1207,67 @@ async function tellFilePages(tabs) {
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.title || changeInfo.status === 'complete') void tellFilePages([tab])
   // Some sites (MEGA) go from one file to the next without loading a page.
-  if (changeInfo.status === 'complete' || (changeInfo.url && tab.status === 'complete')) void openedHostPage(tab)
+  if (changeInfo.status === 'complete' || (changeInfo.url && tab.status === 'complete')) {
+    hostPageTurn = hostPageTurn.then(() => openedHostPage(tab)).catch(() => null)
+  }
 })
-browser.tabs.onRemoved.addListener((tabId) => handledHostPages.delete(tabId))
+browser.tabs.onRemoved.addListener((tabId) => {
+  handledHostPages.delete(tabId)
+  startedHostPages.delete(tabId)
+})
 
+/** One page after the other: a check's page and the file's behind it may load while the link is still being sent. */
+let hostPageTurn = Promise.resolve()
 /** The last file host page each tab did something about, so a page that loads again doesn't do it twice. */
 const handledHostPages = new Map()
+/** The last one each tab started the download of. */
+const startedHostPages = new Map()
 
-/** Copies or sends the link of a file host's page a tab has just opened, as picked for that host (`hostPages.js`).
- * Tsundoku is never started for it, and a link it has already is left alone. */
+/** Copies or sends the link of a file host's page a tab has just opened, as picked for that host (`hostPages.js`), and
+ * starts its download when that was picked too. Tsundoku is never started for it, and a link it has already isn't sent. */
 async function openedHostPage(tab) {
-  const stored = await browser.storage.local.get(HOST_PAGES_STORAGE_KEY)
+  const stored = await browser.storage.local.get([HOST_PAGES_STORAGE_KEY, HOST_STARTS_STORAGE_KEY])
   const page = hostPageAction(tab, stored[HOST_PAGES_STORAGE_KEY])
-  if (!page || handledHostPages.get(tab.id) === page.url || !(await isEnabled())) return
-  if (handledHostPages.get(tab.id) === page.url) return
+  if (!page || !(await isEnabled())) return
+  const isHandled = handledHostPages.get(tab.id) === page.url
   handledHostPages.set(tab.id, page.url)
   const name = hostPageName(tab)
   if (page.action === 'copy') {
+    if (isHandled) return
     const reply = await browser.tabs
       .sendMessage(tab.id, { type: 'tsundokuCopyLink', hostId: page.hostId, url: page.url }, { frameId: 0 })
       .catch(() => null)
     await notifyConfirmation(tab.id, copiedLinkToast({ name, ok: reply?.copied === true }))
     return
   }
+  // The page of a check and the file's have the same address, so this one may load after the link was sent.
+  const mayStart = normalizeHostStarts(stored[HOST_STARTS_STORAGE_KEY])[page.hostId] && startedHostPages.get(tab.id) !== page.url
+  if (isHandled && !mayStart) return
   const known = await checkUrlsQuietly([page.url])
   if (known.offline) {
     // Tried again if the page is loaded once Tsundoku is open.
     handledHostPages.delete(tab.id)
     return
   }
-  if (known.statuses[page.url]) return
-  const reply = await sendLink(page.url, page.url, tab.cookieStoreId ?? null)
-  void pushSentUrlRestyle(tab.id, page.url, reply)
-  if (reply.outcome !== 'alreadyHere') await notifyConfirmation(tab.id, sendLinkToast({ name, target: 'pending', ...reply }))
+  let isWaiting = ['pending', 'needs-you'].includes(known.marks[page.url]?.state)
+  if (!known.statuses[page.url] && !isHandled) {
+    const reply = await sendLink(page.url, page.url, tab.cookieStoreId ?? null)
+    void pushSentUrlRestyle(tab.id, page.url, reply)
+    if (reply.outcome !== 'alreadyHere') void notifyConfirmation(tab.id, sendLinkToast({ name, target: 'pending', ...reply }))
+    isWaiting = reply.ok && reply.outcome !== 'nothing'
+  }
+  if (mayStart && isWaiting) await startHostDownload(tab.id, page, name)
+}
+
+/** Starts the download of a file host's page, for Tsundoku to take. Nothing happens while the page is still its check's. */
+async function startHostDownload(tabId, page, name) {
+  if (!(await currentTake()) || startedHostPages.get(tabId) === page.url) return
+  startedHostPages.set(tabId, page.url)
+  const reply = await browser.tabs
+    .sendMessage(tabId, { type: 'tsundokuStartDownload', hostId: page.hostId }, { frameId: 0 })
+    .catch(() => null)
+  if (!reply?.found) startedHostPages.delete(tabId)
+  else if (!reply.started) await notifyConfirmation(tabId, notStartedToast({ name }))
 }
 
 function fromApp(opened, message) {

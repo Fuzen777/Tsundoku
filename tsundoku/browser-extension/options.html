@@ -231,6 +231,14 @@
         white-space: nowrap;
       }
 
+      .host-start-row {
+        padding: 0 0 10px 14px;
+      }
+
+      .host-start-row[hidden] {
+        display: none;
+      }
+
       /* Most hosts are off: only those that do something stand out. */
       .host-page-row label:has(input[value="off"]:checked) {
         background: var(--color-input-hover);

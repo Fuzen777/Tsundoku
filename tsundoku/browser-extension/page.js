@@ -469,6 +469,41 @@
       }
     }
 
+    /**
+     * Starts the download of a file host's page, for the browser to hand over as if the person had. `found` is false
+     * on any other page, such as its check's, which is never touched.
+     */
+    const startDownload = async (hostId) => {
+      if (hostId !== 'buzzheavier') return { found: false, started: false }
+      const fileId = location.pathname.split('/').filter(Boolean).at(-1) ?? ''
+      // Its Download button, by the address it asks: never an advert's, nor the mirror's.
+      const button = [...document.querySelectorAll('a[hx-get], button[hx-get]')].find((element) => {
+        const asked = new URL(element.getAttribute('hx-get'), location.origin)
+        return asked.origin === location.origin && asked.pathname === `/${fileId}/download` && !asked.searchParams.has('alt')
+      })
+      if (!button) return { found: false, started: false }
+      try {
+        // What the page's own Copy Download Link asks for, without touching the clipboard.
+        const answer = await fetch(new URL(button.getAttribute('hx-get'), location.origin), {
+          headers: { 'HX-Request': 'true' },
+          credentials: 'include',
+          signal: AbortSignal.timeout(15_000),
+        })
+        const address = answer.headers.get('HX-Redirect')
+        if (address && /^https?:$/.test(new URL(address, location.href).protocol)) {
+          // Never put in the page, where an advert may wait for a click.
+          const link = document.createElement('a')
+          link.href = new URL(address, location.href).href
+          link.click()
+          return { found: true, started: true }
+        }
+      } catch {
+        // Its button is pressed instead.
+      }
+      button.click()
+      return { found: true, started: button.isConnected }
+    }
+
     /** Copies without a click, which the clipboard permission allows, asked for when Copy Link is picked. */
     const copyText = async (text) => {
       try {
@@ -495,6 +530,7 @@
       if (message?.type === 'tsundokuCopyLink') {
         return copyText(linkToCopy(message)).then((copied) => ({ copied }))
       }
+      if (message?.type === 'tsundokuStartDownload') return startDownload(message.hostId)
       if (message?.type !== 'tsundokuToast' || !message.toast) return undefined
       return Promise.resolve({ shown: showToast(message.toast) })
     })

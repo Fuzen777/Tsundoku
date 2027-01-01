@@ -7,11 +7,14 @@
 /** Where the choices are kept: `{ [host ID]: 'copy' | 'send' }`, a host without one being off. */
 export const HOST_PAGES_STORAGE_KEY = 'fileHostPages'
 
+/** Hosts whose download also starts once their page's check is passed, when its link is sent: `{ [host ID]: true }`. */
+export const HOST_STARTS_STORAGE_KEY = 'fileHostStarts'
+
 /** @typedef {'off' | 'copy' | 'send'} HostPageAction */
 
 const uuid = /^\/(?:[a-z]{2}\/)?dl?\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i
 
-/** @type {readonly { id: string, name: string, domains: readonly string[], isFilePage: (url: URL) => boolean }[]} */
+/** @type {readonly { id: string, name: string, domains: readonly string[], canStart?: boolean, isFilePage: (url: URL) => boolean }[]} */
 export const FILE_HOSTS = [
   {
     id: 'mediafire',
@@ -34,6 +37,7 @@ export const FILE_HOSTS = [
     id: 'buzzheavier',
     name: 'Buzzheavier',
     domains: ['buzzheavier.com'],
+    canStart: true,
     isFilePage: ({ pathname }) => /^\/(?:f\/)?[a-z0-9]{8,}\/?$/i.test(pathname),
   },
   {
@@ -146,6 +150,20 @@ export function normalizeHostPages(stored) {
     if (action === 'copy' || action === 'send') actions[id] = action
   }
   return actions
+}
+
+/**
+ * The stored hosts whose download starts by itself, with only those that can.
+ * @param {unknown} stored
+ * @returns {Record<string, true>}
+ */
+export function normalizeHostStarts(stored) {
+  /** @type {Record<string, true>} */
+  const starts = {}
+  for (const { id, canStart } of FILE_HOSTS) {
+    if (canStart && /** @type {any} */ (stored)?.[id] === true) starts[id] = true
+  }
+  return starts
 }
 
 /**

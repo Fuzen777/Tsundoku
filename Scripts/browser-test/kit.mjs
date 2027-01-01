@@ -372,6 +372,8 @@ export function startTestServer() {
     'marks-front.bin': fileBytes('marks-front.bin', 24 * 1024),
     'wait-cookie.bin': fileBytes('wait-cookie.bin', 64 * 1024),
     'small-rule.bin': fileBytes('small-rule.bin', 32 * 1024),
+    'tab0start0file.bin': fileBytes('tab0start0file.bin', 48 * 1024),
+    'tab0click0file.bin': fileBytes('tab0click0file.bin', 48 * 1024),
     'host-page.bin': fileBytes('host-page.bin', 48 * 1024),
     'leave-me.bin': fileBytes('leave-me.bin', 48 * 1024),
     'rule-take.bin': fileBytes('rule-take.bin', 48 * 1024),
@@ -487,6 +489,23 @@ export function startTestServer() {
       // Another one, whose file the page gives.
       case '/tab0sent0file':
         return sendHtml(res, 200, `<script>document.title = 'host-page.bin'</script><a id="get" href="http://127.0.0.1:${server.address().port}/file/host-page.bin">Download</a>`)
+      // Shaped as Buzzheavier's: its check first, then the file's page, whose button asks where the file is. The second
+      // one's only answers to its button.
+      case '/tab0start0file':
+      case '/tab0click0file': {
+        const id = url.pathname.slice(1)
+        if (!requests.some((known) => known !== entry && known.path === url.pathname)) {
+          return sendHtml(res, 403, `<script>document.title = 'Just a moment...'; setTimeout(() => location.reload(), 1500)</script>`)
+        }
+        return sendHtml(res, 200, `<script>document.title = '${id}.bin'</script>
+          <a class="advert" href="/file/leave-me.bin">Download File</a>
+          <a id="get" hx-get="/${id}/download?t=once">Download File <span>48KB</span></a>
+          <a hx-get="/${id}/download?t=once&amp;alt=true">Slow? Try mirror 2</a>
+          <script>document.getElementById('get').onclick = () => { location.href = 'http://127.0.0.1:${server.address().port}/file/${id}.bin' }</script>`)
+      }
+      case '/tab0start0file/download':
+        res.writeHead(204, req.headers['hx-request'] === 'true' ? { 'HX-Redirect': `http://127.0.0.1:${server.address().port}/file/tab0start0file.bin` } : {})
+        return res.end()
       case '/file/copied0key01/Copied.zip/file':
         return sendHtml(res, 200, `<script>document.title = 'Copied.zip'</script><a id="downloadButton" href="https://download1.mediafire.com/x/copied0key01/Copied.zip">Download</a>`)
       case '/redirect/marks':
@@ -650,6 +669,8 @@ high.m3u8
       case '/file/rule-take.bin':
       case '/file/look-still.bin':
       case '/file/host-page.bin':
+      case '/file/tab0start0file.bin':
+      case '/file/tab0click0file.bin':
       case '/file/alt-bypass.bin': {
         const name = url.pathname.slice('/file/'.length)
         return sendAttachment(res, name, files[name])

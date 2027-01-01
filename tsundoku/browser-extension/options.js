@@ -9,7 +9,13 @@ import {
   storedRestyleStyle,
   toggleListedSite,
 } from './restyle.js'
-import { FILE_HOSTS, HOST_PAGES_STORAGE_KEY, normalizeHostPages } from './hostPages.js'
+import {
+  FILE_HOSTS,
+  HOST_PAGES_STORAGE_KEY,
+  HOST_STARTS_STORAGE_KEY,
+  normalizeHostPages,
+  normalizeHostStarts,
+} from './hostPages.js'
 import { STREAM_STORAGE_KEYS, normalizeStreamSettings } from './streams.js'
 import {
   FLOATING_VIDEO_STORAGE_KEYS,
@@ -71,6 +77,7 @@ for (const el of document.querySelectorAll('.preview-card [data-state]')) {
 
 let currentPausedSites = []
 let currentHostPages = {}
+let currentHostStarts = {}
 let currentHideSites = []
 let currentStyle = DEFAULT_RESTYLE_STYLE
 let currentHiddenVideoSites = []
@@ -134,6 +141,7 @@ function render(stored) {
   }
 
   currentHostPages = normalizeHostPages(stored?.[HOST_PAGES_STORAGE_KEY])
+  currentHostStarts = normalizeHostStarts(stored?.[HOST_STARTS_STORAGE_KEY])
   renderHostPages()
 
   const settings = normalizeRestyleSettings(stored)
@@ -187,10 +195,36 @@ const HOST_PAGE_CHOICES = [
   ['send', 'Send to Tsundoku'],
 ]
 
+/** The switch under a host whose download can start by itself, shown while its links are sent. */
+function makeHostStartRow(id, name) {
+  const row = document.createElement('label')
+  row.className = 'ts-switch-row host-start-row'
+  const text = document.createElement('span')
+  text.className = 'ts-switch-text'
+  const title = document.createElement('span')
+  title.className = 'ts-switch-title'
+  title.textContent = 'Start the Download Too'
+  const explanation = document.createElement('span')
+  explanation.className = 'ts-switch-desc'
+  explanation.textContent = `Once you've passed ${name}'s check. Needs Take Browser Downloads in Tsundoku.`
+  text.append(title, explanation)
+  const box = document.createElement('span')
+  box.className = 'ts-switch'
+  const input = document.createElement('input')
+  input.type = 'checkbox'
+  input.dataset.start = id
+  const track = document.createElement('span')
+  track.className = 'ts-switch-track'
+  track.setAttribute('aria-hidden', 'true')
+  box.append(input, track)
+  row.append(text, box)
+  return row
+}
+
 /** One row per file host, each with its choice. */
 function makeHostPageRows() {
   const form = document.getElementById('host-pages-form')
-  for (const { id, name } of FILE_HOSTS) {
+  for (const { id, name, canStart } of FILE_HOSTS) {
     const row = document.createElement('div')
     row.className = 'host-page-row'
     const title = document.createElement('span')
@@ -212,12 +246,17 @@ function makeHostPageRows() {
     }
     row.append(title, choices)
     form?.append(row)
+    if (canStart) form?.append(makeHostStartRow(id, name))
   }
 }
 makeHostPageRows()
 
 function renderHostPages() {
-  for (const input of document.querySelectorAll('#host-pages-form input')) {
+  for (const input of document.querySelectorAll('#host-pages-form input[data-start]')) {
+    input.checked = currentHostStarts[input.dataset.start] === true
+    input.closest('.host-start-row').hidden = currentHostPages[input.dataset.start] !== 'send'
+  }
+  for (const input of document.querySelectorAll('#host-pages-form input[type="radio"]')) {
     input.checked = input.value === (currentHostPages[input.name] ?? 'off')
   }
 }
@@ -273,6 +312,7 @@ async function load() {
         ...STREAM_STORAGE_KEYS,
         ...FLOATING_VIDEO_STORAGE_KEYS,
         HOST_PAGES_STORAGE_KEY,
+        HOST_STARTS_STORAGE_KEY,
         APPEARANCE_STORAGE_KEY,
         THEME_OVERRIDE_STORAGE_KEY,
       ])
@@ -304,7 +344,12 @@ addSitesFrom('hide-video-site-input', 'add-hidden-video-site', (host) =>
 )
 
 document.getElementById('host-pages-form')?.addEventListener('change', async (event) => {
-  const { name, value } = event.target
+  const { name, value, checked } = event.target
+  const { start } = event.target.dataset
+  if (start) {
+    await writeStorage({ [HOST_STARTS_STORAGE_KEY]: normalizeHostStarts({ ...currentHostStarts, [start]: checked }) })
+    return
+  }
   const status = document.getElementById('host-pages-status')
   // Copying without a click needs a permission, which the browser only asks for from a click.
   const isAllowed =
@@ -359,6 +404,7 @@ extBrowser?.storage?.onChanged?.addListener((changes, area) => {
       ...STREAM_STORAGE_KEYS,
       ...FLOATING_VIDEO_STORAGE_KEYS,
       HOST_PAGES_STORAGE_KEY,
+      HOST_STARTS_STORAGE_KEY,
       APPEARANCE_STORAGE_KEY,
       THEME_OVERRIDE_STORAGE_KEY,
     ].some((key) => key in changes)

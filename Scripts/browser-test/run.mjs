@@ -1125,6 +1125,28 @@ async function main() {
     await pause(1500)
     check('31d. A file already downloaded is left alone', (await sentLinks()).length === 0)
 
+    // Start the Download Too: once its check is passed, and only then
+    const beforeStarts = testServer.requests.length
+    const hostFile = (id) => `http://buzzheavier.com:${port}/${id}`
+    const startsOn = async () => {
+      await go(`moz-extension://${extUuidValue}/options.html`)
+      await pause(500)
+      const found = await remote.send('WebDriver:FindElement', { using: 'css selector', value: '#host-pages-form input[data-start="buzzheavier"]' })
+      await remote.send('WebDriver:ExecuteScript', { script: `arguments[0].click()`, args: [found.value] })
+      await pause(500)
+    }
+    await startsOn()
+    for (const [letter, id, how] of [['f', 'tab0start0file', "with the address its page's own link gives"], ['g', 'tab0click0file', 'else with its button']]) {
+      await go(hostFile(id))
+      const started = await waitForQueue(`${id}.bin`, (item) => item.state === 'done', 25_000)
+      await pause(1500)
+      const asked = testServer.requests.filter((request) => request.path === `/file/${id}.bin` && !request.fromApp).length
+      const left = (await invoke('pending_links')).filter((link) => link.link.includes(id)).length
+      const items = (await queueItems()).filter((item) => item.video.title.startsWith(id)).length
+      check(`31${letter}. Past its check, a page's download starts by itself, once, ${how}`, started?.state === 'done' && asked === 1 && left === 0 && items === 1, JSON.stringify([started?.state, asked, left, items]))
+    }
+    check("31h. An advert's Download button is never pressed", !testServer.requests.slice(beforeStarts).some((request) => request.path === '/file/leave-me.bin'))
+
     const pickedCopy = await pickForHost('mediafire', 'copy')
     await go(`http://www.mediafire.com:${port}/file/copied0key01/Copied.zip/file`)
     await pause(1500)

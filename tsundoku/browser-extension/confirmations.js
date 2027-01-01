@@ -329,6 +329,22 @@ export function copiedLinkToast({ name, ok }) {
 }
 
 /**
+ * Confirmation payload for a file host page's download that couldn't be started (`hostPages.js`).
+ * @param {{ name: string }} page
+ * @returns {ConfirmationToast}
+ */
+export function notStartedToast({ name }) {
+  return {
+    tone: 'warning',
+    badge: '!',
+    title: "The download didn't start. Click Download on the page.",
+    detail: name,
+    target: 'pending',
+    kind: 'extensionNotice',
+  }
+}
+
+/**
  * Confirmation payload for video stream hand-offs (`Try This Video` / `Send Media to Tsundoku` on `blob:` `<video>`).
  * @param {{
  *   name?: string | null,
