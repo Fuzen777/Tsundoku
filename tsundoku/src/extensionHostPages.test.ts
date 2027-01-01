@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest"
-import { FILE_HOSTS, fileHostOf, hostPageAction, hostPageName, normalizeHostPages, normalizeHostStarts } from "../browser-extension/hostPages.js"
+import {
+  FILE_HOSTS,
+  areHostPagesOn,
+  fileHostOf,
+  hostPageAction,
+  hostPageName,
+  hostPagesSummary,
+  normalizeHostPages,
+  normalizeHostStarts,
+  turnedHostPages,
+} from "../browser-extension/hostPages.js"
 
 const FILE_PAGES: [string, string][] = [
   ["mediafire", "https://www.mediafire.com/file/x7k2j9q4zbbwm1n/Pack_v2.zip/file"],
@@ -61,10 +71,29 @@ describe("file host pages", () => {
   it("does nothing until a host is turned on, and never in a private window", () => {
     const url = "https://mega.nz/file/AbCdEfGh#key"
     expect(hostPageAction({ url }, undefined)).toBeNull()
-    expect(hostPageAction({ url }, { mediafire: "send" })).toBeNull()
-    expect(hostPageAction({ url, incognito: true }, { mega: "send" })).toBeNull()
-    expect(hostPageAction({ url }, { mega: "send" })).toEqual({ action: "send", hostId: "mega", url })
+    expect(hostPageAction({ url }, { fileHostPagesOn: true, fileHostPages: { mediafire: "send" } })).toBeNull()
+    expect(hostPageAction({ url, incognito: true }, { fileHostPagesOn: true, fileHostPages: { mega: "send" } })).toBeNull()
+    expect(hostPageAction({ url }, { fileHostPagesOn: true, fileHostPages: { mega: "send" } })).toEqual({ action: "send", hostId: "mega", url })
     expect(normalizeHostPages({ mega: "copy", gofile: "off", workupload: "other", unknown: "send" })).toEqual({ mega: "copy" })
+  })
+
+  it("is one switch, which sets every host to Send the first time and keeps the choices after", () => {
+    expect(areHostPagesOn({})).toBe(false)
+    expect(areHostPagesOn({ fileHostPages: { mega: "copy" } })).toBe(true)
+    const first = turnedHostPages(true, {})
+    expect(areHostPagesOn(first)).toBe(true)
+    expect(hostPagesSummary(normalizeHostPages(first.fileHostPages))).toBe("15 Send")
+    const url = "https://mega.nz/file/AbCdEfGh#key"
+    const chosen = { fileHostPages: { mega: "copy" } }
+    const off = { ...chosen, ...turnedHostPages(false, chosen) }
+    expect(hostPageAction({ url }, off)).toBeNull()
+    expect({ ...off, ...turnedHostPages(true, off) }).toEqual({ fileHostPagesOn: true, fileHostPages: { mega: "copy" } })
+    expect(turnedHostPages(true, { fileHostPages: {} })).toEqual({ fileHostPagesOn: true })
+  })
+
+  it("sums the choices up", () => {
+    expect(hostPagesSummary({ mediafire: "copy", mega: "send" })).toBe("1 Send, 1 Copy Link, 13 Off")
+    expect(hostPagesSummary({})).toBe("All Off")
   })
 
   it("starts downloads only where it can, once turned on", () => {

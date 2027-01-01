@@ -214,6 +214,80 @@
         border-top: 1px solid var(--color-line);
       }
 
+      .host-pages-hosts {
+        margin-top: 12px;
+        padding-top: 6px;
+        border-top: 1px solid var(--color-line);
+      }
+
+      .fold-heading {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        min-height: 30px;
+        margin-bottom: -6px;
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: none;
+        color: var(--color-fg);
+        font: inherit;
+        font-size: 13px;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .fold-heading:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+
+      .fold-heading svg {
+        flex: none;
+        transition: transform 185ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .fold-heading[aria-expanded="true"] svg {
+        transform: rotate(90deg);
+      }
+
+      .fold-title {
+        font-weight: 600;
+      }
+
+      .fold-summary {
+        font-size: 12px;
+        color: var(--color-fg-secondary);
+      }
+
+      .fold-body {
+        display: grid;
+        grid-template-rows: 0fr;
+        transition: grid-template-rows 150ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .fold-heading[aria-expanded="true"] + .fold-body {
+        grid-template-rows: 1fr;
+        transition-duration: 185ms;
+      }
+
+      .fold-content {
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .fold-content .host-pages {
+        margin-top: 12px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .fold-body,
+        .fold-heading svg {
+          transition: none;
+        }
+      }
+
       .host-page-row {
         display: flex;
         flex-wrap: wrap;
@@ -391,12 +465,33 @@
           <div class="section-block">
             <h2>File Host Pages</h2>
             <section class="ts-card card-pad">
-              <p class="field-hint">
-                What opening a file's or shared folder's page does. Private windows, links already in Tsundoku and a closed
-                Tsundoku are left alone. Links sent wait in Pending, unless Download Right Away is on.
-              </p>
-              <form id="host-pages-form" class="host-pages"></form>
-              <p id="host-pages-status" class="field-hint host-pages-status" role="status" hidden></p>
+              <label class="ts-switch-row" for="host-pages-on">
+                <span class="ts-switch-text">
+                  <span class="ts-switch-title">Act When a File's Page Opens</span>
+                  <span class="ts-switch-desc">
+                    Off by default. Sends or copies the link of a file's or shared folder's page as you open it, on the hosts
+                    you choose. Private windows and links already in Tsundoku are left alone, and a closed Tsundoku stays
+                    closed.
+                  </span>
+                </span>
+                <span class="ts-switch">
+                  <input id="host-pages-on" type="checkbox" />
+                  <span class="ts-switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+              <div id="host-pages-hosts" class="host-pages-hosts" hidden>
+                <button id="host-pages-fold" class="fold-heading" type="button" aria-expanded="false" aria-controls="host-pages-list">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+                  <span class="fold-title">Hosts</span>
+                  <span id="host-pages-summary" class="fold-summary"></span>
+                </button>
+                <div id="host-pages-list" class="fold-body" inert>
+                  <div class="fold-content">
+                    <form id="host-pages-form" class="host-pages"></form>
+                    <p id="host-pages-status" class="field-hint host-pages-status" role="status" hidden></p>
+                  </div>
+                </div>
+              </div>
             </section>
           </div>
 

@@ -1,11 +1,14 @@
 /**
  * What opening a file's page on a file host does, picked per host in the extension's options: nothing (until the person
- * picks otherwise), copy its link, or send it to Tsundoku. Only a page for one file or shared folder counts. Hosts people
+ * turns it on), copy its link, or send it to Tsundoku. Only a page for one file or shared folder counts. Hosts people
  * also browse for other reasons (Google Drive, Dropbox, the Internet Archive…) are left out.
  */
 
 /** Where the choices are kept: `{ [host ID]: 'copy' | 'send' }`, a host without one being off. */
 export const HOST_PAGES_STORAGE_KEY = 'fileHostPages'
+
+/** Whether any of it is on: the one switch over every host. */
+export const HOST_PAGES_ON_STORAGE_KEY = 'fileHostPagesOn'
 
 /** Hosts whose download also starts once their page's check is passed, when its link is sent: `{ [host ID]: true }`. */
 export const HOST_STARTS_STORAGE_KEY = 'fileHostStarts'
@@ -153,6 +156,45 @@ export function normalizeHostPages(stored) {
 }
 
 /**
+ * Whether the switch over every host is on. Choices made before there was one count as turning it on.
+ * @param {Record<string, unknown> | null | undefined} stored What the extension's storage holds.
+ */
+export function areHostPagesOn(stored) {
+  const on = stored?.[HOST_PAGES_ON_STORAGE_KEY]
+  return typeof on === 'boolean' ? on : Object.keys(normalizeHostPages(stored?.[HOST_PAGES_STORAGE_KEY])).length > 0
+}
+
+/**
+ * What to store when the switch is turned: the choices are kept either way, and every host starts on Send the first time.
+ * @param {boolean} on
+ * @param {Record<string, unknown> | null | undefined} stored
+ */
+export function turnedHostPages(on, stored) {
+  const isFirstTime = on && !stored?.[HOST_PAGES_STORAGE_KEY]
+  return {
+    [HOST_PAGES_ON_STORAGE_KEY]: on,
+    ...(isFirstTime ? { [HOST_PAGES_STORAGE_KEY]: Object.fromEntries(FILE_HOSTS.map(({ id }) => [id, 'send'])) } : {}),
+  }
+}
+
+/**
+ * The hosts' choices in a few words, such as "13 Send, 1 Copy Link, 1 Off".
+ * @param {Record<string, 'copy' | 'send'>} actions
+ */
+export function hostPagesSummary(actions) {
+  const count = (action) => FILE_HOSTS.filter(({ id }) => (actions[id] ?? 'off') === action).length
+  if (count('off') === FILE_HOSTS.length) return 'All Off'
+  return [
+    [count('send'), 'Send'],
+    [count('copy'), 'Copy Link'],
+    [count('off'), 'Off'],
+  ]
+    .filter(([hosts]) => hosts > 0)
+    .map(([hosts, label]) => `${hosts} ${label}`)
+    .join(', ')
+}
+
+/**
  * The stored hosts whose download starts by itself, with only those that can.
  * @param {unknown} stored
  * @returns {Record<string, true>}
@@ -167,15 +209,16 @@ export function normalizeHostStarts(stored) {
 }
 
 /**
- * What to do about a tab whose page has just loaded: null for a private window, any other page and a host left off.
+ * What to do about a tab whose page has just loaded: null for a private window, any other page, a host left off and
+ * while the switch over them all is off.
  * @param {{ url?: string, incognito?: boolean }} tab
- * @param {unknown} stored
+ * @param {Record<string, unknown> | null | undefined} stored What the extension's storage holds.
  * @returns {{ action: 'copy' | 'send', hostId: string, url: string } | null}
  */
 export function hostPageAction(tab, stored) {
-  if (!tab?.url || tab.incognito) return null
+  if (!tab?.url || tab.incognito || !areHostPagesOn(stored)) return null
   const host = fileHostOf(tab.url)
-  const action = host && normalizeHostPages(stored)[host.id]
+  const action = host && normalizeHostPages(stored?.[HOST_PAGES_STORAGE_KEY])[host.id]
   return action ? { action, hostId: host.id, url: tab.url } : null
 }
 

@@ -11,10 +11,14 @@ import {
 } from './restyle.js'
 import {
   FILE_HOSTS,
+  HOST_PAGES_ON_STORAGE_KEY,
   HOST_PAGES_STORAGE_KEY,
   HOST_STARTS_STORAGE_KEY,
+  areHostPagesOn,
+  hostPagesSummary,
   normalizeHostPages,
   normalizeHostStarts,
+  turnedHostPages,
 } from './hostPages.js'
 import { STREAM_STORAGE_KEYS, normalizeStreamSettings } from './streams.js'
 import {
@@ -141,6 +145,10 @@ function render(stored) {
   }
 
   currentHostPages = normalizeHostPages(stored?.[HOST_PAGES_STORAGE_KEY])
+  const hostPagesOn = areHostPagesOn(stored)
+  document.getElementById('host-pages-on').checked = hostPagesOn
+  document.getElementById('host-pages-hosts').hidden = !hostPagesOn
+  document.getElementById('host-pages-summary').textContent = hostPagesSummary(currentHostPages)
   currentHostStarts = normalizeHostStarts(stored?.[HOST_STARTS_STORAGE_KEY])
   renderHostPages()
 
@@ -311,6 +319,7 @@ async function load() {
         ...RESTYLE_STORAGE_KEYS,
         ...STREAM_STORAGE_KEYS,
         ...FLOATING_VIDEO_STORAGE_KEYS,
+        HOST_PAGES_ON_STORAGE_KEY,
         HOST_PAGES_STORAGE_KEY,
         HOST_STARTS_STORAGE_KEY,
         APPEARANCE_STORAGE_KEY,
@@ -342,6 +351,20 @@ document.getElementById('reset-video-positions')?.addEventListener('click', asyn
 addSitesFrom('hide-video-site-input', 'add-hidden-video-site', (host) =>
   writeStorage({ floatingVideoHiddenSites: toggleHiddenSite(currentHiddenVideoSites, host, true) }),
 )
+
+document.getElementById('host-pages-on')?.addEventListener('change', async (event) => {
+  const { checked } = event.target
+  const stored = extBrowser?.storage?.local
+    ? await extBrowser.storage.local.get(HOST_PAGES_STORAGE_KEY)
+    : localFallbackStored
+  await writeStorage(turnedHostPages(checked, stored))
+})
+
+document.getElementById('host-pages-fold')?.addEventListener('click', (event) => {
+  const isOpen = event.currentTarget.getAttribute('aria-expanded') !== 'true'
+  event.currentTarget.setAttribute('aria-expanded', String(isOpen))
+  document.getElementById('host-pages-list').inert = !isOpen
+})
 
 document.getElementById('host-pages-form')?.addEventListener('change', async (event) => {
   const { name, value, checked } = event.target
@@ -403,6 +426,7 @@ extBrowser?.storage?.onChanged?.addListener((changes, area) => {
       ...RESTYLE_STORAGE_KEYS,
       ...STREAM_STORAGE_KEYS,
       ...FLOATING_VIDEO_STORAGE_KEYS,
+      HOST_PAGES_ON_STORAGE_KEY,
       HOST_PAGES_STORAGE_KEY,
       HOST_STARTS_STORAGE_KEY,
       APPEARANCE_STORAGE_KEY,

@@ -5393,7 +5393,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku"
-version = "0.4.20"
+version = "0.4.21"
 dependencies = [
  "fuzen-launch",
  "serde_json",
@@ -5430,7 +5430,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-core"
-version = "0.4.20"
+version = "0.4.21"
 dependencies = [
  "aes",
  "base64 0.23.1",

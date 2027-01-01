@@ -1096,9 +1096,31 @@ async function main() {
     const port = new URL(testServer.base).port
     const hostPage = `http://buzzheavier.com:${port}/tab0sent0file`
     const sentLinks = async () => (await invoke('pending_links')).filter((link) => link.link.includes('tab0sent0file'))
-    const pickForHost = async (hostId, action) => {
+    const openHosts = async () => {
       await go(`moz-extension://${extUuidValue}/options.html`)
       await pause(500)
+      await remote.send('WebDriver:ExecuteScript', { script: `document.getElementById('host-pages-fold').click()`, args: [] })
+      await pause(400)
+    }
+    /** Turns the switch over every host, and says what the extension keeps and shows then. */
+    const turnHostPages = async () => {
+      await go(`moz-extension://${extUuidValue}/options.html`)
+      await pause(500)
+      const turned = await remote.send('WebDriver:ExecuteAsyncScript', {
+        script: `
+          const done = arguments[arguments.length - 1];
+          document.getElementById('host-pages-on').click();
+          setTimeout(async () => {
+            const stored = await browser.storage.local.get(['fileHostPagesOn', 'fileHostPages']);
+            const list = document.getElementById('host-pages-list');
+            done({ on: stored.fileHostPagesOn, hosts: Object.values(stored.fileHostPages ?? {}).length, shown: !document.getElementById('host-pages-hosts').hidden, height: list.offsetHeight, says: document.getElementById('host-pages-summary').textContent });
+          }, 600)`,
+        args: [],
+      })
+      return turned.value
+    }
+    const pickForHost = async (hostId, action) => {
+      await openHosts()
       const found = await remote.send('WebDriver:FindElement', { using: 'css selector', value: `#host-pages-form input[name="${hostId}"][value="${action}"]` })
       await remote.send('WebDriver:ElementClick', { id: Object.values(found.value)[0] })
       await pause(500)
@@ -1111,6 +1133,8 @@ async function main() {
     await go(hostPage)
     await pause(1500)
     check('31a. A host left off does nothing', (await sentLinks()).length === 0)
+    const turnedOn = await turnHostPages()
+    check('31a-2. Its switch sets every host to Send, folded away', turnedOn.on === true && turnedOn.hosts === 15 && turnedOn.shown && turnedOn.height === 0 && turnedOn.says === '15 Send', JSON.stringify(turnedOn))
     const pickedSend = await pickForHost('buzzheavier', 'send')
     await go(hostPage)
     for (const until = Date.now() + 10_000; Date.now() < until && (await sentLinks()).length === 0; ) await pause(300)
@@ -1129,8 +1153,7 @@ async function main() {
     const beforeStarts = testServer.requests.length
     const hostFile = (id) => `http://buzzheavier.com:${port}/${id}`
     const startsOn = async () => {
-      await go(`moz-extension://${extUuidValue}/options.html`)
-      await pause(500)
+      await openHosts()
       const found = await remote.send('WebDriver:FindElement', { using: 'css selector', value: '#host-pages-form input[data-start="buzzheavier"]' })
       await remote.send('WebDriver:ExecuteScript', { script: `arguments[0].click()`, args: [found.value] })
       await pause(500)
@@ -1163,7 +1186,21 @@ async function main() {
       JSON.stringify([pickedCopy, copied.value]),
     )
     await pickForHost('mediafire', 'off')
+    const turnedOff = await turnHostPages()
+    await go(hostFile('tab0other0file'))
+    await pause(1500)
+    const sentWhileOff = (await invoke('pending_links')).filter((link) => link.link.includes('tab0other0file')).length
+    const turnedOnAgain = await turnHostPages()
+    check(
+      '31i. Turned off, nothing is sent, and the choices are kept for the next time',
+      turnedOff.on === false && !turnedOff.shown && sentWhileOff === 0 && turnedOnAgain.says === '14 Send, 1 Off',
+      JSON.stringify([turnedOff, sentWhileOff, turnedOnAgain]),
+    )
     if (screenshotsDir) {
+      await remote.send('WebDriver:ExecuteScript', { script: `document.getElementById('host-pages-hosts').scrollIntoView({ block: 'center' })`, args: [] })
+      const folded = await remote.send('WebDriver:TakeScreenshot', { full: false })
+      fs.writeFileSync(path.join(screenshotsDir, 'host-pages-folded.png'), Buffer.from(folded.value, 'base64'))
+      await openHosts()
       await remote.send('WebDriver:ExecuteScript', { script: `document.getElementById('host-pages-form').scrollIntoView({ block: 'center' })`, args: [] })
       const shot = await remote.send('WebDriver:TakeScreenshot', { full: false })
       fs.writeFileSync(path.join(screenshotsDir, 'host-pages.png'), Buffer.from(shot.value, 'base64'))

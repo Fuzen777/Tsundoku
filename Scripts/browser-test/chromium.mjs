@@ -482,7 +482,7 @@ async function main() {
   // A file host's page, turned on in the options. Copy Link isn't tried: the clipboard here may be the PC's.
   const hostsPage = await browser.open(`chrome-extension://${extensionId}/options.html`)
   await pause(600)
-  await hostsPage.evaluate(`document.querySelector('#host-pages-form input[name="buzzheavier"][value="send"]').click()`)
+  await hostsPage.evaluate(`document.getElementById('host-pages-on').click()`)
   await pause(400)
   await browser.command('Target.closeTarget', { targetId: hostsPage.targetId })
   const sentLinks = async () => (await invoke('pending_links')).filter((link) => link.link.includes('tab0sent0file'))

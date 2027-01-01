@@ -27,6 +27,7 @@ import {
 } from './confirmations.js'
 import { filePagesIn } from './filePages.js'
 import {
+  HOST_PAGES_ON_STORAGE_KEY,
   HOST_PAGES_STORAGE_KEY,
   HOST_STARTS_STORAGE_KEY,
   hostPageAction,
@@ -1226,8 +1227,8 @@ const startedHostPages = new Map()
 /** Copies or sends the link of a file host's page a tab has just opened, as picked for that host (`hostPages.js`), and
  * starts its download when that was picked too. Tsundoku is never started for it, and a link it has already isn't sent. */
 async function openedHostPage(tab) {
-  const stored = await browser.storage.local.get([HOST_PAGES_STORAGE_KEY, HOST_STARTS_STORAGE_KEY])
-  const page = hostPageAction(tab, stored[HOST_PAGES_STORAGE_KEY])
+  const stored = await browser.storage.local.get([HOST_PAGES_ON_STORAGE_KEY, HOST_PAGES_STORAGE_KEY, HOST_STARTS_STORAGE_KEY])
+  const page = hostPageAction(tab, stored)
   if (!page || !(await isEnabled())) return
   const isHandled = handledHostPages.get(tab.id) === page.url
   handledHostPages.set(tab.id, page.url)
