@@ -52,6 +52,15 @@ jobs:
           if ($env:INPUT_TAG -and $env:INPUT_TAG -ne "v$version") {
             throw "The tag $env:INPUT_TAG doesn't match the version $version in tsundoku/package.json."
           }
+          # A beta (1.2.0-beta.1) is always a pre-release. GitHub never calls one the latest release, so copies on Stable don't see it.
+          if ($version -notmatch '^\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$') {
+            throw "$version is neither a stable version (1.2.0) nor a beta (1.2.0-beta.1)."
+          }
+          $isBeta = $version.Contains('-beta.')
+          if ($isBeta -and $env:INPUT_TAG -and (Get-Content .release.json -Raw | ConvertFrom-Json).betaChannel -ne $true) {
+            throw "This app has no beta channel: .release.json doesn't set betaChannel to true."
+          }
+          "beta=$($isBeta.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install the UI's packages
@@ -117,7 +126,7 @@ jobs:
           $delimiter = "CHANGES_$([guid]::NewGuid().ToString('N'))"
           Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8 -Value "notes<<$delimiter", $notes, $delimiter
 
-      # Not pre-releases, even for 0.x: the updater reads releases/latest, which skips pre-releases.
+      # A beta is published as a pre-release. Everything else is a normal release, even 0.x: updaters read releases/latest, which skips pre-releases.
       - name: Build and publish the release
         if: ${{ inputs.tag != '' }}
         uses: tauri-apps/tauri-action@v0
@@ -131,7 +140,7 @@ jobs:
           releaseName: Tsundoku ${{ steps.version.outputs.version }}
           releaseBody: ${{ steps.changes.outputs.notes }}
           releaseDraft: false
-          prerelease: false
+          prerelease: ${{ steps.version.outputs.beta }}
           includeUpdaterJson: true
           args: --config src-tauri/tauri.release.conf.json
 
