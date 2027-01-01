@@ -2,11 +2,35 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
-## 0.4.2 - 2026-12-30
+## 0.5.0 - 2027-01-01
+
+### Features
+
+- **Browser Extension for Dia, Chrome, Edge and Vivaldi** - Tsundoku's extension now works in these browsers as it does in Zen: it takes downloads and torrents, sends links and marks pages. **Settings → Browser & Capture** has a row for each browser with its steps, and what needs your sign-in from a closed browser waits, then goes on by itself once it's open. <!-- icon: globe -->
+- **File Host Pages** - Opening a file's page on MediaFire, MEGA, Buzzheavier and 12 other hosts can send its link to Tsundoku or copy it, and on Buzzheavier start the download too. One switch in the extension's options turns it on, and each host can be changed under it. <!-- icon: link -->
+- **Count and Hide Downloaded Works** - The browser extension's popup says how many of a page's works you already downloaded, and one switch hides them on that site until you turn it off. <!-- icon: eye-off -->
+- **A Menu on Every Badge** - Clicking a badge on a web page opens a small menu: **Show in Folder**, **Open in Tsundoku**, **Download Again**, or **Pause**, **Resume** and **Retry** for a download still going. <!-- icon: menu -->
+- **Followed Creators on Web Pages** - Creators you follow in **Feeds** now have a small blue "Following" mark after their name wherever a page links to them. <!-- icon: user-check -->
+- **Posts Downloaded in Part** - On web pages, a post you only took some images from now shows how many, such as "3 / 12", in amber instead of a green check. <!-- icon: images -->
+
+### Improved
+
+- **Removing Unfinished Torrents** - Removing a torrent that isn't finished now deletes its files too, after a second click. Only files ticked in the torrent are ever deleted or written to, so files you already had and left unticked stay as they are. <!-- icon: trash-2 -->
+- **Badges That Say More** - Marks on web pages now show what is happening: a clock for pending, a ring that fills while it downloads, and an amber exclamation mark when a download is paused, failed or needs you. <!-- icon: badge-info -->
+- **Page Restyling That Fits the Page** - A site's popups and menus now cover the marks, badges sit right after a link's text, and a work whose picture is marked no longer gets a second mark on its title. Images and links each have their own style in the extension's options. <!-- icon: palette -->
 
 ### Fixed
 
+- **Large MEGA Files** - A MEGA file larger than your free quota now downloads as far as the quota goes, then continues by itself as more frees up. <!-- icon: cloud-download -->
+- **Downloads Without a Name** - When a site sends an empty file name, a download taken from your browser now gets the name at the end of its address, extension included, instead of "file". <!-- icon: file-check -->
+- **Names of Buzzheavier and Workupload Files** - These files show their name instead of a code as soon as your browser has their page open, or once you pass their check, and your folder rules now use that name. <!-- icon: file-type -->
+- **Browser Downloads Stay Marked** - With Page Restyling on, the link to a file you downloaded from your browser is still marked once you reload its page, and a site's front page is no longer marked because a file came from it. <!-- icon: badge-check -->
+- **Restarted Torrents in History** - A torrent restarted while Tsundoku was still finishing it, such as while its archives were unpacking, now always gets its second download in **History**. <!-- icon: history -->
 - **Steadier Tool Downloads** - When Codeberg or GitHub doesn't answer, Tsundoku tries again by itself, names the site that isn't answering, and keeps your current copy. gallery-dl then updates again about an hour later instead of the next day. <!-- icon: refresh-cw -->
+
+### Upgrading
+
+- **Browser Extension in Zen and Firefox** - Install the new extension file once after updating: **Settings → Browser & Capture** shows it and its steps. <!-- icon: puzzle -->
 
 ## 0.4.0 - 2026-12-30
 
