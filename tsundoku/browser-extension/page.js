@@ -456,8 +456,45 @@
       return true
     }
 
+    /** The link a file host's page gives to copy: MediaFire's Download button's own, any other page's address. */
+    const linkToCopy = ({ hostId, url }) => {
+      const button = hostId === 'mediafire' ? document.querySelector('a#downloadButton') : null
+      if (!button) return url
+      if (/^https?:/i.test(button.href)) return button.href
+      try {
+        const address = atob(button.dataset.scrambledUrl ?? '')
+        return /^https?:/i.test(address) ? address : url
+      } catch {
+        return url
+      }
+    }
+
+    /** Copies without a click, which the clipboard permission allows, asked for when Copy Link is picked. */
+    const copyText = async (text) => {
+      try {
+        await navigator.clipboard.writeText(text)
+        return true
+      } catch {
+        // Refused to a page that isn't in front: the older way isn't.
+      }
+      const put = (event) => {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        event.clipboardData.setData('text/plain', text)
+      }
+      document.addEventListener('copy', put, { capture: true })
+      try {
+        return document.execCommand('copy')
+      } finally {
+        document.removeEventListener('copy', put, { capture: true })
+      }
+    }
+
     showPageToast = showToast
     browser.runtime.onMessage.addListener((message) => {
+      if (message?.type === 'tsundokuCopyLink') {
+        return copyText(linkToCopy(message)).then((copied) => ({ copied }))
+      }
       if (message?.type !== 'tsundokuToast' || !message.toast) return undefined
       return Promise.resolve({ shown: showToast(message.toast) })
     })

@@ -313,6 +313,22 @@ export function sendLinkToast({ name, ok, outcome, error, target }) {
 }
 
 /**
+ * Confirmation payload for a file host page's link copied as the page opened (`hostPages.js`).
+ * @param {{ name: string, ok: boolean }} copied
+ * @returns {ConfirmationToast}
+ */
+export function copiedLinkToast({ name, ok }) {
+  return {
+    tone: ok ? 'success' : 'error',
+    badge: ok ? '✓' : '!',
+    title: ok ? 'Link Copied' : "The link couldn't be copied",
+    detail: name,
+    target: 'pending',
+    kind: 'extensionNotice',
+  }
+}
+
+/**
  * Confirmation payload for video stream hand-offs (`Try This Video` / `Send Media to Tsundoku` on `blob:` `<video>`).
  * @param {{
  *   name?: string | null,

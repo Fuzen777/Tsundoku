@@ -238,7 +238,11 @@ impl TakeSink for QueueTakeSink {
             .queue
             .upgrade()
             .ok_or_else(|| "the download queue is closed".to_owned())?;
-        queue.take_direct(taken).map_err(|error| error.to_string())
+        match self.pending.upgrade() {
+            Some(pending) => pending.take_browser_download(taken),
+            None => queue.take_direct(taken),
+        }
+        .map_err(|error| error.to_string())
     }
 
     fn take_browser_duplicate(
@@ -274,9 +278,11 @@ impl TakeSink for QueueTakeSink {
             .queue
             .upgrade()
             .ok_or_else(|| "the download queue is closed".to_owned())?;
-        queue
-            .adopt_direct(adopted)
-            .map_err(|error| error.to_string())
+        match self.pending.upgrade() {
+            Some(pending) => pending.adopt_browser_download(adopted),
+            None => queue.adopt_direct(adopted),
+        }
+        .map_err(|error| error.to_string())
     }
 
     fn is_valid_torrent(&self, bytes: &[u8]) -> bool {

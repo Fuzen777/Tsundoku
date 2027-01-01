@@ -27,7 +27,7 @@ use ts_rs::TS;
 
 use self::store::PendingStore;
 use crate::browser::{
-    BrowserImageBatch, BrowserStream, MAX_SEND_IMAGES, SentHeader, SentImagesOutcome,
+    BrowserImageBatch, BrowserStream, MAX_SEND_IMAGES, Offer, SentHeader, SentImagesOutcome,
     SentLinkOutcome,
 };
 use crate::browsers::{self, CookieSource};
@@ -36,9 +36,13 @@ use crate::change_notices::{self, ChangeNotices};
 use crate::creator_pictures::Creator;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
-use crate::downloads::{DirectFile, DownloadError, DownloadQueue, TakenDirect, same_browser};
+use crate::downloads::{
+    AdoptedDirect, DirectFile, DownloadError, DownloadQueue, QueueAddOptions, TakenDirect,
+    same_browser,
+};
 use crate::history::History;
 use crate::hosts::page_names::NamedFile;
+use crate::hosts::{Host, windowed};
 use crate::listing::saved::{PendingListingSummary, PendingListings, merge_refresh};
 use crate::listing::{self, Listing, ListingKind};
 use crate::metadata::{self, Fetched, PreviewError, VideoInfo};
@@ -862,6 +866,7 @@ impl PendingLinks {
         let expected_size = (size > 0).then_some(size);
         let video = crate::downloads::video_for_direct(&offer, expected_size);
         let direct = DirectFile::offered(&offer, &video.title, expected_size, browser);
+        let file = windowed::file_offered(&offer);
         let id = {
             let mut state = lock(&self.state);
             let Contents {
@@ -878,6 +883,7 @@ impl PendingLinks {
                         .direct
                         .as_ref()
                         .is_some_and(|existing| existing.download_url == direct.download_url)
+                    || file.as_ref().is_some_and(|file| leads_to(entry, file))
             }) {
                 entry.link = direct.download_url.clone();
                 entry.state = PendingState::Ready;
@@ -953,6 +959,65 @@ impl PendingLinks {
         };
         self.notify();
         Ok(id)
+    }
+
+    /// Gives the queue a download the browser started (`DownloadQueue::take_direct`). One started from the page of a
+    /// file whose link waits here (`windowed::file_offered`) is that link's: it leaves with what was picked for it.
+    pub fn take_browser_download(&self, taken: TakenDirect) -> Result<i64, DownloadError> {
+        let waiting = self.link_offered(&taken.offer);
+        let id = self
+            .queue
+            .take_direct_with(taken, picked_for(waiting.as_ref()))?;
+        self.leave_to_browser(waiting)?;
+        Ok(id)
+    }
+
+    /// The same for a file the browser finished (`DownloadQueue::adopt_direct`).
+    pub fn adopt_browser_download(&self, adopted: AdoptedDirect) -> Result<bool, DownloadError> {
+        let waiting = self.link_offered(&adopted.offer);
+        let was_adopted = self
+            .queue
+            .adopt_direct_with(adopted, picked_for(waiting.as_ref()))?;
+        if was_adopted {
+            self.leave_to_browser(waiting)?;
+        }
+        Ok(was_adopted)
+    }
+
+    /// The link that waits for the file a browser's download is.
+    fn link_offered(&self, offer: &Offer) -> Option<Entry> {
+        let file = windowed::file_offered(offer)?;
+        lock(&self.state)
+            .entries
+            .iter()
+            .find(|entry| leads_to(entry, &file))
+            .cloned()
+    }
+
+    /// Takes out a link whose file the browser started, now in Downloads.
+    fn leave_to_browser(&self, waiting: Option<Entry>) -> Result<(), DownloadError> {
+        let Some(entry) = waiting else {
+            return Ok(());
+        };
+        {
+            let mut state = lock(&self.state);
+            if let Some(active) = state.reading.get(&entry.id) {
+                active.cancel.cancel();
+            }
+            state.entries.retain(|known| known.id != entry.id);
+            self.store.delete(entry.id)?;
+            self.store
+                .forget_removed_entries(std::slice::from_ref(&entry))?;
+        }
+        debug_log::write(
+            Area::Pending,
+            format_args!(
+                "#{} {} started in the browser, sent to Downloads",
+                entry.id, entry.link
+            ),
+        );
+        self.notify();
+        Ok(())
     }
 
     /// Adds a browser-detected video stream (`Try This Video` / `Send Media` on `blob:` `<video>`) to Pending as
@@ -4701,6 +4766,23 @@ fn listing_here_already(
             && other.state == PendingState::NeedsPicking
             && other.cookie_source.as_ref() == cookie_source
             && listing::listing_link(&other.link).is_some_and(|listing| listing.link == page)
+    })
+}
+
+/// Whether a link, not one a browser started already, leads to a known window site's file.
+fn leads_to(entry: &Entry, file: &(Host, String)) -> bool {
+    entry.direct.is_none() && windowed::file_of(&entry.link).as_ref() == Some(file)
+}
+
+/// What was picked for a link, for the browser's download of its file.
+fn picked_for(entry: Option<&Entry>) -> QueueAddOptions {
+    entry.map_or_else(QueueAddOptions::default, |entry| QueueAddOptions {
+        folder: entry.folder.clone(),
+        rule_id: entry.rule_id.clone(),
+        custom_name: entry.custom_name.clone(),
+        package_id: entry.package_id,
+        mirrors: entry.mirrors.clone(),
+        ..QueueAddOptions::default()
     })
 }
 

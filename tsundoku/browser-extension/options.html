@@ -214,6 +214,33 @@
         border-top: 1px solid var(--color-line);
       }
 
+      .host-page-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 14px;
+        padding: 8px 0;
+        border-top: 1px solid var(--color-line);
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--color-fg);
+      }
+
+      .host-page-row label {
+        white-space: nowrap;
+      }
+
+      /* Most hosts are off: only those that do something stand out. */
+      .host-page-row label:has(input[value="off"]:checked) {
+        background: var(--color-input-hover);
+        color: var(--color-fg);
+      }
+
+      .host-pages-status {
+        margin: 10px 0 0;
+      }
+
       .status-ok {
         font-size: 12px;
         font-weight: 500;
@@ -263,7 +290,7 @@
         <img class="brand-icon" src="icon.svg" alt="" />
         <div>
           <h1>Tsundoku Extension Options</h1>
-          <p>Configure appearance, video stream detection, and non-invasive page restyling for links already in Tsundoku.</p>
+          <p>Configure appearance, video stream detection, file host pages, and non-invasive page restyling for links already in Tsundoku.</p>
         </div>
       </header>
 
@@ -350,6 +377,18 @@
                 <button id="add-hidden-video-site" class="ts-btn ts-btn-secondary" type="button">Hide Site</button>
               </div>
               <ul id="hidden-video-sites-list" class="chips-list"></ul>
+            </section>
+          </div>
+
+          <div class="section-block">
+            <h2>File Host Pages</h2>
+            <section class="ts-card card-pad">
+              <p class="field-hint">
+                What opening a file's or shared folder's page does. Private windows, links already in Tsundoku and a closed
+                Tsundoku are left alone. Links sent wait in Pending, unless Download Right Away is on.
+              </p>
+              <form id="host-pages-form" class="host-pages"></form>
+              <p id="host-pages-status" class="field-hint host-pages-status" role="status" hidden></p>
             </section>
           </div>
 

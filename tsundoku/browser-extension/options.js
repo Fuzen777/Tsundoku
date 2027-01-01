@@ -9,6 +9,7 @@ import {
   storedRestyleStyle,
   toggleListedSite,
 } from './restyle.js'
+import { FILE_HOSTS, HOST_PAGES_STORAGE_KEY, normalizeHostPages } from './hostPages.js'
 import { STREAM_STORAGE_KEYS, normalizeStreamSettings } from './streams.js'
 import {
   FLOATING_VIDEO_STORAGE_KEYS,
@@ -69,6 +70,7 @@ for (const el of document.querySelectorAll('.preview-card [data-state]')) {
 }
 
 let currentPausedSites = []
+let currentHostPages = {}
 let currentHideSites = []
 let currentStyle = DEFAULT_RESTYLE_STYLE
 let currentHiddenVideoSites = []
@@ -131,6 +133,9 @@ function render(stored) {
     input.checked = input.value === themeOverride
   }
 
+  currentHostPages = normalizeHostPages(stored?.[HOST_PAGES_STORAGE_KEY])
+  renderHostPages()
+
   const settings = normalizeRestyleSettings(stored)
   currentPausedSites = settings.pausedSites
 
@@ -174,6 +179,47 @@ function render(stored) {
   renderSites('hide-sites-list', settings.hideSites, 'Nothing is hidden anywhere.', 'Show', (host) =>
     writeStorage({ restyleHideSites: toggleListedSite(currentHideSites, host, false) }),
   )
+}
+
+const HOST_PAGE_CHOICES = [
+  ['off', 'Off'],
+  ['copy', 'Copy Link'],
+  ['send', 'Send to Tsundoku'],
+]
+
+/** One row per file host, each with its choice. */
+function makeHostPageRows() {
+  const form = document.getElementById('host-pages-form')
+  for (const { id, name } of FILE_HOSTS) {
+    const row = document.createElement('div')
+    row.className = 'host-page-row'
+    const title = document.createElement('span')
+    title.textContent = name
+    const choices = document.createElement('div')
+    choices.className = 'ts-segmented'
+    choices.setAttribute('role', 'radiogroup')
+    choices.setAttribute('aria-label', name)
+    for (const [value, label] of HOST_PAGE_CHOICES) {
+      const choice = document.createElement('label')
+      const input = document.createElement('input')
+      input.type = 'radio'
+      input.name = id
+      input.value = value
+      const text = document.createElement('span')
+      text.textContent = label
+      choice.append(input, text)
+      choices.append(choice)
+    }
+    row.append(title, choices)
+    form?.append(row)
+  }
+}
+makeHostPageRows()
+
+function renderHostPages() {
+  for (const input of document.querySelectorAll('#host-pages-form input')) {
+    input.checked = input.value === (currentHostPages[input.name] ?? 'off')
+  }
 }
 
 /** Lists sites, each with a button that takes it off the list. */
@@ -226,6 +272,7 @@ async function load() {
         ...RESTYLE_STORAGE_KEYS,
         ...STREAM_STORAGE_KEYS,
         ...FLOATING_VIDEO_STORAGE_KEYS,
+        HOST_PAGES_STORAGE_KEY,
         APPEARANCE_STORAGE_KEY,
         THEME_OVERRIDE_STORAGE_KEY,
       ])
@@ -255,6 +302,22 @@ document.getElementById('reset-video-positions')?.addEventListener('click', asyn
 addSitesFrom('hide-video-site-input', 'add-hidden-video-site', (host) =>
   writeStorage({ floatingVideoHiddenSites: toggleHiddenSite(currentHiddenVideoSites, host, true) }),
 )
+
+document.getElementById('host-pages-form')?.addEventListener('change', async (event) => {
+  const { name, value } = event.target
+  const status = document.getElementById('host-pages-status')
+  // Copying without a click needs a permission, which the browser only asks for from a click.
+  const isAllowed =
+    value !== 'copy' ||
+    !extBrowser?.permissions ||
+    (await extBrowser.permissions.request({ permissions: ['clipboardWrite'] }).catch(() => false))
+  if (status) {
+    status.hidden = isAllowed
+    status.textContent = isAllowed ? '' : 'Copy Link needs your browser to let the extension write to the clipboard.'
+  }
+  if (isAllowed) await writeStorage({ [HOST_PAGES_STORAGE_KEY]: normalizeHostPages({ ...currentHostPages, [name]: value }) })
+  else renderHostPages()
+})
 
 document.getElementById('restyle-enabled')?.addEventListener('change', (event) => {
   void writeStorage({ restyleEnabled: event.target.checked })
@@ -295,6 +358,7 @@ extBrowser?.storage?.onChanged?.addListener((changes, area) => {
       ...RESTYLE_STORAGE_KEYS,
       ...STREAM_STORAGE_KEYS,
       ...FLOATING_VIDEO_STORAGE_KEYS,
+      HOST_PAGES_STORAGE_KEY,
       APPEARANCE_STORAGE_KEY,
       THEME_OVERRIDE_STORAGE_KEY,
     ].some((key) => key in changes)

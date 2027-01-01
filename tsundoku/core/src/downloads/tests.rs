@@ -3266,6 +3266,51 @@ fn a_files_name_known_at_its_check_goes_through_the_rules() {
 }
 
 #[test]
+fn a_browsers_download_takes_the_place_of_the_one_waiting_for_its_check() {
+    let test = Test::new();
+    let id = test.held_for_window();
+    let other = test.held_for_window_as("ijklmnop");
+    let picked = test.folder.path().join("Picked").display().to_string();
+    test.queue.set_folder(id, Some(picked.clone())).unwrap();
+    let page = test.item(id).video.url;
+    let starts = test.times_started(id);
+
+    let taken = test
+        .queue
+        .take_direct(super::TakenDirect {
+            offer: serde_json::from_value(serde_json::json!({
+                "id": "o-check",
+                "via": "headers",
+                "url": "https://f1.workupload.com/download/x",
+                "page": page,
+                "name": "Sample.png",
+                "size": 3,
+            }))
+            .unwrap(),
+            browser: Some("Zen".to_owned()),
+            size: 3,
+            response: None,
+        })
+        .unwrap();
+    assert_eq!(taken, id, "the same row");
+    assert_eq!(test.queue.items().len(), 2);
+    wait_until("it starts", || test.times_started(id) == starts + 1);
+    let job = test.runner.last_job(id);
+    assert!(job.direct.is_some(), "from the address the browser had");
+    assert_eq!(job.folder, Path::new(&picked));
+    assert_eq!(test.item(id).video.title, "Sample.png");
+    assert!(matches!(
+        test.item(other).hold,
+        Some(Hold::BrowserCheck { .. })
+    ));
+    let saved = test.queue.store.load().unwrap();
+    assert_eq!(saved.len(), 2);
+    let saved = saved.iter().find(|item| item.id == id).unwrap();
+    assert!(saved.direct.is_some() && saved.folder == picked);
+    test.cancel_all();
+}
+
+#[test]
 fn a_name_given_by_the_person_stays() {
     let test = Test::new();
     let id = test.held_for_window();

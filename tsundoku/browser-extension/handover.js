@@ -16,6 +16,7 @@ import {
   DEFAULT_ACTION_TITLE,
   UPDATE_BADGE,
   adoptedToast,
+  copiedLinkToast,
   deliverConfirmation,
   downloadToast,
   isOlderVersion,
@@ -24,6 +25,7 @@ import {
   streamToast,
 } from './confirmations.js'
 import { filePagesIn } from './filePages.js'
+import { HOST_PAGES_STORAGE_KEY, hostPageAction, hostPageName } from './hostPages.js'
 import {
   CHECK_CHUNK_SIZE,
   RESTYLE_STORAGE_KEYS,
@@ -1197,7 +1199,41 @@ async function tellFilePages(tabs) {
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.title || changeInfo.status === 'complete') void tellFilePages([tab])
+  // Some sites (MEGA) go from one file to the next without loading a page.
+  if (changeInfo.status === 'complete' || (changeInfo.url && tab.status === 'complete')) void openedHostPage(tab)
 })
+browser.tabs.onRemoved.addListener((tabId) => handledHostPages.delete(tabId))
+
+/** The last file host page each tab did something about, so a page that loads again doesn't do it twice. */
+const handledHostPages = new Map()
+
+/** Copies or sends the link of a file host's page a tab has just opened, as picked for that host (`hostPages.js`).
+ * Tsundoku is never started for it, and a link it has already is left alone. */
+async function openedHostPage(tab) {
+  const stored = await browser.storage.local.get(HOST_PAGES_STORAGE_KEY)
+  const page = hostPageAction(tab, stored[HOST_PAGES_STORAGE_KEY])
+  if (!page || handledHostPages.get(tab.id) === page.url || !(await isEnabled())) return
+  if (handledHostPages.get(tab.id) === page.url) return
+  handledHostPages.set(tab.id, page.url)
+  const name = hostPageName(tab)
+  if (page.action === 'copy') {
+    const reply = await browser.tabs
+      .sendMessage(tab.id, { type: 'tsundokuCopyLink', hostId: page.hostId, url: page.url }, { frameId: 0 })
+      .catch(() => null)
+    await notifyConfirmation(tab.id, copiedLinkToast({ name, ok: reply?.copied === true }))
+    return
+  }
+  const known = await checkUrlsQuietly([page.url])
+  if (known.offline) {
+    // Tried again if the page is loaded once Tsundoku is open.
+    handledHostPages.delete(tab.id)
+    return
+  }
+  if (known.statuses[page.url]) return
+  const reply = await sendLink(page.url, page.url, tab.cookieStoreId ?? null)
+  void pushSentUrlRestyle(tab.id, page.url, reply)
+  if (reply.outcome !== 'alreadyHere') await notifyConfirmation(tab.id, sendLinkToast({ name, target: 'pending', ...reply }))
+}
 
 function fromApp(opened, message) {
   if (typeof message.replyTo === 'string') {

@@ -840,6 +840,69 @@ fn a_tab_names_a_link_whose_page_hides_its_files_name() {
     );
 }
 
+/// What the browser started on `page`, from `url`.
+fn started_on(page: &str, url: &str, name: &str) -> TakenDirect {
+    TakenDirect {
+        offer: serde_json::from_value(serde_json::json!({
+            "id": format!("o-{name}"),
+            "via": "headers",
+            "url": url,
+            "page": page,
+            "name": name,
+            "size": 3,
+        }))
+        .unwrap(),
+        browser: Some("Zen".to_owned()),
+        size: 3,
+        response: None,
+    }
+}
+
+#[test]
+fn a_download_started_on_a_waiting_links_page_is_that_links() {
+    let test = Test::new();
+    test.queue.set_paused(true).unwrap();
+    let (link, other) = (
+        "https://buzzheavier.com/f/pending0taken",
+        "https://buzzheavier.com/pending0stays",
+    );
+    let host = crate::hosts::Host::of(link).unwrap();
+    for link in [link, other] {
+        let share = crate::hosts::windowed::share(host, link);
+        test.reader.answer(link, Ok(fetched(share.video_info())));
+    }
+    test.add(&[link, other]);
+    test.wait_until_read(link);
+    test.wait_until_read(other);
+    let picked = test._folder.path().join("Picked").display().to_string();
+    let id = test.link(link).unwrap().id;
+    test.links.set_folder(id, Some(picked.clone())).unwrap();
+
+    // An advert's download from the same page isn't the file.
+    let page = "https://buzzheavier.com/pending0taken";
+    let advert = started_on(page, "https://ads.example.com/setup.exe", "setup.exe");
+    test.links.take_browser_download(advert).unwrap();
+    assert!(test.link(link).is_some());
+
+    let file = started_on(page, "https://dl.buzzheavier.com/x?v=secret", "Pack.zip");
+    let taken = test.links.take_browser_download(file).unwrap();
+    assert!(test.link(link).is_none(), "one row, now in Downloads");
+    assert!(test.link(other).is_some());
+    let items = test.queue.items();
+    let item = items.iter().find(|item| item.id == taken).unwrap();
+    assert_eq!(item.video.title, "Pack.zip");
+    assert_eq!(
+        (item.folder.as_str(), item.folder_chosen),
+        (picked.as_str(), true)
+    );
+    assert!(item.direct.is_some());
+    assert_eq!(items.len(), 2);
+    assert!(
+        test.reopen().list().iter().all(|known| known.link != link),
+        "gone after a restart too"
+    );
+}
+
 #[test]
 fn starting_a_read_link_puts_it_in_the_queue() {
     let test = Test::new();

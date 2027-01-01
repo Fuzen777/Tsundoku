@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use reqwest::Url;
 
 use super::{FileSource, Host, RemoteFile, Share, page_names, percent_decode, safe_name};
+use crate::browser::Offer;
 use crate::metadata::{PreviewError, VideoInfo};
 
 /// A link's file, as the window opens it.
@@ -105,6 +106,24 @@ pub(crate) fn share(host: Host, link: &str) -> Share {
             }),
         }],
     }
+}
+
+/// The known window site's file `link` leads to, by its host and its ID there.
+pub(crate) fn file_of(link: &str) -> Option<(Host, String)> {
+    let host = Host::of(link)?;
+    Some((host, host.window_link(link)?.id))
+}
+
+/// The known window site's file a person's own browser started to download from its page. An advert's download from the
+/// same page isn't: the file comes from the site itself, or has the name its tab shows.
+pub(crate) fn file_offered(offer: &Offer) -> Option<(Host, String)> {
+    let (host, id) = file_of(offer.page.as_deref()?)?;
+    let from_site = [Some(&offer.url), offer.first_url.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|address| Host::of(address) == Some(host));
+    let named = page_names::name_of(host, &id).is_some_and(|name| name == safe_name(&offer.name));
+    (from_site || named).then_some((host, id))
 }
 
 /// A page's address as the UI shows a link not read yet: "buzzheavier.com/gdu0wp25j61a".

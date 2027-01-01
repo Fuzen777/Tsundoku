@@ -68,6 +68,8 @@ async function openBrowser(env) {
       `--user-data-dir=${profile}`,
       '--window-size=1280,900',
       '--no-first-run',
+      // The file host's page of test 6g-2 is the test server's: nothing is asked of the real one.
+      '--host-resolver-rules=MAP buzzheavier.com 127.0.0.1',
       'about:blank',
     ],
     { env, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] },
@@ -476,6 +478,21 @@ async function main() {
   await browser.command('Target.closeTarget', { targetId: sitesPage.targetId })
   const back = await shownOnPage('none,pic,waiting,unread')
   check('6g. The options list the site, and Show brings everything back', /127\.0\.0\.1/.test(sites) && back === 'none,pic,waiting,unread', JSON.stringify([sites, back]))
+
+  // A file host's page, turned on in the options. Copy Link isn't tried: the clipboard here may be the PC's.
+  const hostsPage = await browser.open(`chrome-extension://${extensionId}/options.html`)
+  await pause(600)
+  await hostsPage.evaluate(`document.querySelector('#host-pages-form input[name="buzzheavier"][value="send"]').click()`)
+  await pause(400)
+  await browser.command('Target.closeTarget', { targetId: hostsPage.targetId })
+  const sentLinks = async () => (await invoke('pending_links')).filter((link) => link.link.includes('tab0sent0file'))
+  await go(`http://buzzheavier.com:${new URL(base).port}/tab0sent0file`)
+  for (const until = Date.now() + 10_000; Date.now() < until && (await sentLinks()).length === 0; ) await pause(300)
+  const sentFromPage = (await sentLinks()).length
+  await pause(1000)
+  await page.evaluate(`document.getElementById('get').click()`)
+  const joined = await waitForQueue('host-page.bin', (item) => item.state === 'done')
+  check("6g-2. A file host's page sends its link, and its download takes that link's place", sentFromPage === 1 && joined?.state === 'done' && (await sentLinks()).length === 0, JSON.stringify([sentFromPage, joined?.state, (await sentLinks()).length]))
 
   // Files whose links stay marked once their page is opened again.
   await go(`${base}/page/files.html`)

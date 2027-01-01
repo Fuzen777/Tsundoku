@@ -372,6 +372,7 @@ export function startTestServer() {
     'marks-front.bin': fileBytes('marks-front.bin', 24 * 1024),
     'wait-cookie.bin': fileBytes('wait-cookie.bin', 64 * 1024),
     'small-rule.bin': fileBytes('small-rule.bin', 32 * 1024),
+    'host-page.bin': fileBytes('host-page.bin', 48 * 1024),
     'leave-me.bin': fileBytes('leave-me.bin', 48 * 1024),
     'rule-take.bin': fileBytes('rule-take.bin', 48 * 1024),
     'look-still.bin': fileBytes('look-still.bin', 48 * 1024),
@@ -483,6 +484,11 @@ export function startTestServer() {
       case '/tab0named0file':
       case FILE_PAGE:
         return sendHtml(res, 200, `<script>document.title = 'Just a moment...'; setTimeout(() => { document.title = '${FILE_PAGE_TITLE}' }, 700)</script>`)
+      // Another one, whose file the page gives.
+      case '/tab0sent0file':
+        return sendHtml(res, 200, `<script>document.title = 'host-page.bin'</script><a id="get" href="http://127.0.0.1:${server.address().port}/file/host-page.bin">Download</a>`)
+      case '/file/copied0key01/Copied.zip/file':
+        return sendHtml(res, 200, `<script>document.title = 'Copied.zip'</script><a id="downloadButton" href="https://download1.mediafire.com/x/copied0key01/Copied.zip">Download</a>`)
       case '/redirect/marks':
         res.writeHead(302, { Location: '/file/marks-moved.bin?sig=marks-secret' })
         return res.end()
@@ -643,6 +649,7 @@ high.m3u8
       case '/file/leave-me.bin':
       case '/file/rule-take.bin':
       case '/file/look-still.bin':
+      case '/file/host-page.bin':
       case '/file/alt-bypass.bin': {
         const name = url.pathname.slice('/file/'.length)
         return sendAttachment(res, name, files[name])

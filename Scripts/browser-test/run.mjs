@@ -148,7 +148,9 @@ async function main() {
     'zen.welcome-screen.seen': true,
     'network.security.ports.banned.override': '1-65535',
     // The file host's page of test 30 is the test server's: nothing is asked of the real one.
-    'network.dns.localDomains': 'buzzheavier.com',
+    'network.dns.localDomains': 'buzzheavier.com,www.mediafire.com',
+    // Copy Link's permission is given without the browser's question, which a headless one can't show.
+    'extensions.webextOptionalPermissionPrompts': false,
   }
   fs.writeFileSync(
     path.join(profile, 'user.js'),
@@ -1088,6 +1090,61 @@ async function main() {
       check('30c. The link in Pending has that name at once', named === FILE_PAGE_TITLE, String(named))
       await showFilePage(named)
       await snap('file-page-named')
+    }
+
+    // 31. What opening a file host's page does, picked in the extension's options
+    const port = new URL(testServer.base).port
+    const hostPage = `http://buzzheavier.com:${port}/tab0sent0file`
+    const sentLinks = async () => (await invoke('pending_links')).filter((link) => link.link.includes('tab0sent0file'))
+    const pickForHost = async (hostId, action) => {
+      await go(`moz-extension://${extUuidValue}/options.html`)
+      await pause(500)
+      const found = await remote.send('WebDriver:FindElement', { using: 'css selector', value: `#host-pages-form input[name="${hostId}"][value="${action}"]` })
+      await remote.send('WebDriver:ElementClick', { id: Object.values(found.value)[0] })
+      await pause(500)
+      const kept = await remote.send('WebDriver:ExecuteAsyncScript', {
+        script: `const done = arguments[arguments.length - 1]; browser.storage.local.get('fileHostPages').then((stored) => done(stored.fileHostPages ?? null))`,
+        args: [],
+      })
+      return kept.value?.[hostId] ?? null
+    }
+    await go(hostPage)
+    await pause(1500)
+    check('31a. A host left off does nothing', (await sentLinks()).length === 0)
+    const pickedSend = await pickForHost('buzzheavier', 'send')
+    await go(hostPage)
+    for (const until = Date.now() + 10_000; Date.now() < until && (await sentLinks()).length === 0; ) await pause(300)
+    await go(hostPage)
+    await pause(1500)
+    const sentOnce = await sentLinks()
+    check('31b. Turned on, its page sends its link once, also when loaded again', pickedSend === 'send' && sentOnce.length === 1, JSON.stringify([pickedSend, sentOnce.map((link) => link.link)]))
+    await remote.send('WebDriver:ExecuteScript', { script: `document.getElementById('get').click()`, args: [] })
+    const joined = await waitForQueue('host-page.bin', (item) => item.state === 'done')
+    check('31c. Its download takes the place of that link', joined?.state === 'done' && (await sentLinks()).length === 0, JSON.stringify([joined?.state, joined?.error, (await sentLinks()).length]))
+    await go(hostPage)
+    await pause(1500)
+    check('31d. A file already downloaded is left alone', (await sentLinks()).length === 0)
+
+    const pickedCopy = await pickForHost('mediafire', 'copy')
+    await go(`http://www.mediafire.com:${port}/file/copied0key01/Copied.zip/file`)
+    await pause(1500)
+    await remote.send('Marionette:SetContext', { value: 'chrome' })
+    // A headless browser's clipboard is its own, never the PC's.
+    const copied = await remote.send('WebDriver:ExecuteAsyncScript', {
+      script: `const done = arguments[arguments.length - 1]; navigator.clipboard.readText().then(done, (error) => done(String(error)))`,
+      args: [],
+    })
+    await remote.send('Marionette:SetContext', { value: 'content' })
+    check(
+      "31e. Copy Link copies MediaFire's own download address, without a click",
+      pickedCopy === 'copy' && copied.value === 'https://download1.mediafire.com/x/copied0key01/Copied.zip',
+      JSON.stringify([pickedCopy, copied.value]),
+    )
+    await pickForHost('mediafire', 'off')
+    if (screenshotsDir) {
+      await remote.send('WebDriver:ExecuteScript', { script: `document.getElementById('host-pages-form').scrollIntoView({ block: 'center' })`, args: [] })
+      const shot = await remote.send('WebDriver:TakeScreenshot', { full: false })
+      fs.writeFileSync(path.join(screenshotsDir, 'host-pages.png'), Buffer.from(shot.value, 'base64'))
     }
 
     // 19. Check zero .torrent entries leaked into History

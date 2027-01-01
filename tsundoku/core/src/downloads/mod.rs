@@ -2033,42 +2033,117 @@ impl DownloadQueue {
     }
 
     /// Accepts a browser download into Downloads (Take mode), routing it by Rules and streaming the already-opened
-    /// probe response if it starts right away. Returns the new queue item's ID.
+    /// probe response if it starts right away. Returns the queue item's ID.
     pub fn take_direct(&self, taken: TakenDirect) -> Result<i64, DownloadError> {
+        self.take_direct_with(taken, QueueAddOptions::default())
+    }
+
+    /// `take_direct` with what was picked for its link in Pending. A download that waits here for the same file's check
+    /// becomes this one, with what was picked for it.
+    pub fn take_direct_with(
+        &self,
+        taken: TakenDirect,
+        choices: QueueAddOptions,
+    ) -> Result<i64, DownloadError> {
         let TakenDirect {
             offer,
             browser,
             size,
             response,
         } = taken;
-        let video = video_for_direct(&offer, Some(size));
-        let chosen = self.chosen_folder(None);
-        let folder_chosen = chosen.is_some();
-        let (folder, folder_from) = match chosen {
-            Some(folder) => (folder, None),
-            None => self.folder_by_rules(&video, None, None),
+        let waiting = self.waiting_for(&offer);
+        let mut item = self.offered_item(&offer, browser, Some(size), choices, waiting.as_ref())?;
+        self.insert_offered(&mut item, waiting)?;
+        let runtime = DirectRuntime {
+            headers: offer.headers,
+            opened: response.map(|resp| Arc::new(OpenedStream::new(resp))),
+            opened_total: Some(size),
+            preserve_headers: false,
         };
-        let file_name = self.rule_file_name(&video, None);
-        let direct = DirectFile::offered(&offer, &video.title, Some(size), browser);
+        let id = item.id;
+        lock(&self.direct_runtime).insert(id, runtime);
+        self.show_offered(item);
+        self.schedule();
+        Ok(id)
+    }
+
+    /// The download that waits for a person to pass the check of the file a browser's download is.
+    fn waiting_for(&self, offer: &crate::browser::Offer) -> Option<QueueItem> {
+        let (host, file) = windowed::file_offered(offer)?;
+        lock(&self.state)
+            .items
+            .iter()
+            .find(|item| {
+                item.direct.is_none()
+                    && item.video.site == host.site()
+                    && item.video.video_id == file
+                    && matches!(
+                        item.state,
+                        QueueState::Waiting | QueueState::Stopped | QueueState::Failed
+                    )
+            })
+            .cloned()
+    }
+
+    /// A browser's download as an item, not saved yet: with what was picked for the one it takes the place of
+    /// (`waiting`), else with `choices`.
+    fn offered_item(
+        &self,
+        offer: &crate::browser::Offer,
+        browser: Option<String>,
+        size: Option<u64>,
+        choices: QueueAddOptions,
+        waiting: Option<&QueueItem>,
+    ) -> Result<QueueItem, DownloadError> {
+        let choices = match waiting {
+            Some(item) => QueueAddOptions {
+                folder: item.folder_chosen.then(|| item.folder.clone()),
+                rule_id: item.rule_id.clone(),
+                source: item.source.clone(),
+                custom_name: item.custom_name.clone(),
+                package_id: item.package_id,
+                mirrors: item.mirrors.clone(),
+                ..QueueAddOptions::default()
+            },
+            None => choices,
+        };
+        let QueueAddOptions {
+            folder: chosen,
+            rule_id,
+            source,
+            custom_name,
+            package_id,
+            mirrors,
+            ..
+        } = choices;
+        let mut video = video_for_direct(offer, size);
+        let direct = DirectFile::offered(offer, &video.title, size, browser);
         let cookie_source =
             direct_cookie_source(direct.browser.as_deref(), direct.store_id.as_deref());
-        let mut item = QueueItem {
-            id: 0,
+        let original_title = custom_name.as_ref().map(|_| video.title.clone());
+        if let Some(name) = &custom_name {
+            video.title.clone_from(name);
+        }
+        let (folder, folder_chosen, folder_from, package_id) =
+            self.resolve_destination(chosen, package_id, &video, None, rule_id.as_deref())?;
+        let file_name = self.rule_file_name(&video, rule_id.as_deref());
+        Ok(QueueItem {
+            id: waiting.map_or(0, |item| item.id),
             folder,
             folder_chosen,
-            rule_id: None,
+            rule_id,
             folder_from,
-            source: None,
+            source,
             file_name,
-            custom_name: None,
-            original_title: None,
+            custom_name,
+            original_title,
             move_when_done: None,
             password: None,
             video,
             preset: None,
             state: QueueState::Waiting,
             overwrite: false,
-            added_at: seconds_since_epoch(),
+            added_at: waiting.map_or_else(seconds_since_epoch, |item| item.added_at),
             result: None,
             error: None,
             progress: None,
@@ -2079,25 +2154,46 @@ impl DownloadQueue {
             archive_password: None,
             direct: Some(direct),
             previous_download: None,
-            package_id: None,
+            package_id,
             cookie_source,
-            mirrors: Vec::new(),
+            mirrors,
             clip_range: None,
             exact_cut: false,
-        };
-        item.id = self.store.insert(&item)?;
+        })
+    }
+
+    /// Saves an item `offered_item` made, in the place of the one that waited for its file when there is one.
+    fn insert_offered(
+        &self,
+        item: &mut QueueItem,
+        waiting: Option<QueueItem>,
+    ) -> Result<(), DownloadError> {
+        if let Some(waited) = waiting {
+            let position = self.store.take(waited.id)?;
+            if let Err(error) = self.store.restore(item, position) {
+                let _ = self.store.restore(&waited, position);
+                return Err(error);
+            }
+            remove_folder(&temp_folder(&waited));
+            // The check window stops the same file's download.
+            if let Some(offered) = waited.recovery.offer {
+                offered.refuse();
+            }
+        } else {
+            item.id = self.store.insert(item)?;
+        }
         cache_preview(&item.video);
-        log_added(&item);
-        let runtime = DirectRuntime {
-            headers: offer.headers,
-            opened: response.map(|resp| Arc::new(OpenedStream::new(resp))),
-            opened_total: Some(size),
-            preserve_headers: false,
-        };
-        lock(&self.direct_runtime).insert(item.id, runtime);
-        lock(&self.state).items.push(item.clone());
-        self.schedule();
-        Ok(item.id)
+        log_added(item);
+        Ok(())
+    }
+
+    /// Lists an item `insert_offered` saved.
+    fn show_offered(&self, item: QueueItem) {
+        let mut state = lock(&self.state);
+        match state.items.iter_mut().find(|known| known.id == item.id) {
+            Some(waited) => *waited = item,
+            None => state.items.push(item),
+        }
     }
 
     /// Accepts a browser download that matched Downloaded Before: adds it as Paused with `previous_download` and keeps
@@ -2179,6 +2275,15 @@ impl DownloadQueue {
     /// Adopts a file the browser finished in Take mode: moves and renames it by Rules, unpacks archives if
     /// configured, records it in History and Downloads, and returns whether it was adopted.
     pub fn adopt_direct(&self, adopted: AdoptedDirect) -> Result<bool, DownloadError> {
+        self.adopt_direct_with(adopted, QueueAddOptions::default())
+    }
+
+    /// `adopt_direct` with what was picked for its link in Pending, as `take_direct_with`.
+    pub fn adopt_direct_with(
+        &self,
+        adopted: AdoptedDirect,
+        choices: QueueAddOptions,
+    ) -> Result<bool, DownloadError> {
         let AdoptedDirect {
             offer,
             browser,
@@ -2186,52 +2291,15 @@ impl DownloadQueue {
             size,
         } = adopted;
         let actual_size = wait_for_finished_file(&source_path, size)?;
-        let video = video_for_direct(&offer, actual_size);
-        let (folder, folder_from) = self.folder_by_rules(&video, None, None);
-        let file_name = self.rule_file_name(&video, None);
+        let waiting = self.waiting_for(&offer);
+        let mut item =
+            self.offered_item(&offer, browser, actual_size, choices, waiting.as_ref())?;
         let destination = file_runner::destination_of(
-            Path::new(&folder),
-            Path::new(&video.title),
-            file_name.as_deref(),
+            Path::new(&item.folder),
+            Path::new(&item.video.title),
+            item.file_name.as_deref(),
         );
         let moved_path = move_adopted_file(&source_path, &destination)?;
-
-        let direct = DirectFile::offered(&offer, &video.title, actual_size, browser);
-        let cookie_source =
-            direct_cookie_source(direct.browser.as_deref(), direct.store_id.as_deref());
-        let mut item = QueueItem {
-            id: 0,
-            folder,
-            folder_chosen: false,
-            rule_id: None,
-            folder_from,
-            source: None,
-            file_name,
-            custom_name: None,
-            original_title: None,
-            move_when_done: None,
-            password: None,
-            video,
-            preset: None,
-            state: QueueState::Waiting,
-            overwrite: false,
-            added_at: seconds_since_epoch(),
-            result: None,
-            error: None,
-            progress: None,
-            hold: None,
-            recovery: Recovery::default(),
-            caught_links: Vec::new(),
-            unpack_files: None,
-            archive_password: None,
-            direct: Some(direct),
-            previous_download: None,
-            package_id: None,
-            cookie_source,
-            mirrors: Vec::new(),
-            clip_range: None,
-            exact_cut: false,
-        };
 
         let settings = self.settings.get();
         let options = &settings.downloads;
@@ -2243,9 +2311,8 @@ impl DownloadQueue {
                 archives: vec![moved_path],
                 shared: Vec::new(),
             });
-            item.id = self.store.insert(&item)?;
-            log_added(&item);
-            lock(&self.state).items.push(item);
+            self.insert_offered(&mut item, waiting)?;
+            self.show_offered(item);
             self.schedule();
             return Ok(true);
         }
@@ -2253,11 +2320,9 @@ impl DownloadQueue {
         let result = self.record(&item, std::slice::from_ref(&moved_path), &[], None)?;
         item.state = QueueState::Done;
         item.result = Some(result);
-        item.id = self.store.insert(&item)?;
-        cache_preview(&item.video);
-        log_added(&item);
+        self.insert_offered(&mut item, waiting)?;
         log_finished(&item, None, Duration::ZERO, 0);
-        lock(&self.state).items.push(item);
+        self.show_offered(item);
         self.notify();
         Ok(true)
     }
