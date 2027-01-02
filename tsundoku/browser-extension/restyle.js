@@ -39,7 +39,9 @@ export const RESTYLE_STORAGE_KEYS = [
   'restylePreset',
   'restyleCustomCss',
   'restylePausedSites',
+  'restyleHideMode',
   'restyleHideSites',
+  'restyleHideExceptSites',
 ]
 
 /**
@@ -107,7 +109,7 @@ function normalizeSites(sites) {
 /**
  * Normalizes persisted restyling settings from `browser.storage.local`.
  * @param {Record<string, unknown> | null | undefined} stored
- * @returns {{ enabled: boolean, style: RestyleStyle, customCss: string, pausedSites: string[], hideSites: string[] }}
+ * @returns {{ enabled: boolean, style: RestyleStyle, customCss: string, pausedSites: string[] } & HidingSettings}
  */
 export function normalizeRestyleSettings(stored) {
   return {
@@ -115,7 +117,9 @@ export function normalizeRestyleSettings(stored) {
     style: normalizeRestyleStyle(stored),
     customCss: typeof stored?.restyleCustomCss === 'string' ? stored.restyleCustomCss : '',
     pausedSites: normalizeSites(stored?.restylePausedSites),
+    hideMode: stored?.restyleHideMode === 'blacklist' ? 'blacklist' : 'whitelist',
     hideSites: normalizeSites(stored?.restyleHideSites),
+    hideExceptSites: normalizeSites(stored?.restyleHideExceptSites),
   }
 }
 
@@ -141,6 +145,36 @@ export function toggleListedSite(sites, host, listed) {
   const target = normalizeHost(host)
   const others = normalizeSites(sites).filter((site) => site !== target)
   return normalizeSites(listed ? [...others, target] : others)
+}
+
+/**
+ * Where downloaded works are hidden: only on `hideSites` (whitelist), or everywhere but on `hideExceptSites` (blacklist).
+ * @typedef {{ hideMode: 'whitelist' | 'blacklist', hideSites: string[], hideExceptSites: string[] }} HidingSettings
+ */
+
+/**
+ * Whether downloaded works are hidden on `host`. With the blacklist, a frame also follows the page it's in.
+ * @param {HidingSettings} settings
+ * @param {string | null | undefined} host
+ * @param {string | null | undefined} [pageHost]
+ * @returns {boolean}
+ */
+export function hidesDownloaded(settings, host, pageHost) {
+  if (settings.hideMode !== 'blacklist') return isSiteListed(host, settings.hideSites)
+  return Boolean(normalizeHost(host)) && ![host, pageHost].some((site) => isSiteListed(site, settings.hideExceptSites))
+}
+
+/**
+ * What to store so that downloaded works are hidden on `host`, or shown. Only the list in use changes.
+ * @param {HidingSettings} settings
+ * @param {string | null | undefined} host
+ * @param {boolean} hides
+ * @returns {{ restyleHideSites: string[] } | { restyleHideExceptSites: string[] }}
+ */
+export function storedHiding(settings, host, hides) {
+  return settings.hideMode === 'blacklist'
+    ? { restyleHideExceptSites: toggleListedSite(settings.hideExceptSites, host, !hides) }
+    : { restyleHideSites: toggleListedSite(settings.hideSites, host, hides) }
 }
 
 /**

@@ -475,9 +475,41 @@ async function main() {
   await pause(600)
   const sites = await sitesPage.evaluate(`(() => { const list = document.getElementById('hide-sites-list'); const says = list.innerText; list.querySelector('button')?.click(); return says })()`)
   await pause(400)
-  await browser.command('Target.closeTarget', { targetId: sitesPage.targetId })
   const back = await shownOnPage('none,pic,waiting,unread')
   check('6g. The options list the site, and Show brings everything back', /127\.0\.0\.1/.test(sites) && back === 'none,pic,waiting,unread', JSON.stringify([sites, back]))
+
+  // The blacklist has sites of its own, and hides everywhere else.
+  const choose = (mode) => sitesPage.evaluate(`document.querySelector('input[name="restyleHideMode"][value="${mode}"]').click()`)
+  const sitesListed = async () => {
+    await pause(400)
+    return sitesPage.evaluate(`document.getElementById('hide-sites-list').innerText + ' | ' + document.getElementById('add-hide-site').innerText`)
+  }
+  const addSite = () =>
+    sitesPage.evaluate(`(() => { document.getElementById('hide-site-input').value = '127.0.0.1'; document.getElementById('add-hide-site').click() })()`)
+  await choose('blacklist')
+  const everywhere = await shownOnPage('none,waiting')
+  const emptyBlacklist = await sitesListed()
+  check('6g1. The blacklist starts empty and hides everywhere', everywhere === 'none,waiting' && emptyBlacklist === 'Hidden on every site. | Show on Site', JSON.stringify([everywhere, emptyBlacklist]))
+  await addSite()
+  const excepted = await shownOnPage('none,pic,waiting,unread')
+  const blacklisted = await sitesListed()
+  check('6g2. Its sites show everything', excepted === 'none,pic,waiting,unread' && /127\.0\.0\.1/.test(blacklisted), JSON.stringify([excepted, blacklisted]))
+  const switchPage = await openPopup()
+  await switchPage.evaluate(`location.reload()`)
+  await pause(2000)
+  const switchedOff = await switchPage.evaluate(`document.getElementById('restyle-hide-site').checked`)
+  await switchPage.evaluate(`document.getElementById('restyle-hide-site').click()`)
+  const hiddenAgain = await shownOnPage('none,waiting')
+  await browser.command('Target.closeTarget', { targetId: switchPage.targetId })
+  const emptied = await sitesListed()
+  check("6g3. The popup's switch takes the site off the blacklist", switchedOff === false && hiddenAgain === 'none,waiting' && emptied === emptyBlacklist, JSON.stringify([switchedOff, hiddenAgain, emptied]))
+  await addSite()
+  await choose('whitelist')
+  const whitelisted = await sitesListed()
+  const siteCounts = await sitesPage.evaluate(`['whitelist', 'blacklist'].map((mode) => document.getElementById('hide-' + mode + '-count').textContent).join()`)
+  const shownAgain = await shownOnPage('none,pic,waiting,unread')
+  check('6g4. The whitelist never took its sites', whitelisted === 'Nothing is hidden anywhere. | Hide on Site' && siteCounts === '0,1' && shownAgain === 'none,pic,waiting,unread', JSON.stringify([whitelisted, siteCounts, shownAgain]))
+  await browser.command('Target.closeTarget', { targetId: sitesPage.targetId })
 
   // A file host's page, turned on in the options. Copy Link isn't tried: the clipboard here may be the PC's.
   const hostsPage = await browser.open(`chrome-extension://${extensionId}/options.html`)

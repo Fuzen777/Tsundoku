@@ -26,9 +26,11 @@ import {
 import {
   RESTYLE_STORAGE_KEYS,
   describeWorkCount,
+  hidesDownloaded,
   isSiteListed,
   normalizeHost,
   normalizeRestyleSettings,
+  storedHiding,
   toggleListedSite,
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, formatStreamBadge, normalizeStreamSettings } from './streams.js'
@@ -123,7 +125,7 @@ let currentHost = ''
 let currentPageTitle = ''
 let currentPageUrl = ''
 let currentPausedSites = []
-let currentHideSites = []
+let currentHiding = { hideMode: 'whitelist', hideSites: [], hideExceptSites: [] }
 let currentRestyleEnabled = false
 /** How many works the page links to, and how many are downloaded, or `null` while it isn't restyled. */
 let currentWorkCount = null
@@ -243,7 +245,9 @@ const standalonePreviewState = {
   ],
   restyleEnabled: true,
   restylePausedSites: [],
+  restyleHideMode: 'whitelist',
   restyleHideSites: [],
+  restyleHideExceptSites: [],
   workCount: { downloaded: 18, total: 42 },
   appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
   themeOverride: themeOverrideFromSearch(globalThis.location?.search ?? '') ?? normalizeThemeOverride(null),
@@ -449,7 +453,7 @@ function show(state) {
   showRestyleControls({
     enabled: state.restyleEnabled === true,
     pausedSites: Array.isArray(state.restylePausedSites) ? state.restylePausedSites : currentPausedSites,
-    hideSites: Array.isArray(state.restyleHideSites) ? state.restyleHideSites : currentHideSites,
+    ...(Array.isArray(state.restyleHideSites) ? hidingOf(normalizeRestyleSettings(state)) : currentHiding),
   })
   void refreshWorkCount()
 
@@ -798,23 +802,29 @@ async function refreshWorkCount() {
   showWorkCount()
 }
 
-/** Shown while the page is restyled, once it has works to count, or to turn hiding off. */
+/** Shown while the page is restyled, once it has works to count, or to take the site off the list in use. */
 function showWorkCount() {
   const row = document.getElementById('restyle-hide-row')
   const title = document.getElementById('restyle-work-count')
   const toggle = document.getElementById('restyle-hide-site')
   if (!row || !title || !toggle) return
-  const hides = isSiteListed(currentHost, currentHideSites)
+  const hides = hidesDownloaded(currentHiding, currentHost)
+  const { hideMode, hideSites, hideExceptSites } = currentHiding
+  const isListed = isSiteListed(currentHost, hideMode === 'blacklist' ? hideExceptSites : hideSites)
   const restyled = currentRestyleEnabled && Boolean(currentHost) && !isSiteListed(currentHost, currentPausedSites)
   const hasWorks = currentWorkCount?.downloaded > 0 || currentWorkCount?.total > 0
-  row.hidden = !restyled || !currentWorkCount || !(hasWorks || hides)
+  row.hidden = !restyled || !currentWorkCount || !(hasWorks || isListed)
   title.textContent = describeWorkCount(currentWorkCount)
   toggle.checked = hides
 }
 
-function showRestyleControls({ enabled, pausedSites, hideSites }) {
+function hidingOf({ hideMode, hideSites, hideExceptSites }) {
+  return { hideMode, hideSites, hideExceptSites }
+}
+
+function showRestyleControls({ enabled, pausedSites, ...hiding }) {
   currentPausedSites = Array.isArray(pausedSites) ? pausedSites : []
-  currentHideSites = Array.isArray(hideSites) ? hideSites : []
+  currentHiding = hidingOf(hiding)
   currentRestyleEnabled = enabled === true
   showWorkCount()
   const restyleToggle = document.getElementById('restyle-enabled')
@@ -1062,11 +1072,16 @@ document.getElementById('restyle-pause-site')?.addEventListener('change', (event
 
 document.getElementById('restyle-hide-site')?.addEventListener('change', (event) => {
   if (!currentHost) return
-  currentHideSites = toggleListedSite(currentHideSites, currentHost, event.target.checked)
+  const next = storedHiding(currentHiding, currentHost, event.target.checked)
+  currentHiding = {
+    ...currentHiding,
+    hideSites: next.restyleHideSites ?? currentHiding.hideSites,
+    hideExceptSites: next.restyleHideExceptSites ?? currentHiding.hideExceptSites,
+  }
   if (extBrowser?.storage?.local) {
-    void extBrowser.storage.local.set({ restyleHideSites: currentHideSites })
+    void extBrowser.storage.local.set(next)
   } else {
-    standalonePreviewState.restyleHideSites = currentHideSites
+    Object.assign(standalonePreviewState, next)
   }
 })
 

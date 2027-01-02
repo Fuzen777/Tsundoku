@@ -7,6 +7,7 @@ import {
   buildStyleCss,
   chunkUrls,
   describeWorkCount,
+  hidesDownloaded,
   isSiteListed,
   isRestyleTargetTab,
   linksToMark,
@@ -15,6 +16,7 @@ import {
   normalizeRestyleSettings,
   partitionRestyleTabs,
   shouldScanUrl,
+  storedHiding,
   storedRestyleStyle,
   toggleListedSite,
 } from "../browser-extension/restyle.js"
@@ -142,7 +144,9 @@ describe("extension restyle helpers", () => {
       style: DEFAULT_RESTYLE_STYLE,
       customCss: "",
       pausedSites: [],
+      hideMode: "whitelist",
       hideSites: [],
+      hideExceptSites: [],
     })
 
     expect(
@@ -152,13 +156,17 @@ describe("extension restyle helpers", () => {
         restyleCustomCss: "a { opacity: 0.5; }",
         restylePausedSites: ["X.COM", "https://example.org/test", "x.com", ""],
         restyleHideSites: ["https://www.Pixiv.net/en/", 3, "www.pixiv.net"],
+        restyleHideMode: "blacklist",
+        restyleHideExceptSites: ["Booth.pm", "booth.pm"],
       }),
     ).toEqual({
       enabled: true,
       style: { images: "outline", imagesBadge: true, links: "tint", linksBadge: true },
       customCss: "a { opacity: 0.5; }",
       pausedSites: ["example.org", "x.com"],
+      hideMode: "blacklist",
       hideSites: ["www.pixiv.net"],
+      hideExceptSites: ["booth.pm"],
     })
   })
 
@@ -203,6 +211,29 @@ describe("extension restyle helpers", () => {
     expect(twice).toEqual(["www.reddit.com", "x.com"])
 
     expect(toggleListedSite(twice, "WWW.REDDIT.COM", false)).toEqual(["x.com"])
+  })
+
+  it("hides downloaded works only on the whitelist's sites, or everywhere but on the blacklist's", () => {
+    const lists = { restyleHideSites: ["pixiv.net"], restyleHideExceptSites: ["x.com"] }
+    const whitelist = normalizeRestyleSettings(lists)
+    const blacklist = normalizeRestyleSettings({ ...lists, restyleHideMode: "blacklist" })
+    const on = (settings: typeof whitelist) => ["pixiv.net", "x.com", "booth.pm", ""].map((host) => hidesDownloaded(settings, host))
+    expect(on(whitelist)).toEqual([true, false, false, false])
+    expect(on(blacklist)).toEqual([true, false, true, false])
+
+    // A frame from elsewhere shows everything too on a page the blacklist leaves alone.
+    expect(hidesDownloaded(blacklist, "embed.example", "https://x.com/home")).toBe(false)
+    expect(hidesDownloaded(blacklist, "embed.example", "https://booth.pm/")).toBe(true)
+  })
+
+  it("changes only the list in use when a site's works are hidden or shown", () => {
+    const lists = { restyleHideSites: ["pixiv.net"], restyleHideExceptSites: ["x.com"] }
+    const whitelist = normalizeRestyleSettings(lists)
+    const blacklist = normalizeRestyleSettings({ ...lists, restyleHideMode: "blacklist" })
+    expect(storedHiding(whitelist, "booth.pm", true)).toEqual({ restyleHideSites: ["booth.pm", "pixiv.net"] })
+    expect(storedHiding(whitelist, "pixiv.net", false)).toEqual({ restyleHideSites: [] })
+    expect(storedHiding(blacklist, "booth.pm", false)).toEqual({ restyleHideExceptSites: ["booth.pm", "x.com"] })
+    expect(storedHiding(blacklist, "x.com", true)).toEqual({ restyleHideExceptSites: [] })
   })
 
   it("marks a download's own links and its page, but not a site's front page", () => {

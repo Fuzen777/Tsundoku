@@ -199,6 +199,16 @@
         color: var(--color-fg-secondary);
       }
 
+      .choice-count {
+        margin-left: 4px;
+        opacity: 0.7;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .hide-mode-hint {
+        margin-top: 12px;
+      }
+
       .theme-segmented label {
         white-space: nowrap;
       }
@@ -620,11 +630,23 @@
           </div>
 
           <div class="section-block">
-            <h2>Sites Hiding Downloaded Works</h2>
+            <h2>Hide Downloaded Works</h2>
             <section class="ts-card card-pad">
-              <p class="field-hint">
-                Works you already downloaded are hidden on these sites. The extension's popup turns this on for the site
-                you're on.
+              <div class="theme-row">
+                <span class="theme-row-label">Mode</span>
+                <form id="hide-mode-form" class="ts-segmented" role="radiogroup" aria-label="Mode">
+                  <label>
+                    <input type="radio" name="restyleHideMode" value="whitelist" checked />
+                    <span>Whitelist <span id="hide-whitelist-count" class="choice-count">0</span></span>
+                  </label>
+                  <label>
+                    <input type="radio" name="restyleHideMode" value="blacklist" />
+                    <span>Blacklist <span id="hide-blacklist-count" class="choice-count">0</span></span>
+                  </label>
+                </form>
+              </div>
+              <p id="hide-mode-hint" class="field-hint hide-mode-hint" aria-live="polite">
+                Downloaded works are hidden only on these sites.
               </p>
               <div class="row">
                 <input id="hide-site-input" class="ts-input" type="text" placeholder="example.com" />

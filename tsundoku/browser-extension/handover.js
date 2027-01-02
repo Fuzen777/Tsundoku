@@ -38,6 +38,7 @@ import {
   CHECK_CHUNK_SIZE,
   RESTYLE_STORAGE_KEYS,
   buildStyleCss,
+  hidesDownloaded,
   isSiteListed,
   isRestyleTargetTab,
   linksToMark,
@@ -2620,7 +2621,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
         style: settings.style,
         styleCss: buildStyleCss(settings.style),
         customCss: settings.customCss,
-        hideDownloaded: isSiteListed(host, settings.hideSites),
+        hideDownloaded: hidesDownloaded(settings, host, sender?.tab?.url),
       }
     })()
   }
@@ -2724,7 +2725,9 @@ browser.runtime.onMessage.addListener((message, sender) => {
       streams: shownStreams,
       restyleEnabled: restyleSettings.enabled,
       restylePausedSites: restyleSettings.pausedSites,
+      restyleHideMode: restyleSettings.hideMode,
       restyleHideSites: restyleSettings.hideSites,
+      restyleHideExceptSites: restyleSettings.hideExceptSites,
       appearance,
       themeOverride,
       app: reached,

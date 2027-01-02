@@ -548,7 +548,9 @@
     'restylePreset',
     'restyleCustomCss',
     'restylePausedSites',
+    'restyleHideMode',
     'restyleHideSites',
+    'restyleHideExceptSites',
   ]
   const STATE_TITLES = {
     downloaded: 'Downloaded in Tsundoku',

@@ -6,6 +6,7 @@ import {
   buildStyleCss,
   normalizeHost,
   normalizeRestyleSettings,
+  storedHiding,
   storedRestyleStyle,
   toggleListedSite,
 } from './restyle.js'
@@ -82,7 +83,7 @@ for (const el of document.querySelectorAll('.preview-card [data-state]')) {
 let currentPausedSites = []
 let currentHostPages = {}
 let currentHostStarts = {}
-let currentHideSites = []
+let currentHiding = { hideMode: 'whitelist', hideSites: [], hideExceptSites: [] }
 let currentStyle = DEFAULT_RESTYLE_STYLE
 let currentHiddenVideoSites = []
 let statusTimer = null
@@ -191,9 +192,22 @@ function render(stored) {
   renderSites('paused-sites-list', settings.pausedSites, 'No paused sites.', 'Resume', (host) =>
     writeStorage({ restylePausedSites: toggleListedSite(currentPausedSites, host, false) }),
   )
-  currentHideSites = settings.hideSites
-  renderSites('hide-sites-list', settings.hideSites, 'Nothing is hidden anywhere.', 'Show', (host) =>
-    writeStorage({ restyleHideSites: toggleListedSite(currentHideSites, host, false) }),
+  currentHiding = settings
+  const isBlacklist = settings.hideMode === 'blacklist'
+  const hideModeForm = document.getElementById('hide-mode-form')
+  if (hideModeForm) hideModeForm.elements.restyleHideMode.value = settings.hideMode
+  document.getElementById('hide-whitelist-count').textContent = String(settings.hideSites.length)
+  document.getElementById('hide-blacklist-count').textContent = String(settings.hideExceptSites.length)
+  document.getElementById('hide-mode-hint').textContent = isBlacklist
+    ? 'Downloaded works are hidden on every site except these.'
+    : 'Downloaded works are hidden only on these sites.'
+  document.getElementById('add-hide-site').textContent = isBlacklist ? 'Show on Site' : 'Hide on Site'
+  renderSites(
+    'hide-sites-list',
+    isBlacklist ? settings.hideExceptSites : settings.hideSites,
+    isBlacklist ? 'Hidden on every site.' : 'Nothing is hidden anywhere.',
+    isBlacklist ? 'Hide' : 'Show',
+    (host) => writeStorage(storedHiding(currentHiding, host, isBlacklist)),
   )
 }
 
@@ -416,8 +430,12 @@ addSitesFrom('pause-site-input', 'add-paused-site', (host) =>
   writeStorage({ restylePausedSites: toggleListedSite(currentPausedSites, host, true) }),
 )
 addSitesFrom('hide-site-input', 'add-hide-site', (host) =>
-  writeStorage({ restyleHideSites: toggleListedSite(currentHideSites, host, true) }),
+  writeStorage(storedHiding(currentHiding, host, currentHiding.hideMode !== 'blacklist')),
 )
+
+document.getElementById('hide-mode-form')?.addEventListener('change', (event) => {
+  void writeStorage({ restyleHideMode: event.target.value })
+})
 
 extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   if (area !== 'local') return
