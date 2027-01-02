@@ -11,7 +11,7 @@ use std::sync::Arc;
 use rusqlite::types::{FromSql, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, Row, params};
 
-use super::{Entry, Origin, TorrentState};
+use super::{Entry, Origin, TorrentError, TorrentState};
 use crate::atomic_file::write_atomically;
 use crate::database::Database;
 use crate::downloads::DownloadError;
@@ -171,7 +171,7 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
     let files = row
         .get::<_, Option<String>>(7)?
         .and_then(|json| serde_json::from_str(&json).ok());
-    let problem = row
+    let mut problem = row
         .get::<_, Option<String>>(6)?
         .and_then(|json| serde_json::from_str(&json).ok());
     let download_folder: Option<String> = row.get(14)?;
@@ -190,12 +190,20 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
     // A torrent whose details can't be read back (from a newer version, say) is read again when it can be.
     let state = match state.as_str() {
         "ready" if files.is_some() => TorrentState::Ready,
+        // A tracker's refusal stopped it until 0.5.1; it's only a warning now, so it goes on.
+        "attention"
+            if files.is_some()
+                && download_folder.is_some()
+                && matches!(problem, Some(TorrentError::TrackerRefused { .. })) =>
+        {
+            problem = None;
+            TorrentState::Waiting
+        }
         "attention" if problem.is_some() => TorrentState::NeedsAttention,
         "waiting" if files.is_some() && download_folder.is_some() => TorrentState::Waiting,
-        // Downloading when the app closed: it comes back stopped, as every download does.
-        "downloading" | "stopped" if files.is_some() && download_folder.is_some() => {
-            TorrentState::Stopped
-        }
+        // Downloading when the app closed: it goes on, first in line (it has no `queued_at`).
+        "downloading" if files.is_some() && download_folder.is_some() => TorrentState::Waiting,
+        "stopped" if files.is_some() && download_folder.is_some() => TorrentState::Stopped,
         "finished" if files.is_some() && download_folder.is_some() => TorrentState::Finished,
         // Seeding when the app closed: it seeds again.
         "seeding" if files.is_some() && download_folder.is_some() => TorrentState::Seeding,

@@ -158,7 +158,8 @@ pub enum TorrentState {
     /// Torrents), and they move into its own folder (`Torrent::move_to`), out of the engine meanwhile: then it seeds, or
     /// it's Finished. Moving when the app closes, it moves on at the next start.
     Moving,
-    /// Stopped by the user, or downloading when the app closed. What it downloaded is kept; Resume goes on.
+    /// Stopped by the user. What it downloaded is kept; Resume goes on. One downloading when the app closed goes on by
+    /// itself at the next start.
     Stopped,
     /// Every file picked is downloaded, and it shares them with other peers until a stop rule of Settings → Torrents
     /// ends it, or it's stopped by hand. It doesn't count among the torrents downloading at once. Seeding when the app

@@ -131,6 +131,7 @@ function progress(fields: Partial<TorrentProgress> = {}): TorrentProgress {
     uploaded: 100 * MB,
     secondsLeft: null,
     stalled: false,
+    refused: null,
     seededSeconds: 0,
     seedingTarget: null,
     health: null,

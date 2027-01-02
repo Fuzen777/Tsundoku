@@ -1359,7 +1359,7 @@ fn three_download_at_once_and_the_rest_wait_in_line() {
     test.torrents.resume(ids[0]).unwrap();
     assert_eq!(test.state_of(ids[0]), TorrentState::Waiting);
 
-    // At the next start the running ones come back stopped, and the one waiting starts.
+    // At the next start the running ones go on first, and the one waiting still waits.
     let reopened = test.reopened();
     let states: Vec<TorrentState> = reopened
         .list()
@@ -1369,11 +1369,11 @@ fn three_download_at_once_and_the_rest_wait_in_line() {
     assert_eq!(
         states,
         [
-            TorrentState::Downloading,
+            TorrentState::Waiting,
             TorrentState::Finished,
-            TorrentState::Stopped,
-            TorrentState::Stopped,
-            TorrentState::Stopped
+            TorrentState::Downloading,
+            TorrentState::Downloading,
+            TorrentState::Downloading
         ]
     );
 }
@@ -1434,7 +1434,7 @@ fn stop_keeps_what_it_downloaded_and_resume_goes_on() {
 }
 
 #[test]
-fn one_downloading_when_the_app_closed_comes_back_stopped() {
+fn one_downloading_when_the_app_closed_goes_on_at_the_next_start() {
     let test = Test::new();
     let id = test.ready(UBUNTU);
     test.torrents.start(id).unwrap();
@@ -1455,14 +1455,13 @@ fn one_downloading_when_the_app_closed_comes_back_stopped() {
 
     let reopened = test.reopened();
     let torrent = reopened.list().into_iter().next().unwrap();
-    assert_eq!(torrent.state, TorrentState::Stopped);
+    assert_eq!(torrent.state, TorrentState::Downloading);
     let kept = torrent.progress.unwrap();
     assert_eq!((kept.done, kept.downloaded), (7, 80));
-    reopened.resume(id).unwrap();
     assert_eq!(
         test.engine.started_ids(),
         [id, id],
-        "handed to the engine again"
+        "handed to the engine again by itself"
     );
     assert_eq!(
         lock(&test.engine.started)[1].resume_data,
@@ -1541,10 +1540,9 @@ fn resume_data_and_counts_are_kept_every_minute_so_a_crash_loses_little() {
     // The app ends without closing: the next start has what was kept a minute ago.
     let reopened = test.reopened();
     let torrent = reopened.list().into_iter().next().unwrap();
-    assert_eq!(torrent.state, TorrentState::Stopped);
+    assert_eq!(torrent.state, TorrentState::Downloading);
     let kept = torrent.progress.unwrap();
     assert_eq!((kept.done, kept.downloaded), (5, 50));
-    reopened.resume(id).unwrap();
     assert_eq!(
         lock(&test.engine.started)[1].resume_data,
         Some(resume_of(id, 5))
@@ -1912,7 +1910,7 @@ fn a_piece_map_groups_pieces_and_shows_those_nobody_has() {
 }
 
 #[test]
-fn a_trackers_refusal_with_nothing_else_coming_is_a_failure_in_its_words() {
+fn a_trackers_refusal_with_nothing_else_coming_is_a_warning_and_it_keeps_trying() {
     let test = Test::new();
     let id = test.ready(UBUNTU);
     let started = Instant::now();
@@ -1941,29 +1939,53 @@ fn a_trackers_refusal_with_nothing_else_coming_is_a_failure_in_its_words() {
     test.engine
         .set(id, |status| status.trackers = vec![refused.clone()]);
     test.torrents.tick(started + Duration::from_secs(62));
-    let failed = test.torrent(id);
-    assert_eq!(failed.state, TorrentState::NeedsAttention);
+    let warned = test.torrent(id);
     assert_eq!(
-        failed.problem,
+        (warned.state, warned.problem),
+        (TorrentState::Downloading, None)
+    );
+    assert_eq!(
+        warned.progress.unwrap().refused,
         Some(TorrentError::TrackerRefused {
             tracker: TRACKER.to_owned(),
             message: "unregistered torrent".to_owned()
         })
     );
-    assert_eq!(test.engine.statuses()[0].phase, EnginePhase::Paused);
-    assert_eq!(test.torrents.running_count(), 0);
+    assert_eq!(test.engine.statuses()[0].phase, EnginePhase::Downloading);
+    assert_eq!(test.engine.started_ids(), [id], "it never left the engine");
 
-    test.torrents.try_again(id).unwrap();
-    assert_eq!(test.state_of(id), TorrentState::Downloading);
+    test.engine.set(id, |status| status.downloaded = 5);
+    test.torrents.tick(started + Duration::from_secs(63));
     assert_eq!(
-        test.engine.started_ids(),
-        [id, id],
-        "taken out and started again"
+        test.torrent(id).progress.unwrap().refused,
+        None,
+        "a seed came back"
     );
+}
+
+#[test]
+fn one_a_refusal_stopped_before_0_5_1_goes_on() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    {
+        let mut state = lock(&test.torrents.state);
+        let entry = state
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        entry.state = TorrentState::NeedsAttention;
+        entry.problem = Some(TorrentError::TrackerRefused {
+            tracker: TRACKER.to_owned(),
+            message: "unregistered torrent".to_owned(),
+        });
+        test.torrents.store.update(entry).unwrap();
+    }
+    let torrent = test.reopened().list().into_iter().next().unwrap();
     assert_eq!(
-        lock(&test.engine.started)[1].resume_data,
-        Some(resume_of(id, 0)),
-        "from what was kept when it was paused"
+        (torrent.state, torrent.problem),
+        (TorrentState::Downloading, None)
     );
 }
 
@@ -4798,7 +4820,7 @@ fn restart_deletes_what_a_download_has_and_starts_it_again_from_nothing() {
         (0, 0, 0),
         "its counts start over"
     );
-    assert_eq!(test.reopened().list()[0].state, TorrentState::Stopped);
+    assert_eq!(test.reopened().list()[0].state, TorrentState::Downloading);
 }
 
 #[test]

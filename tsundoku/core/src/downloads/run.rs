@@ -606,6 +606,7 @@ mod tests {
                 uploaded: 0,
                 seconds_left: None,
                 stalled: false,
+                refused: None,
                 seeded_seconds: 0,
                 seeding_target: None,
                 health: None,

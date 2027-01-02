@@ -1047,6 +1047,7 @@ function TorrentRow({
   const placing = Boolean(video) && torrent.state === "ready"
   const waitingForRoot = torrent.state === "ready" && torrent.startWhenRead && startBlocked
   const problem = torrent.state === "needsAttention" ? torrent.problem : null
+  const refused = torrent.state === "downloading" ? (progress?.refused ?? null) : null
   const hasEdgeBar = torrentHasEdgeBar(torrent, progress, layout === "rings")
   const hasPickedMismatch = Boolean(placing && destination?.pickedMismatch)
   const hasBanners = Boolean(
@@ -1056,6 +1057,7 @@ function TorrentRow({
       hold ||
       filesChanged ||
       problem ||
+      refused ||
       torrent.unpackProblem ||
       launchWarning ||
       actionError,
@@ -1141,6 +1143,7 @@ function TorrentRow({
       {hold && <StatusMessage tone="neutral" message={hold} />}
       {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
       {problem && <StatusMessage tone="danger" {...describeTorrentError(problem)} />}
+      {refused && <StatusMessage tone="warning" {...describeTorrentError(refused)} />}
       {torrent.unpackProblem && <StatusMessage tone="danger" {...describeDownloadError(torrent.unpackProblem)} />}
       {launchWarning && <StatusMessage tone="warning" message={launchWarning} />}
       {actionError && <StatusMessage tone="danger" {...actionError} />}

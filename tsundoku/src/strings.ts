@@ -786,7 +786,7 @@ export const strings = {
       engine: "Couldn't read this torrent's file list. Try again.",
       cancelled: "Reading its file list stopped.",
       /** A tracker refused the torrent, by its address; its own words are the detail. */
-      trackerRefused: (tracker: string) => `${tracker} refused this torrent, and no peer came from anywhere else.`,
+      trackerRefused: (tracker: string) => `${tracker} refuses this torrent for now, and no peer comes from anywhere else. Tsundoku keeps trying.`,
       download: "Its download stopped on an error. Try again once it's dealt with.",
       filesNotDeleted: "Some of its files couldn't be deleted. Close any app using them, then delete them yourself.",
       /** Some of a finished torrent's files went, or changed size (one kept by a version before 0.2.170, which leaves for

@@ -107,6 +107,9 @@ pub struct TorrentProgress {
     pub seconds_left: Option<u64>,
     /// Running, but nothing moved either way for `STALLED_AFTER`: waiting for peers.
     pub stalled: bool,
+    /// Once stalled, its trackers' refusal when one refused it and none works (`TorrentError::TrackerRefused`): a
+    /// warning only, as a refusal can be temporary. It keeps looking for peers, and the engine asks the tracker again.
+    pub refused: Option<TorrentError>,
     /// How long it seeded, over all its runs, counted only while it seeds.
     #[ts(type = "number")]
     pub seeded_seconds: u64,
@@ -203,6 +206,7 @@ impl Live {
                 uploaded: entry.uploaded,
                 seconds_left: None,
                 stalled: false,
+                refused: None,
                 seeded_seconds: entry.seeding_ms / 1000,
                 seeding_target: None,
                 health: None,
@@ -278,6 +282,11 @@ impl Live {
             .then(|| (wanted - done) / status.download_speed);
         progress.stalled = status.phase == EnginePhase::Downloading
             && now.saturating_duration_since(self.last_moved) >= STALLED_AFTER;
+        progress.refused = if progress.stalled {
+            refusal(&status.trackers)
+        } else {
+            None
+        };
         self.progress.health = self.judge(status, health, now);
         self.progress.pieces = (status.phase == EnginePhase::Downloading
             && !status.pieces.is_empty())
@@ -343,6 +352,7 @@ pub(super) fn progress_kept(entry: &Entry) -> Option<TorrentProgress> {
         uploaded: entry.uploaded,
         seconds_left: None,
         stalled: false,
+        refused: None,
         seeded_seconds: entry.seeding_ms / 1000,
         seeding_target: None,
         health: None,
@@ -1485,7 +1495,7 @@ impl Torrents {
                     entry.downloaded = running.progress.downloaded;
                     entry.uploaded = running.progress.uploaded;
                 }
-                // Saved as it is: a download comes back stopped at the next start, a seed seeds again.
+                // Saved as it is: at the next start, a download goes on and a seed seeds again.
                 let _ = self.store.update(entry);
             }
             pausing = entries
@@ -1505,8 +1515,8 @@ impl Torrents {
 
     /// Asks the engine how its torrents are, at `now`: their progress goes to the listener; a download complete is
     /// recorded at once and seeds, or leaves the engine Finished when Settings → Torrents says not to seed; a seed whose
-    /// stop rule is met leaves it Finished, and one whose files went missing is Files Missing; one stopped on an error or
-    /// refused by its trackers needs attention; and the line moves on. The following thread calls it every second; tests
+    /// stop rule is met leaves it Finished, and one whose files went missing is Files Missing; one stopped on an error
+    /// needs attention; and the line moves on. The following thread calls it every second; tests
     /// call it with the time they want.
     pub fn tick(&self, now: Instant) {
         let busy = {
@@ -1555,7 +1565,7 @@ impl Torrents {
         // Seeds whose files went missing: they leave the engine, and what was kept of them is forgotten.
         let mut missing = Vec::new();
         let mut keep_now = Vec::new();
-        // Paused on an error or a refusal, or seeding from now on: what it has is kept.
+        // Paused on an error, or seeding from now on: what it has is kept.
         let mut keep_all_now = Vec::new();
         let progress: Vec<TorrentProgress>;
         let due;
@@ -1585,7 +1595,21 @@ impl Torrents {
                     continue;
                 };
                 let wanted = entry.wanted_bytes();
+                let refused_before = running.progress.refused.is_some();
                 running.update(status, wanted, &health, now);
+                if let Some(TorrentError::TrackerRefused { message, .. }) =
+                    &running.progress.refused
+                    && !refused_before
+                {
+                    debug_log::write(
+                        Area::Torrents,
+                        format_args!(
+                            "#{} {}: nothing moves and its tracker refuses it, so it keeps trying: {message}",
+                            entry.id,
+                            shown_name(entry)
+                        ),
+                    );
+                }
                 entry.done = running.progress.done;
                 entry.downloaded = running.progress.downloaded;
                 entry.uploaded = running.progress.uploaded;
@@ -1647,17 +1671,7 @@ impl Torrents {
                 } else {
                     match status.phase {
                         EnginePhase::Checking { .. } => entry.state = TorrentState::Checking,
-                        EnginePhase::Downloading => {
-                            entry.state = TorrentState::Downloading;
-                            if running.progress.stalled
-                                && let Some(refused) = refusal(&status.trackers)
-                            {
-                                self.engine.pause(entry.id);
-                                keep_all_now.push(entry.id);
-                                entry.state = TorrentState::NeedsAttention;
-                                entry.problem = Some(refused);
-                            }
-                        }
+                        EnginePhase::Downloading => entry.state = TorrentState::Downloading,
                         EnginePhase::Complete if entry.move_to.is_some() => {
                             // Downloaded apart: it leaves the engine, its resume data kept, and its files move into
                             // its folder; its history entry and its archives come once they're there.

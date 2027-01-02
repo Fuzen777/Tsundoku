@@ -182,6 +182,8 @@ struct Answer {
     std::uint8_t kind = ANSWER_NOT_YET;
     std::string message;
     std::uint32_t peers = 0;
+    // The PC's own address it was asked from.
+    lt::address from;
 };
 
 // A download, with its trackers' last answers by their URL.
@@ -531,6 +533,7 @@ struct Session::State {
                 if (Download* download = download_of(reply->handle)) {
                     Answer& answer = download->answers[reply->tracker_url()];
                     answer.kind = ANSWER_WORKING;
+                    answer.from = reply->local_endpoint.address();
                     answer.message.clear();
                     answer.peers = static_cast<std::uint32_t>(std::max(reply->num_peers, 0));
                 }
@@ -538,7 +541,15 @@ struct Session::State {
                 if (Download* download = download_of(refused->handle)) {
                     Answer& answer = download->answers[refused->tracker_url()];
                     std::string const reason = refused->failure_reason();
-                    if (refused->error == lt::errors::tracker_failure) {
+                    bool const answered = refused->error == lt::errors::tracker_failure;
+                    // Asked from each of the PC's networks, and some can't reach it (IPv6 when it has none, a VPN's):
+                    // that says nothing of what it answered on another.
+                    if (!answered && (answer.kind == ANSWER_WORKING || answer.kind == ANSWER_REFUSED) &&
+                        answer.from != refused->local_endpoint.address()) {
+                        continue;
+                    }
+                    answer.from = refused->local_endpoint.address();
+                    if (answered) {
                         answer.kind = ANSWER_REFUSED;
                         answer.message = reason.empty() ? refused->error.message() : reason;
                     } else {

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use tsundoku_libtorrent::{
     Download, Encryption, Forwarding, Kind, Phase, Piece, Proxy, Session, Settings, Status,
-    make_torrent, read_file,
+    TrackerAnswer, make_torrent, read_file,
 };
 
 const PIECE: u32 = 16 * 1024;
@@ -1285,6 +1285,60 @@ fn listening_tracker() -> Listening {
         udp: udp_address,
         reached,
     }
+}
+
+/// A tracker that refuses every torrent, and how many times it was asked. It asks for an announce every
+/// 5 seconds, but libtorrent waits 5 minutes at least, and 30 when a refusal gives no interval.
+fn refusing_tracker() -> (SocketAddr, Arc<Mutex<u32>>) {
+    let asked: Arc<Mutex<u32>> = Arc::default();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let count = Arc::clone(&asked);
+    thread::spawn(move || {
+        for mut connection in listener.incoming().flatten() {
+            let _ = connection.read(&mut [0u8; 4096]);
+            *count.lock().unwrap() += 1;
+            let body = "d14:failure reason12:unregistered8:intervali5e12:min intervali5ee";
+            let _ = write!(
+                connection,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (address, asked)
+}
+
+#[test]
+#[ignore = "takes 5 minutes, the least libtorrent waits between two announces"]
+fn a_tracker_that_refuses_is_asked_again_while_it_waits() {
+    let source = tempfile::tempdir().unwrap();
+    let folder = folder_of(source.path(), "Refused", &[("a.bin", 40_000)]);
+    let torrent = make_torrent(&folder, Kind::V1, PIECE, false).unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let (address, asked) = refusing_tracker();
+    let session = local_session(None);
+    start_with_trackers(
+        &session,
+        1,
+        &torrent,
+        target.path(),
+        &[format!("http://{address}/announce")],
+    );
+    wait_for("a second announce", Duration::from_secs(400), || {
+        *asked.lock().unwrap() >= 2
+    });
+    let status = status(&session, 1);
+    assert!(
+        matches!(&status.trackers[0].answer, TrackerAnswer::Refused(why) if why == "unregistered"),
+        "{:?}",
+        status.trackers
+    );
+    assert!(
+        matches!(status.phase, Phase::Downloading),
+        "{:?}",
+        status.phase
+    );
 }
 
 /// `local_settings` going through a proxy.

@@ -165,7 +165,7 @@ export function canStop(torrent: Torrent): boolean {
 }
 
 /** Whether trying again may work: a magnet link whose peers didn't answer or whose read failed (its file list is read
- * again), or a download that stopped on an error or a tracker's refusal (it goes on); not a file that isn't a torrent. */
+ * again), or a download that stopped on an error (it goes on); not a file that isn't a torrent. */
 export function canTryAgain(torrent: Torrent): boolean {
   if (torrent.state !== "needsAttention") return false
   switch (torrent.problem?.kind) {

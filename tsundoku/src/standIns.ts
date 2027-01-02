@@ -776,6 +776,7 @@ function torrentProgressStandIn(
     uploaded: 0,
     secondsLeft: null,
     stalled: false,
+    refused: null,
     seededSeconds: 0,
     seedingTarget: null,
     health: null,
@@ -3759,13 +3760,15 @@ export const standIns = {
       }),
     }),
     startedTorrentStandIn(15, "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b", "Members Only Pack.rar", 3_200_000_000, {
-      state: "needsAttention",
-      progress: torrentProgressStandIn(15, 0, 3_200_000_000),
-      problem: {
-        kind: "trackerRefused",
-        tracker: "https://torrent.example.org/announce",
-        message: "Unregistered torrent",
-      },
+      state: "downloading",
+      progress: torrentProgressStandIn(15, 0, 3_200_000_000, {
+        stalled: true,
+        refused: {
+          kind: "trackerRefused",
+          tracker: "https://torrent.example.org/announce",
+          message: "Unregistered torrent",
+        },
+      }),
     }),
   ] satisfies Torrent[],
   /** A stand-in torrent's details: its files as far as its progress goes, two peers while it runs, its trackers
@@ -3796,8 +3799,8 @@ export const standIns = {
       trackers: (torrent?.trackers ?? []).map(({ url }) => ({
         url,
         answer:
-          torrent?.problem?.kind === "trackerRefused"
-            ? { kind: "refused", message: torrent.problem.message }
+          progress?.refused?.kind === "trackerRefused"
+            ? { kind: "refused", message: progress.refused.message }
             : running
               ? { kind: "working", peers: 50 }
               : { kind: "notYet" },
