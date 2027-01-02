@@ -401,6 +401,15 @@ async function main() {
   const popup = await openPopup()
   const popupShows = await popup.evaluate(`document.body.innerText`)
   check('6a. The popup opens and is connected', !/isn't running|didn't answer/i.test(popupShows) && popupShows.length > 40, JSON.stringify(popupShows.slice(0, 160)))
+  // The gear opens the options page from any tab of the popup, here from Downloads.
+  await popup.evaluate(`(document.getElementById('tab-downloads').click(), document.getElementById('open-options').click())`)
+  let openedOptions = null
+  for (const until = Date.now() + 10_000; Date.now() < until && !openedOptions; await pause(200)) {
+    openedOptions = (await browser.targets()).find(({ type, url }) => type === 'page' && url.includes(`${extensionId}/options.html`))
+  }
+  check('6a-2. The gear opens the options from the Downloads tab', Boolean(openedOptions), openedOptions?.url)
+  if (openedOptions) await browser.command('Target.closeTarget', { targetId: openedOptions.targetId })
+  await browser.command('Target.activateTarget', { targetId: page.targetId })
   const sent = await popup.evaluate(`browser.runtime.sendMessage({ type: 'sendPage' })`)
   await waitForSeen('send-me.html', (entry) => entry.verdict.kind === 'sent')
   const listed = await invoke('look_for_page_files', { link: `${base}/page/send-me.html` }).catch(String)

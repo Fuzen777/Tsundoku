@@ -61,6 +61,69 @@
         color: var(--color-fg-muted);
       }
 
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .icon-btn {
+        position: relative;
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--color-fg-secondary);
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+
+      .icon-btn:hover {
+        background: var(--color-input-hover);
+        color: var(--color-fg);
+      }
+
+      .icon-btn:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+
+      .icon-btn::after {
+        content: attr(data-tooltip);
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        z-index: 10;
+        padding: 4px 8px;
+        border: 1px solid light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.18));
+        border-radius: 6px;
+        background: light-dark(rgb(250 250 250 / 0.88), rgb(16 16 16 / 0.86));
+        backdrop-filter: blur(12px);
+        color: var(--color-fg);
+        font-size: 12px;
+        white-space: nowrap;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 120ms ease;
+      }
+
+      .icon-btn:hover::after {
+        opacity: 1;
+        transition-delay: 500ms;
+      }
+
+      .icon-btn:focus-visible::after {
+        opacity: 1;
+        transition-delay: 0ms;
+      }
+
       .popup-tabs {
         display: flex;
         align-items: stretch;
@@ -813,10 +876,15 @@
             <span id="app-version" class="version-chip">Extension</span>
           </div>
         </div>
-        <span id="status-pill" class="ts-pill" data-tone="idle">
-          <span class="ts-pill-dot" aria-hidden="true"></span>
-          <span id="status-pill-text">Connecting</span>
-        </span>
+        <div class="header-actions">
+          <span id="status-pill" class="ts-pill" data-tone="idle">
+            <span class="ts-pill-dot" aria-hidden="true"></span>
+            <span id="status-pill-text">Connecting</span>
+          </span>
+          <button id="open-options" class="icon-btn" type="button" aria-label="Extension Options" data-tooltip="Extension Options">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg>
+          </button>
+        </div>
       </header>
 
       <nav class="popup-tabs" role="tablist" aria-label="Extension Views">
@@ -920,7 +988,6 @@
           <section class="ts-card card-pad">
             <div class="card-head">
               <h2 class="section-title">Page Restyling</h2>
-              <button id="restyle-options" class="ts-btn ts-btn-ghost ts-btn-sm" type="button">Options…</button>
             </div>
             <div class="compact-stack">
               <label class="ts-switch-row" for="restyle-enabled">

@@ -60,14 +60,21 @@
         margin: 0 auto;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 28px;
       }
 
       .section-block h2 {
         margin: 0 0 8px;
-        font-size: 14px;
+        font-size: 15px;
         font-weight: 600;
         color: var(--color-fg);
+      }
+
+      .section-block h3 {
+        margin: 14px 0 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--color-fg-secondary);
       }
 
       .card-pad {
@@ -382,7 +389,7 @@
         <img class="brand-icon" src="icon.svg" alt="" />
         <div>
           <h1>Tsundoku Extension Options</h1>
-          <p>Configure appearance, video stream detection, file host pages, and non-invasive page restyling for links already in Tsundoku.</p>
+          <p>How the extension looks, and what it does on the pages you open.</p>
         </div>
       </header>
 
@@ -419,7 +426,7 @@
           </div>
 
           <div class="section-block">
-            <h2>Video Stream Detection</h2>
+            <h2>Videos</h2>
             <section class="ts-card card-pad">
               <div class="switch-stack">
                 <label class="ts-switch-row" for="detect-streams">
@@ -458,10 +465,7 @@
                 </div>
               </div>
             </section>
-          </div>
-
-          <div class="section-block">
-            <h2>Hidden Video Button Sites</h2>
+            <h3>Sites Without the Video Button</h3>
             <section class="ts-card card-pad">
               <p class="field-hint">The floating video button stays hidden on sites listed here.</p>
               <div class="row">
@@ -522,10 +526,7 @@
                 </span>
               </label>
             </section>
-          </div>
-
-          <div class="section-block">
-            <h2>Style</h2>
+            <h3>Style</h3>
             <section class="ts-card card-pad">
               <form id="style-form">
                 <div class="style-row">
@@ -606,31 +607,7 @@
                 </div>
               </div>
             </section>
-          </div>
-
-          <div class="section-block">
-            <h2>Custom CSS</h2>
-            <section class="ts-card card-pad">
-              <p class="field-hint">
-                Optional rules added after the style. Target <code>[data-tsundoku-status="downloaded"]</code> or
-                <code>[data-tsundoku-status="queued"]</code>, or one state, such as
-                <code>[data-tsundoku-state="needs-you"]</code>.
-              </p>
-              <textarea
-                id="custom-css"
-                class="ts-textarea"
-                placeholder='/* Example:&#10;a[data-tsundoku-status="downloaded"] { opacity: 0.35 !important; }&#10;[data-tsundoku-status="queued"] { outline: 2px dashed #165e83 !important; }&#10;*/'
-              ></textarea>
-              <div class="row">
-                <button id="save-css" class="ts-btn ts-btn-primary" type="button">Save Custom CSS</button>
-                <button id="reset-css" class="ts-btn ts-btn-secondary" type="button">Reset</button>
-                <span id="css-status" class="status-ok" hidden></span>
-              </div>
-            </section>
-          </div>
-
-          <div class="section-block">
-            <h2>Hide Downloaded Works</h2>
+            <h3>Hide Downloaded Works</h3>
             <section class="ts-card card-pad">
               <div class="theme-row">
                 <span class="theme-row-label">Mode</span>
@@ -654,10 +631,7 @@
               </div>
               <ul id="hide-sites-list" class="chips-list"></ul>
             </section>
-          </div>
-
-          <div class="section-block">
-            <h2>Paused Sites</h2>
+            <h3>Paused Sites</h3>
             <section class="ts-card card-pad">
               <p class="field-hint">Sites paused here will not be scanned or restyled even when Page Restyling is on.</p>
               <div class="row">
@@ -665,6 +639,24 @@
                 <button id="add-paused-site" class="ts-btn ts-btn-secondary" type="button">Pause Site</button>
               </div>
               <ul id="paused-sites-list" class="chips-list"></ul>
+            </section>
+            <h3>Custom CSS</h3>
+            <section class="ts-card card-pad">
+              <p class="field-hint">
+                Optional rules added after the style. Target <code>[data-tsundoku-status="downloaded"]</code> or
+                <code>[data-tsundoku-status="queued"]</code>, or one state, such as
+                <code>[data-tsundoku-state="needs-you"]</code>.
+              </p>
+              <textarea
+                id="custom-css"
+                class="ts-textarea"
+                placeholder='/* Example:&#10;a[data-tsundoku-status="downloaded"] { opacity: 0.35 !important; }&#10;[data-tsundoku-status="queued"] { outline: 2px dashed #165e83 !important; }&#10;*/'
+              ></textarea>
+              <div class="row">
+                <button id="save-css" class="ts-btn ts-btn-primary" type="button">Save Custom CSS</button>
+                <button id="reset-css" class="ts-btn ts-btn-secondary" type="button">Reset</button>
+                <span id="css-status" class="status-ok" hidden></span>
+              </div>
             </section>
           </div>
         </main>

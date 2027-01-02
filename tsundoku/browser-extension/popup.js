@@ -1085,7 +1085,7 @@ document.getElementById('restyle-hide-site')?.addEventListener('change', (event)
   }
 })
 
-document.getElementById('restyle-options')?.addEventListener('click', () => {
+document.getElementById('open-options')?.addEventListener('click', () => {
   if (extBrowser?.runtime?.openOptionsPage) {
     void extBrowser.runtime.openOptionsPage().catch(() => null)
   } else {

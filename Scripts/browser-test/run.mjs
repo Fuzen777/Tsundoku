@@ -673,6 +673,28 @@ async function main() {
     if (extUuidValue) {
       await go(`moz-extension://${extUuidValue}/popup.html`)
       await pause(500)
+      const gearReply = await remote.send('WebDriver:ExecuteAsyncScript', {
+        script: `
+          const [done] = arguments;
+          (async () => {
+            const before = new Set((await browser.tabs.query({})).map((tab) => tab.id));
+            document.getElementById('tab-downloads').click();
+            document.getElementById('open-options').click();
+            for (let tries = 0; tries < 50; tries++) {
+              const opened = (await browser.tabs.query({})).find((tab) => !before.has(tab.id) && tab.url.endsWith('/options.html'));
+              if (opened) {
+                await browser.tabs.remove(opened.id);
+                return done(opened.url);
+              }
+              await new Promise((r) => setTimeout(r, 200));
+            }
+            done(null);
+          })().catch((e) => done(String(e)));
+        `,
+        args: [],
+      })
+      const gearOpened = gearReply?.value ?? gearReply
+      check('24a-0. The gear opens the options from the Downloads tab', String(gearOpened).endsWith('/options.html'), JSON.stringify(gearOpened))
       const sendReply = await remote.send('WebDriver:ExecuteAsyncScript', {
         script: `
           const [targetUrl, done] = arguments;
