@@ -47,7 +47,7 @@ import {
   partitionRestyleTabs,
   shouldScanUrl,
 } from './restyle.js'
-import { accentColorForAppearance, renderProgressIconImageData } from './downloads.js'
+import { loadToolbarIcon, renderProgressIcons } from './downloads.js'
 import {
   MAX_SCANNED_IMAGES,
   dedupeScannedImages,
@@ -144,27 +144,36 @@ let port = null
 const popupPorts = new Set()
 let latestDownloadsSnapshot = null
 let currentProgressIndicator = { active: false, percent: null, failed: false }
-let currentAppearance = { theme: 'auto', resolvedTheme: null, accent: 'indigo', customAccent: '#165e83' }
 let toolbarIconShowingProgress = false
+/** The extension's own icon, read the first time a download shows on it. */
+let toolbarIcon = null
 
-function updateToolbarProgressIcon() {
+async function updateToolbarProgressIcon() {
   if (!browser.action?.setIcon) return
+  const { default_icon: defaultIcon } = browser.runtime.getManifest().action
   if (app && currentProgressIndicator?.active) {
-    const imageData = renderProgressIconImageData({
+    toolbarIcon ??= loadToolbarIcon(defaultIcon, (path) => browser.runtime.getURL(path)).catch(() => null)
+    const icon = await toolbarIcon
+    if (!icon) {
+      toolbarIcon = null
+      return
+    }
+    // The download may have gone on, or ended, while the icon was read.
+    if (!app || !currentProgressIndicator?.active) return
+    const imageData = renderProgressIcons({
+      icon,
       percent: currentProgressIndicator.percent,
       failed: currentProgressIndicator.failed === true,
-      accentColor: accentColorForAppearance(currentAppearance),
-      size: 32,
     })
     if (imageData) {
       toolbarIconShowingProgress = true
-      void browser.action.setIcon({ imageData: { 32: imageData } }).catch(() => null)
-      return
+      void browser.action.setIcon({ imageData }).catch(() => null)
     }
+    return
   }
   if (toolbarIconShowingProgress) {
     toolbarIconShowingProgress = false
-    void browser.action.setIcon({ path: browser.runtime.getManifest().action.default_icon }).catch(() => null)
+    void browser.action.setIcon({ path: defaultIcon }).catch(() => null)
   }
 }
 
@@ -984,7 +993,7 @@ function connect({ launch = true } = {}) {
       customNotifications = false
       latestDownloadsSnapshot = null
       currentProgressIndicator = { active: false, percent: null, failed: false }
-      updateToolbarProgressIcon()
+      void updateToolbarProgressIcon()
       broadcastPopupMessage({ type: 'disconnected' })
     }
     if (error) appError = error
@@ -1023,13 +1032,12 @@ async function greet(opened, { noLaunch = false } = {}) {
     const updates = { lastTake: take, lastHold: hold, signIns: answer.signIns === true }
     void browser.alarms?.clear(LOOK_ALARM)
     if (answer.appearance) {
-      currentAppearance = normalizeAppearance(answer.appearance)
-      updates[APPEARANCE_STORAGE_KEY] = currentAppearance
+      updates[APPEARANCE_STORAGE_KEY] = normalizeAppearance(answer.appearance)
     }
     if (answer.progress) {
       currentProgressIndicator = answer.progress
     }
-    updateToolbarProgressIcon()
+    void updateToolbarProgressIcon()
     if (popupPorts.size > 0) {
       tell('subscribeDownloads')
     }
@@ -1291,10 +1299,9 @@ function fromApp(opened, message) {
       customNotifications = message.customNotifications
     }
     if (message.appearance) {
-      currentAppearance = normalizeAppearance(message.appearance)
-      if (app) app = { ...app, appearance: currentAppearance }
-      updates[APPEARANCE_STORAGE_KEY] = currentAppearance
-      updateToolbarProgressIcon()
+      const appearance = normalizeAppearance(message.appearance)
+      if (app) app = { ...app, appearance }
+      updates[APPEARANCE_STORAGE_KEY] = appearance
     }
     if (Object.keys(updates).length > 0) {
       void browser.storage.local.set(updates).catch(() => null)
@@ -1303,7 +1310,7 @@ function fromApp(opened, message) {
   }
   if (message.type === 'downloadProgress' && message.progress) {
     currentProgressIndicator = message.progress
-    updateToolbarProgressIcon()
+    void updateToolbarProgressIcon()
     return
   }
   if (message.type === 'downloadsSnapshot' && message.snapshot) {

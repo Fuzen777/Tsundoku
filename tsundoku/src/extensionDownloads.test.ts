@@ -1,8 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import downloadsSource from "../browser-extension/downloads.js?raw"
 import popupSource from "../browser-extension/popup.js?raw"
 import {
-  accentColorForAppearance,
   availableRowActions,
   downloadStateLabel,
   filterDownloads,
@@ -10,6 +9,8 @@ import {
   formatSpeed,
   isDownloadActive,
   isDownloadFinished,
+  loadToolbarIcon,
+  renderProgressIcons,
 } from "../browser-extension/downloads.js"
 
 describe("downloads.js pure helpers", () => {
@@ -106,11 +107,77 @@ describe("downloads.js pure helpers", () => {
     ])
   })
 
-  it("resolves accent colors and keeps extension scripts free of innerHTML", () => {
-    expect(accentColorForAppearance({ accent: "teal" })).toBe("#167570")
-    expect(accentColorForAppearance({ accent: "custom", customAccent: "#aa5522" })).toBe("#aa5522")
-    expect(accentColorForAppearance({ accent: "custom", customAccent: "invalid" })).toBe("#236e98")
+  it("keeps extension scripts free of innerHTML", () => {
     expect(downloadsSource).not.toContain("innerHTML")
     expect(popupSource).not.toContain("innerHTML")
+  })
+})
+
+describe("the toolbar icon while downloading", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  /** What each size's ring is drawn with: a canvas only a browser has. */
+  function drawn(input: { percent?: number | null; failed?: boolean }) {
+    const strokes: { size: number; color: string; dash: number[] }[] = []
+    const icon = {} as CanvasImageSource
+    const pictures: unknown[] = []
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        size: number
+        constructor(size: number) {
+          this.size = size
+        }
+        getContext() {
+          const size = this.size
+          let dash: number[] = []
+          return {
+            strokeStyle: "",
+            drawImage: (picture: unknown) => pictures.push(picture),
+            beginPath() {},
+            moveTo() {},
+            arcTo() {},
+            closePath() {},
+            setLineDash: (lengths: number[]) => (dash = lengths),
+            stroke() {
+              strokes.push({ size, color: this.strokeStyle, dash })
+            },
+            getImageData: () => ({ width: size }),
+          }
+        }
+      },
+    )
+    const icons = renderProgressIcons({ icon, ...input })
+    expect(pictures).toEqual(Object.keys(icons ?? {}).map(() => icon))
+    return { icons, rings: strokes.filter(({ dash }) => dash.length > 0) }
+  }
+
+  it("draws the app's own icon at each toolbar size, its ring filled as far as the download", () => {
+    const { icons, rings } = drawn({ percent: 45 })
+    expect(Object.keys(icons ?? {}).map(Number)).toEqual([16, 20, 24, 32, 40, 48])
+    for (const { color, dash } of rings) {
+      expect(color).toBe("#79b4da")
+      expect(dash[0] / dash[1]).toBeCloseTo(0.45)
+    }
+    expect(rings).toHaveLength(6)
+  })
+
+  it("turns the ring red after a failure, and leaves it empty at 0%", () => {
+    expect(new Set(drawn({ percent: 60, failed: true }).rings.map(({ color }) => color))).toEqual(new Set(["#ff6467"]))
+    expect(drawn({ percent: 0 }).rings).toEqual([])
+  })
+
+  it("draws nothing where there is no canvas", () => {
+    vi.stubGlobal("OffscreenCanvas", undefined)
+    expect(renderProgressIcons({ icon: {} as CanvasImageSource, percent: 10 })).toBeNull()
+  })
+
+  it("reads the largest icon of a Chromium-based browser's worker", async () => {
+    vi.stubGlobal("Image", undefined)
+    const read = vi.fn((url: string) => Promise.resolve({ blob: () => Promise.resolve(url) }))
+    vi.stubGlobal("fetch", read)
+    vi.stubGlobal("createImageBitmap", (blob: unknown) => Promise.resolve(blob))
+    await loadToolbarIcon({ 32: "icon-32.png", 128: "icon-128.png" }, (path: string) => `own:${path}`)
+    expect(read).toHaveBeenCalledWith("own:icon-128.png")
   })
 })

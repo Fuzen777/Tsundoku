@@ -28,6 +28,7 @@ import {
   say,
   screenshotsDir,
   sha256,
+  snapIcons,
   startTestServer,
   stopApp,
   tsundokuDownloads,
@@ -322,6 +323,35 @@ async function main() {
   await go(`${base}/set-cookie?value=fresh-rotated`)
   const waited = await outcome('wait-cookie.bin', 'taken')
   check('3i. A waiting one starts with the sign-in as it is then', waited.state === 'done' && isSaved('wait-cookie.bin'), JSON.stringify(waited))
+
+  // The toolbar icon isn't on any page: what the extension gives the browser for it is noted on its way.
+  await inBackground(`(() => {
+    const setIcon = chrome.action.setIcon.bind(chrome.action)
+    globalThis.iconsSet = []
+    chrome.action.setIcon = (details) => { globalThis.iconsSet.push(details); return setIcon(details) }
+  })()`)
+  await click(`${base}/file/icon-slow.bin`)
+  await waitForQueue('icon-slow.bin', (item) => item.state === 'downloading' && (item.progress?.percent ?? item.progress?.downloadedBytes ?? 0) > 0)
+  await pause(3000)
+  const drawnIcons = await inBackground(`(async () => {
+    const { imageData } = globalThis.iconsSet.findLast((details) => details.imageData) ?? {}
+    const pictures = {}
+    for (const [size, data] of Object.entries(imageData ?? {})) {
+      const canvas = new OffscreenCanvas(data.width, data.height)
+      canvas.getContext('2d').putImageData(data, 0, 0)
+      const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer())
+      pictures[size] = 'data:image/png;base64,' + btoa(String.fromCharCode(...bytes))
+    }
+    // Just right of the top's middle, where the ring starts to fill.
+    const top = imageData?.[32] ? [...imageData[32].data.slice((32 + 17) * 4, (32 + 17) * 4 + 3)] : null
+    return { pictures, top }
+  })()`)
+  snapIcons('chromium', drawnIcons.pictures)
+  check("3j. The toolbar icon's ring fills while it downloads, drawn at each size", Object.keys(drawnIcons.pictures).join() === '16,20,24,32,40,48' && drawnIcons.top?.join() === '121,180,218', JSON.stringify([Object.keys(drawnIcons.pictures), drawnIcons.top]))
+  await waitForQueue('icon-slow.bin', (item) => item.state === 'done')
+  await pause(800)
+  const iconAfter = await inBackground(`globalThis.iconsSet.at(-1)?.path ?? null`)
+  check('3k. Its own icon is back once nothing downloads', iconAfter?.['32'] === 'icon-32.png', JSON.stringify(iconAfter))
   await invoke('save_download_options', { options })
 
   // Torrents ---------------------------------------------------------------------------------------------------------

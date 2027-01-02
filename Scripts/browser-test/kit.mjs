@@ -40,6 +40,15 @@ const manifestPath = path.join(repoRoot, 'tsundoku', 'browser-extension', 'manif
 export const expectedExtensionVersion = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version
 export const screenshotsDir = flag('--screenshots')
 export const keepFiles = hasFlag('--keep')
+/** Keeps the toolbar icon's pictures (by size, as PNG data addresses) beside the screenshots. */
+export function snapIcons(browser, icons) {
+  if (!screenshotsDir) return
+  fs.mkdirSync(screenshotsDir, { recursive: true })
+  for (const [size, url] of Object.entries(icons ?? {})) {
+    if (!url.startsWith('data:image/png')) continue
+    fs.writeFileSync(path.join(screenshotsDir, `toolbar-icon-${browser}-${size}.png`), Buffer.from(url.split(',')[1], 'base64'))
+  }
+}
 /** The title of a file host's page past its check, as Buzzheavier's own are: the file's name alone. */
 export const FILE_PAGE_TITLE = 'garden-sampler.meadows.demo.evergreen.iso'
 /** The path of the file page given with --file-page, which the test server answers as it does its own. */
@@ -367,6 +376,7 @@ export function startTestServer() {
     'slow-slot.bin': fileBytes('slow-slot.bin', 512 * 1024),
     'slow-direct.bin': fileBytes('slow-direct.bin', 512 * 1024),
     'marks-slow.bin': fileBytes('marks-slow.bin', 2 * 1024 * 1024),
+    'icon-slow.bin': fileBytes('icon-slow.bin', 1024 * 1024),
     'marks-waiting.zip': makeStoreZip('marks-waiting.txt', 'marks-waiting-ok'),
     'marks-taken.zip': makeStoreZip('marks-taken.txt', 'marks-taken-ok'),
     'marks-moved.bin': fileBytes('marks-moved.bin', 24 * 1024),
@@ -644,6 +654,8 @@ high.m3u8
       }
       case '/file/marks-slow.bin':
         return sendSlowFile(res, files['marks-slow.bin'], { name: 'marks-slow.bin', chunkDelayMs: 400, chunkSize: 64 * 1024 })
+      case '/file/icon-slow.bin':
+        return sendSlowFile(res, files['icon-slow.bin'], { name: 'icon-slow.bin', chunkDelayMs: 400, chunkSize: 64 * 1024 })
       case '/file/slow-direct.bin': {
         if (fromApp) {
           return setTimeout(() => sendAttachment(res, 'slow-direct.bin', files['slow-direct.bin']), 4200)

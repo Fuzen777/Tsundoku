@@ -3,15 +3,6 @@
 export const DOWNLOAD_FILTERS = ['all', 'active', 'finished']
 export const DEFAULT_DOWNLOAD_FILTER = 'all'
 
-const ACCENT_HEX = {
-  indigo: '#236e98',
-  teal: '#167570',
-  green: '#2f7536',
-  amber: '#8f5c00',
-  rose: '#a03652',
-  purple: '#6243a8',
-}
-
 const STATE_LABELS = {
   downloading: 'Downloading',
   waiting: 'Waiting',
@@ -123,78 +114,81 @@ export function availableRowActions(item) {
   return actions
 }
 
-export function accentColorForAppearance(appearance) {
-  if (appearance?.accent === 'custom' && typeof appearance?.customAccent === 'string') {
-    const trimmed = appearance.customAccent.trim()
-    if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed
+/** The sizes browsers ask for, from 16 px at 100% to 32 px at 200%, so none is shrunk or enlarged. */
+const TOOLBAR_ICON_SIZES = [16, 20, 24, 32, 40, 48]
+/** The app icon's own colors, as in icon.svg, and the color of a failure on dark. */
+const RING_COLOR = '#79b4da'
+const RING_TRACK_COLOR = '#404040'
+const RING_FAILED_COLOR = '#ff6467'
+
+/**
+ * Reads the extension's own icon, to draw on. Only a page can read an SVG (Firefox's background is one); Chromium's
+ * background is a worker, and its icons are PNGs.
+ * @param {string | Record<string, string>} defaultIcon the manifest's `action.default_icon`
+ * @param {(path: string) => string} getUrl
+ */
+export async function loadToolbarIcon(defaultIcon, getUrl) {
+  const largest = typeof defaultIcon === 'string' ? defaultIcon : Object.entries(defaultIcon).sort(([a], [b]) => b - a)[0][1]
+  const url = getUrl(largest)
+  if (typeof globalThis.Image === 'function') {
+    const image = new globalThis.Image()
+    image.src = url
+    await image.decode()
+    return image
   }
-  return ACCENT_HEX[appearance?.accent] ?? ACCENT_HEX.indigo
+  return globalThis.createImageBitmap(await (await fetch(url)).blob())
+}
+
+/** The icon at one size, its edge a ring that fills clockwise from the top. */
+function drawProgressIcon(icon, size, percent, failed) {
+  const context = new globalThis.OffscreenCanvas(size, size).getContext('2d')
+  context.imageSmoothingQuality = 'high'
+  context.drawImage(icon, 0, 0, size, size)
+
+  const width = Math.max(2, Math.round(size * 0.09))
+  const start = width / 2
+  const end = size - start
+  const middle = size / 2
+  const radius = size * 0.24
+  context.beginPath()
+  context.moveTo(middle, start)
+  context.arcTo(end, start, end, end, radius)
+  context.arcTo(end, end, start, end, radius)
+  context.arcTo(start, end, start, start, radius)
+  context.arcTo(start, start, end, start, radius)
+  context.closePath()
+  context.lineWidth = width
+  context.strokeStyle = RING_TRACK_COLOR
+  context.stroke()
+
+  const length = 4 * (end - start) - 8 * radius + 2 * Math.PI * radius
+  const known = typeof percent === 'number' && Number.isFinite(percent)
+  // While no size is known, a short piece in the middle of the top.
+  const filled = length * (known ? Math.max(0, Math.min(100, percent)) / 100 : 0.2)
+  if (filled > 0) {
+    context.strokeStyle = failed ? RING_FAILED_COLOR : RING_COLOR
+    context.setLineDash([filled, length])
+    context.lineDashOffset = known ? 0 : filled / 2
+    context.stroke()
+    if (!known) {
+      // The dash starts before the path does, so its first half is at the path's end.
+      context.lineDashOffset = filled / 2 - length
+      context.stroke()
+    }
+  }
+  return context.getImageData(0, 0, size, size)
 }
 
 /**
- * Renders a subtle 32x32 toolbar icon with a bottom progress track while Tsundoku is actively downloading.
- * Returns `null` when OffscreenCanvas / 2D context is unavailable (e.g. Node unit tests).
- * @param {{ percent?: number | null, failed?: boolean, accentColor?: string, size?: number }} input
+ * The toolbar icon while Tsundoku is downloading, by size, for `action.setIcon`. `null` when it can't be drawn.
+ * @param {{ icon: CanvasImageSource, percent?: number | null, failed?: boolean }} input
+ * @returns {Record<number, ImageData> | null}
  */
-export function renderProgressIconImageData({ percent = null, failed = false, accentColor = '#236e98', size = 32 } = {}) {
+export function renderProgressIcons({ icon, percent = null, failed = false }) {
   if (typeof globalThis.OffscreenCanvas !== 'function') return null
-  let canvas
-  let ctx
   try {
-    canvas = new globalThis.OffscreenCanvas(size, size)
-    ctx = canvas.getContext('2d')
+    return Object.fromEntries(TOOLBAR_ICON_SIZES.map((size) => [size, drawProgressIcon(icon, size, percent, failed)]))
   } catch {
     return null
   }
-  if (!ctx) return null
-
-  ctx.clearRect(0, 0, size, size)
-
-  // Compact rounded square mark mirroring icon.svg.
-  const pad = Math.round(size * 0.08)
-  const boxSize = size - pad * 2
-  const radius = Math.round(size * 0.19)
-  ctx.beginPath()
-  ctx.moveTo(pad + radius, pad)
-  ctx.arcTo(pad + boxSize, pad, pad + boxSize, pad + boxSize, radius)
-  ctx.arcTo(pad + boxSize, pad + boxSize, pad, pad + boxSize, radius)
-  ctx.arcTo(pad, pad + boxSize, pad, pad, radius)
-  ctx.arcTo(pad, pad, pad + boxSize, pad, radius)
-  ctx.closePath()
-  ctx.fillStyle = failed ? '#b3261e' : accentColor
-  ctx.fill()
-
-  // Down arrow silhouette.
-  const mid = size / 2
-  ctx.strokeStyle = '#ffffff'
-  ctx.lineWidth = Math.max(2, size * 0.09)
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-  ctx.beginPath()
-  ctx.moveTo(mid, size * 0.24)
-  ctx.lineTo(mid, size * 0.56)
-  ctx.moveTo(size * 0.34, size * 0.43)
-  ctx.lineTo(mid, size * 0.58)
-  ctx.lineTo(size * 0.66, size * 0.43)
-  ctx.stroke()
-
-  // Bottom progress track and fill bar.
-  const barX = size * 0.18
-  const barY = size * 0.72
-  const barW = size * 0.64
-  const barH = Math.max(3, Math.round(size * 0.11))
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.32)'
-  ctx.fillRect(barX, barY, barW, barH)
-
-  const clamped =
-    typeof percent === 'number' && Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : null
-  ctx.fillStyle = '#ffffff'
-  if (clamped !== null) {
-    const fillW = Math.max(barH, Math.round((barW * clamped) / 100))
-    ctx.fillRect(barX, barY, fillW, barH)
-  } else {
-    ctx.fillRect(barX + barW * 0.22, barY, barW * 0.56, barH)
-  }
-
-  return ctx.getImageData(0, 0, size, size)
 }

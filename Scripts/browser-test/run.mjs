@@ -33,6 +33,7 @@ import {
   say,
   screenshotsDir,
   sha256,
+  snapIcons,
   startTestServer,
   stopApp,
   tsundokuDownloads,
@@ -863,10 +864,34 @@ async function main() {
           (await queueItems()).filter((item) => item.video.title === 'marks-slow.bin').map((item) => [item.state, item.progress, item.direct?.downloadUrl]),
         ]),
       )
+      /** The extension's icon in the toolbar, by size, as the browser holds it. */
+      const toolbarIcon = async () => {
+        await remote.send('Marionette:SetContext', { value: 'chrome' })
+        const icon = await remote.send('WebDriver:ExecuteScript', {
+          script: `
+            const { ExtensionParent } = ChromeUtils.importESModule('resource://gre/modules/ExtensionParent.sys.mjs')
+            const { extension } = WebExtensionPolicy.getByID(arguments[0])
+            return ExtensionParent.apiManager.global.browserActionFor(extension).action.getProperty(null, 'icon')
+          `,
+          args: [extensionId],
+        })
+        await remote.send('Marionette:SetContext', { value: 'content' })
+        return icon.value
+      }
+      const ringIcon = await toolbarIcon()
+      snapIcons('zen', ringIcon)
+      check(
+        "27d-2. The toolbar icon's ring fills too, drawn at each size",
+        Object.keys(ringIcon ?? {}).join() === '16,20,24,32,40,48' && Object.values(ringIcon).every((url) => url.startsWith('data:image/png')),
+        JSON.stringify(ringIcon).slice(0, 300),
+      )
       const slowItem = (await queueItems()).find((item) => item.video.title === 'marks-slow.bin')
       if (slowItem) await invoke('stop_download', { id: slowItem.id })
       const paused = await waitForMarks((read) => read.states.slow === 'needs-you')
       check('27e. Paused, it needs you', paused?.states.slow === 'needs-you', JSON.stringify(paused?.states))
+      await pause(500)
+      const iconAtRest = await toolbarIcon()
+      check("27e-2. The extension's own icon is back in the toolbar", Object.values(iconAtRest ?? {}).every((url) => url.endsWith('/icon.svg')), JSON.stringify(iconAtRest).slice(0, 300))
 
       // 27f. A post in part. Only a site makes one, so its downloads are put in this copy's History by hand.
       const { DatabaseSync } = await import('node:sqlite')
